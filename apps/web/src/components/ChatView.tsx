@@ -3444,12 +3444,16 @@ export default function ChatView(props: ChatViewProps) {
         onDismissed={dismissPlan}
       />
     ) : null;
+  const taskSummaryDetails =
+    taskTrailProgress && planSettled
+      ? (taskTrailDetailsValue ?? taskTrailDetails(taskTrailProgress, serverProjection))
+      : null;
   const taskSummary =
-    taskTrailProgress && planSettled ? (
+    taskTrailProgress && taskSummaryDetails ? (
       <TaskPlanSummary
         key={planKey}
         progress={taskTrailProgress}
-        details={taskTrailDetailsValue ?? taskTrailDetails(taskTrailProgress, serverProjection)}
+        details={taskSummaryDetails}
         onOpenFile={openFileSurfaceStable}
       />
     ) : null;
@@ -3846,6 +3850,7 @@ export default function ChatView(props: ChatViewProps) {
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
+                  omitLatestRunDuration={taskSummaryDetails?.durationMs !== undefined}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,

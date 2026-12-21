@@ -3,9 +3,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as NodeFSP from "node:fs/promises";
 import {
   CheckpointScopeId,
+  CommandId,
   GitCommandError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
+  isListedThreadLineage,
 } from "@t3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
@@ -42,6 +44,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
+import * as CollabRooms from "./collab-rooms/CollabRooms.ts";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -51,7 +54,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
-import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
+import { isSnoozed, threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
@@ -100,6 +103,10 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 }
 
 const DAY_MS = 86_400_000;
+// A top-level thread quiet for longer than this is archived, never deleted.
+const INACTIVE_THREAD_ARCHIVE_MS = 30 * DAY_MS;
+// Collaboration rooms name the threads they create this way; the room archives them itself.
+const ROOM_THREAD_PREFIX = "thread:room:";
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -228,6 +235,43 @@ export function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): nu
   );
 }
 
+/**
+ * Restoring an archived thread restamps updatedAt, so it restarts the clock here
+ * even though its last message stays old; a recent visit counts as well.
+ */
+function threadLastActiveAt(thread: OrchestrationV2ThreadShell): number {
+  return Math.max(
+    storageCleanupActivityAt(thread),
+    DateTime.toEpochMillis(thread.updatedAt),
+    thread.lastVisitedAt == null ? 0 : DateTime.toEpochMillis(thread.lastVisitedAt),
+  );
+}
+
+/**
+ * Whether the sweep may archive this thread for inactivity. Subagents and side chats follow
+ * their parent, and room members follow their room, so neither is judged alone.
+ */
+export function storageCleanupArchivable(
+  thread: OrchestrationV2ThreadShell,
+  now: number,
+  settings: LimitRecoverySettings,
+): boolean {
+  return (
+    thread.archivedAt === null &&
+    thread.deletedAt === null &&
+    isListedThreadLineage(thread.lineage) &&
+    !thread.id.startsWith(ROOM_THREAD_PREFIX) &&
+    thread.pinnedAt == null &&
+    thread.activityRunStatus == null &&
+    thread.blockedOnThreadWait !== true &&
+    !thread.hasActionableProposedPlan &&
+    (thread.pendingGuestMessageCount ?? 0) === 0 &&
+    threadIdle(thread, now, settings) &&
+    !isSnoozed(thread, now) &&
+    threadLastActiveAt(thread) < now - INACTIVE_THREAD_ARCHIVE_MS
+  );
+}
+
 /** Only a complete subagent or side chat chain within this worktree shares ownership. */
 function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
   threads: ReadonlyArray<T>,
@@ -339,6 +383,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const collabRooms = Option.getOrUndefined(yield* Effect.serviceOption(CollabRooms.CollabRooms));
   const liveTerminals = new Map<string, Map<string, TerminalSummary>>();
   const orphanSizes = new Map<string, number | null>();
   const noteTerminal = (terminal: TerminalSummary) => {
@@ -1948,6 +1993,46 @@ const make = Effect.gen(function* () {
       );
     }
   });
+  // Archiving goes through the command a user's archive uses, so the thread stays restorable
+  // and nothing is deleted. `requireIdle` makes the store refuse a thread that started work, or
+  // got a request or a running child, since it was read.
+  let lastArchiveCheckAt: number | undefined;
+  const archiveInactiveThreads = Effect.fn("StorageCleanup.archiveInactiveThreads")(function* (
+    serverSettings: ServerSettings,
+    now: number,
+  ) {
+    if (!serverSettings.storageCleanup.archiveInactiveThreads) {
+      // Turning the setting on again looks at once rather than waiting out the day.
+      lastArchiveCheckAt = undefined;
+      return;
+    }
+    if (lastArchiveCheckAt !== undefined && now - lastArchiveCheckAt < DAY_MS) return;
+    const snapshot = yield* projections
+      .getShellSnapshot({ location: "active" })
+      .pipe(NodeSqliteClient.readOnly);
+    lastArchiveCheckAt = now;
+    let archived = 0;
+    for (const thread of snapshot.threads) {
+      if (!storageCleanupArchivable(thread, now, serverSettings)) continue;
+      if (collabRooms !== undefined && (yield* collabRooms.hasThread(thread.id))) continue;
+      const result = yield* Effect.result(
+        engine.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(`storage-cleanup:archive:${thread.id}:${now}`),
+          threadId: thread.id,
+          requireIdle: true,
+        }),
+      );
+      if (result._tag === "Success") archived++;
+      else
+        yield* Effect.logInfo("storage cleanup left an inactive thread unarchived", {
+          threadId: thread.id,
+          error: result.failure,
+        });
+    }
+    if (archived > 0)
+      yield* Effect.logInfo("storage cleanup archived inactive threads", { archived });
+  });
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
   // A deletion stays pending until a sweep that started after it finishes.
   let deletedWorktreeWaits = true;
@@ -1987,6 +2072,12 @@ const make = Effect.gen(function* () {
     deletedWorktreeWaits = deletedWorktrees.waiting;
     keptDeletedWorktrees = deletedWorktrees.kept;
     sweptDeletions = deletionsAtStart;
+    if (trigger === "automatic")
+      yield* archiveInactiveThreads(serverSettings, now).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("inactive thread archiving failed", { cause }),
+        ),
+      );
     for (const category of [
       {
         kind: "browser-artifacts" as const,

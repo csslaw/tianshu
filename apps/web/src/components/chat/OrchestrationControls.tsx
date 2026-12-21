@@ -58,7 +58,7 @@ const WORKING = new Set(["executing", "reviewing"]);
 export const isLoopActive = (loop: OrchestrationLoop | undefined) =>
   loop !== undefined && ACTIVE.has(loop.status);
 /** The planner and executor are working on their own: the user's composer waits. */
-const isLoopWorking = (loop: OrchestrationLoop | undefined) =>
+export const isLoopWorking = (loop: OrchestrationLoop | undefined) =>
   loop !== undefined && WORKING.has(loop.status);
 
 /** The newest loop of a thread, finished or not; the server pushes every change. */

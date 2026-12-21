@@ -35,6 +35,7 @@ import {
 } from "~/components/ui/select";
 import { toastManager } from "~/components/ui/toast";
 import { useUiText } from "~/i18n/useUiText";
+import { projectDisplayTitle } from "./projectDisplayTitle";
 import { useEnvironmentProviders } from "~/state/environments";
 import { useProjects } from "~/state/entities";
 import { collabRooms } from "~/state/collabRooms";
@@ -77,6 +78,10 @@ function RoomForm(props: {
   const projects = useProjects().filter(
     (project) => project.environmentId === props.environmentId && project.archivedAt == null,
   );
+  const projectTitleOf = (id: string) => {
+    const found = projects.find((project) => project.id === id);
+    return found === undefined ? "" : projectDisplayTitle(found, uiText);
+  };
   const create = useAtomCommand(collabRooms.create, { reportFailure: false });
   const post = useAtomCommand(collabRooms.post, { reportFailure: false });
   const initialPreset =
@@ -164,7 +169,7 @@ function RoomForm(props: {
       environmentId: props.environmentId,
       input: {
         projectId: chosen.id as ProjectId,
-        title: title.trim() || chosen.title,
+        title: title.trim() || projectDisplayTitle(chosen, uiText),
         // Left unnamed, the room is named from its first message, as a new thread is.
         ...(title.trim() === "" ? { autoTitle: true } : {}),
         maxHops: Number(maxHops),
@@ -225,7 +230,7 @@ function RoomForm(props: {
               <Label>{uiText("Room name")}</Label>
               <Input
                 value={title}
-                placeholder={projects.find((project) => project.id === projectId)?.title ?? ""}
+                placeholder={projectTitleOf(projectId)}
                 aria-label={uiText("Room name")}
                 onChange={(event) => setTitle(event.currentTarget.value)}
               />
@@ -240,14 +245,12 @@ function RoomForm(props: {
                 }}
               >
                 <SelectTrigger aria-label={uiText("Project")}>
-                  <SelectValue>
-                    {projects.find((project) => project.id === projectId)?.title ?? ""}
-                  </SelectValue>
+                  <SelectValue>{projectTitleOf(projectId)}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup alignItemWithTrigger={false}>
                   {projects.map((project) => (
                     <SelectItem key={project.id} value={project.id}>
-                      {project.title}
+                      {projectDisplayTitle(project, uiText)}
                     </SelectItem>
                   ))}
                 </SelectPopup>

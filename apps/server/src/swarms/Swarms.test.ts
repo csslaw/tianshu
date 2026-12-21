@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as Swarms from "./Swarms.ts";
@@ -213,5 +214,27 @@ describe("Swarms", () => {
         const finalSwarm = yield* reloaded.getSwarm(launch.swarmId);
         expect(finalSwarm?.status).toBe("completed");
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a file it cannot read aside instead of saving over it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "tianshu-swarm-test-" });
+      const file = path.join(stateDir, "swarms.json");
+      yield* fs.writeFileString(file, "{not swarms");
+      yield* fs.writeFileString(`${file}.tmp-stale`, "");
+
+      const store = yield* Swarms.fileStore(stateDir);
+      expect(yield* store.load).toEqual({ proposals: [], swarms: [] });
+      yield* store.save({ proposals: [], swarms: [] });
+
+      const names = (yield* fs.readDirectory(stateDir)).toSorted();
+      expect(names.length).toBe(2);
+      expect(names[0]).toBe("swarms.json");
+      expect(names[1]?.startsWith("swarms.json.unreadable-")).toBe(true);
+      expect(yield* fs.readFileString(path.join(stateDir, names[1]!))).toBe("{not swarms");
+      expect(yield* fs.readFileString(file)).not.toContain("not swarms");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

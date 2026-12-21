@@ -4,7 +4,7 @@
  * so a loop outlives a restart), applies events to them one thread at a time, and hands the
  * actions the machine asks for to a runner that the thread services install once they are up.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- a unique temporary name for the atomic save.
+// @effect-diagnostics nodeBuiltinImport:off -- a unique id for each loop.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -15,6 +15,7 @@ import {
   type StartOrchestrationLoopResult,
   type ThreadId,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -30,6 +31,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
+import { removeStaleTempFiles, setAsideUnreadable } from "../stateFile.ts";
 import {
   type LoopAction,
   type LoopEvent,
@@ -362,27 +364,33 @@ const makeWith = Effect.fn("OrchestrationLoops.make")(function* (
 /** Held in memory only. */
 export const make = makeWith(undefined);
 
-/** Loops in a JSON file, saved whole and atomically; an unreadable file starts empty. */
-const fileStore = Effect.fn("OrchestrationLoops.fileStore")(function* (file: string) {
+/**
+ * Loops in a JSON file, saved whole and atomically. An unreadable file is put aside, not saved
+ * over, and the server starts with no loops.
+ */
+export const fileStore = Effect.fn("OrchestrationLoops.fileStore")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const none: ReadonlyArray<OrchestrationLoop> = [];
+  yield* removeStaleTempFiles(file);
   const load = fs.readFileString(file).pipe(
     Effect.flatMap((text) => decodeLoops(text)),
     Effect.catch((error) =>
       PlatformError.isPlatformError(error) && error.reason._tag === "NotFound"
         ? Effect.succeed(none)
-        : Effect.logWarning("Could not read the orchestration loops", error).pipe(Effect.as(none)),
+        : Effect.logWarning("Could not read the orchestration loops", error).pipe(
+            Effect.andThen(setAsideUnreadable(fs, file)),
+            Effect.as(none),
+          ),
     ),
   );
   const save = Effect.fn("OrchestrationLoops.save")(
-    function* (loops: ReadonlyArray<OrchestrationLoop>) {
-      const text = yield* encodeLoops(loops);
-      const temporary = `${file}.tmp-${NodeCrypto.randomUUID()}`;
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-      yield* fs.writeFileString(temporary, text);
-      yield* fs.rename(temporary, file);
-    },
+    (loops: ReadonlyArray<OrchestrationLoop>) =>
+      encodeLoops(loops).pipe(
+        Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      ),
     Effect.catch((error) => Effect.logWarning("Could not save the orchestration loops", error)),
   );
   return { load, save } satisfies OrchestrationLoopStore;

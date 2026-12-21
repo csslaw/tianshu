@@ -4,7 +4,7 @@
  * what happens to them one room at a time, and hands the actions the rules ask for to a runner
  * that the thread services install once they are up.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- a unique temporary name for the atomic save.
+// @effect-diagnostics nodeBuiltinImport:off -- a unique id for each room.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -26,8 +26,8 @@ import {
   type ThreadId,
   type UpdateCollabRoomInput,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -36,12 +36,14 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
+import { removeStaleTempFiles } from "../stateFile.ts";
 import {
   type RoomAction,
   type RoomEvent,
@@ -108,7 +110,8 @@ const encodeRooms = Schema.encodeEffect(RoomsJson);
 
 /** Where rooms outlive the server; absent, they live only in memory, as in tests. */
 export interface CollabRoomStore {
-  readonly load: Effect.Effect<ReadonlyArray<CollabRoom>>;
+  /** Fails when the file cannot be read; nothing is then saved over it. */
+  readonly load: Effect.Effect<ReadonlyArray<CollabRoom>, CollabRoomError>;
   readonly save: (rooms: ReadonlyArray<CollabRoom>) => Effect.Effect<void>;
 }
 
@@ -141,21 +144,32 @@ export class CollabRooms extends Context.Service<
 const sortedByStart = (rooms: ReadonlyArray<CollabRoom>) =>
   rooms.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
 
-const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore | undefined) {
-  const loaded = store === undefined ? [] : yield* store.load;
-  const state = yield* SubscriptionRef.make<ReadonlyArray<CollabRoom>>(sortedByStart(loaded));
+export const makeWith = Effect.fn("CollabRooms.make")(function* (
+  store: CollabRoomStore | undefined,
+) {
+  const loaded = yield* Effect.result(store === undefined ? Effect.succeed([]) : store.load);
+  // Nothing is saved over a file that could not be read, so what it holds can still be recovered.
+  const unreadable = Result.isFailure(loaded) ? loaded.failure : null;
+  const requireReadable: Effect.Effect<void, CollabRoomError> =
+    unreadable === null ? Effect.void : Effect.fail(unreadable);
+  const state = yield* SubscriptionRef.make<ReadonlyArray<CollabRoom>>(
+    sortedByStart(Result.isSuccess(loaded) ? loaded.success : []),
+  );
   const runner = yield* Ref.make<CollabRoomRunner | undefined>(undefined);
   const saveLock = yield* Semaphore.make(1);
   const perRoom = yield* KeyedLock.make<string>();
   const namingInFlight = new Set<string>();
 
-  // Saves whatever is held when it runs, so the last save always holds the latest state.
+  // Saves whatever is held when it runs, so the last save always holds the latest state. Reaching
+  // it with an unreadable file means a change skipped `requireReadable`.
   const persist =
-    store === undefined
-      ? Effect.void
-      : saveLock.withPermits(1)(
-          SubscriptionRef.get(state).pipe(Effect.flatMap((all) => store.save(all))),
-        );
+    unreadable !== null
+      ? Effect.die(unreadable)
+      : store === undefined
+        ? Effect.void
+        : saveLock.withPermits(1)(
+            SubscriptionRef.get(state).pipe(Effect.flatMap((all) => store.save(all))),
+          );
 
   const replace = (next: CollabRoom) =>
     SubscriptionRef.update(state, (rooms) =>
@@ -248,7 +262,7 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
       }
       const failure =
         run === undefined
-          ? "Tianshu is still starting up. Try again in a moment."
+          ? "天枢还在启动，请稍后再试。"
           : yield* run
               .sendTurn({
                 roomId: room.id,
@@ -306,7 +320,7 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
     const run = yield* Ref.get(runner);
     if (run === undefined) {
       return yield* new CollabRoomError({
-        message: "Tianshu is still starting up. Try again in a moment.",
+        message: "天枢还在启动，请稍后再试。",
       });
     }
     return run;
@@ -331,13 +345,13 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
       if (member.existingThreadId === undefined) continue;
       if (seenExistingThreads.has(member.existingThreadId)) {
         return yield* new CollabRoomError({
-          message: "Two members cannot share the same session.",
+          message: "两个成员不能共用同一个会话。",
         });
       }
       seenExistingThreads.add(member.existingThreadId);
       if (yield* hasThread(member.existingThreadId)) {
         return yield* new CollabRoomError({
-          message: "That session already belongs to a collaboration room.",
+          message: "该会话已属于某个协作室。",
         });
       }
     }
@@ -353,7 +367,7 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
         if (run.attachThread === undefined) {
           yield* rollbackCreatedThreads();
           return yield* new CollabRoomError({
-            message: `Could not attach session for ${member.name}: attaching an existing session is unavailable.`,
+            message: `无法为 ${member.name} 接入已有会话：当前不支持接入已有会话。`,
           });
         }
         const attached = yield* run
@@ -365,7 +379,7 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
         if (attached._tag === "Failure") {
           yield* rollbackCreatedThreads();
           return yield* new CollabRoomError({
-            message: `Could not attach session for ${member.name}: ${attached.failure.message}`,
+            message: `无法为 ${member.name} 接入已有会话：${attached.failure.message}`,
           });
         }
         made.push({
@@ -389,7 +403,7 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
       if (created._tag === "Failure") {
         yield* rollbackCreatedThreads();
         return yield* new CollabRoomError({
-          message: `Could not open a session for ${member.name}: ${created.failure.message}`,
+          message: `无法为 ${member.name} 开启会话：${created.failure.message}`,
         });
       }
       createdThreadIds.push(created.success);
@@ -406,9 +420,10 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
 
   const create: CollabRooms["Service"]["create"] = Effect.fn("CollabRooms.create")(
     function* (input) {
+      yield* requireReadable;
       if (input.maxHops > COLLAB_ROOM_MAX_HOPS_LIMIT) {
         return yield* new CollabRoomError({
-          message: `A chain runs at most ${COLLAB_ROOM_MAX_HOPS_LIMIT} turns.`,
+          message: `一条接力链最多进行 ${COLLAB_ROOM_MAX_HOPS_LIMIT} 轮。`,
         });
       }
       const problem = memberProblem(input.members, {
@@ -490,14 +505,15 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
   );
 
   const post: CollabRooms["Service"]["post"] = Effect.fn("CollabRooms.post")(function* (input) {
+    yield* requireReadable;
     const trimmedText = input.text.trim();
     const rawAttachments = input.attachments ?? [];
     if (trimmedText === "" && rawAttachments.length === 0) {
-      return yield* new CollabRoomError({ message: "Message cannot be empty." });
+      return yield* new CollabRoomError({ message: "消息不能为空。" });
     }
     const room = yield* find(input.roomId);
     if (room === undefined) {
-      return yield* new CollabRoomError({ message: "This room no longer exists." });
+      return yield* new CollabRoomError({ message: "这个协作室已不存在。" });
     }
     let attachments: ReadonlyArray<ChatAttachment> = rawAttachments;
     if (rawAttachments.length > 0) {
@@ -533,9 +549,10 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
 
   const update: CollabRooms["Service"]["update"] = Effect.fn("CollabRooms.update")(
     function* (input) {
+      yield* requireReadable;
       if (input.maxHops !== undefined && input.maxHops > COLLAB_ROOM_MAX_HOPS_LIMIT) {
         return yield* new CollabRoomError({
-          message: `A chain runs at most ${COLLAB_ROOM_MAX_HOPS_LIMIT} turns.`,
+          message: `一条接力链最多进行 ${COLLAB_ROOM_MAX_HOPS_LIMIT} 轮。`,
         });
       }
       yield* perRoom.withLock(
@@ -543,14 +560,14 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
         Effect.gen(function* () {
           const current = yield* find(input.roomId);
           if (current === undefined) {
-            return yield* new CollabRoomError({ message: "This room no longer exists." });
+            return yield* new CollabRoomError({ message: "这个协作室已不存在。" });
           }
           const removeSet = new Set(input.removeMemberNames ?? []);
           const activeNames = new Set(activeTurnsOf(current).map((turn) => turn.member));
           for (const name of removeSet) {
             if (activeNames.has(name)) {
               return yield* new CollabRoomError({
-                message: `Cannot remove ${name} while that member is still speaking.`,
+                message: `${name} 正在发言，暂时不能移除。`,
               });
             }
           }
@@ -636,17 +653,19 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
   );
 
   const stop: CollabRooms["Service"]["stop"] = Effect.fn("CollabRooms.stop")(function* (roomId) {
+    yield* requireReadable;
     const room = yield* find(roomId);
     if (room === undefined) {
-      return yield* new CollabRoomError({ message: "This room no longer exists." });
+      return yield* new CollabRoomError({ message: "这个协作室已不存在。" });
     }
     yield* handle(roomId, { type: "stop", at: yield* now });
   });
 
   const remove: CollabRooms["Service"]["remove"] = Effect.fn("CollabRooms.remove")(
     function* (roomId) {
+      yield* requireReadable;
       if ((yield* find(roomId)) === undefined) {
-        return yield* new CollabRoomError({ message: "This room no longer exists." });
+        return yield* new CollabRoomError({ message: "这个协作室已不存在。" });
       }
       yield* handle(roomId, { type: "stop", at: yield* now });
       yield* perRoom.withLock(roomId, dropRoom(roomId));
@@ -687,38 +706,38 @@ const makeWith = Effect.fn("CollabRooms.make")(function* (store: CollabRoomStore
 export const make = makeWith(undefined);
 
 /**
- * Rooms in a JSON file, saved whole and atomically. A file that cannot be read is put aside,
- * not overwritten, and the server starts with no rooms.
+ * Rooms in a JSON file, saved whole and atomically. A file that cannot be read stays where it is,
+ * and nothing is saved over it until the server can read it again.
  */
-const fileStore = Effect.fn("CollabRooms.fileStore")(function* (file: string) {
+export const fileStore = Effect.fn("CollabRooms.fileStore")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const none: ReadonlyArray<CollabRoom> = [];
+  yield* removeStaleTempFiles(file);
   const load = fs.readFileString(file).pipe(
     Effect.flatMap((text) => decodeRooms(text)),
     Effect.catch((error) =>
       PlatformError.isPlatformError(error) && error.reason._tag === "NotFound"
         ? Effect.succeed(none)
-        : Effect.gen(function* () {
-            yield* Effect.logWarning(
-              "Could not read the collaboration rooms; keeping the file aside",
-              error,
-            );
-            const at = yield* Clock.currentTimeMillis;
-            yield* fs.rename(file, `${file}.unreadable-${at}`).pipe(Effect.ignore);
-            return none;
-          }),
+        : Effect.logError("Could not read the collaboration rooms", { file, error }).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new CollabRoomError({
+                  message: `协作室记录读不出来。为避免覆盖，原文件原样保留，所有协作室操作暂停。修好或移走这个文件后重启天枢即可恢复：${file}`,
+                }),
+              ),
+            ),
+          ),
     ),
   );
   const save = Effect.fn("CollabRooms.save")(
-    function* (rooms: ReadonlyArray<CollabRoom>) {
-      const text = yield* encodeRooms(rooms);
-      const temporary = `${file}.tmp-${NodeCrypto.randomUUID()}`;
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-      yield* fs.writeFileString(temporary, text);
-      yield* fs.rename(temporary, file);
-    },
-    Effect.catch((error) => Effect.logWarning("Could not save the collaboration rooms", error)),
+    (rooms: ReadonlyArray<CollabRoom>) =>
+      encodeRooms(rooms).pipe(
+        Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      ),
+    Effect.catch((error) => Effect.logError("Could not save the collaboration rooms", error)),
   );
   return { load, save } satisfies CollabRoomStore;
 });

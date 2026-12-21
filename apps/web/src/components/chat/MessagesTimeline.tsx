@@ -265,6 +265,8 @@ interface MessagesTimelineProps {
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
   latestRun: TimelineLatestRun | null;
+  /** The task summary below the thread states the latest run's time, so its fold label omits it. */
+  omitLatestRunDuration?: boolean;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: {
     readonly runId: RunId;
@@ -392,6 +394,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   activeFindMatch = null,
   findNavigationId = 0,
   latestRun,
+  omitLatestRunDuration = false,
   announcedRun = null,
   detailBehindShell = false,
   runningRunId = null,
@@ -772,6 +775,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
+    omitLatestRunDuration,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
   const matchedApprovalRequestIds = new Set<string>();

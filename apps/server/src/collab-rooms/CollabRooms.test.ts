@@ -1,7 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ChatAttachment } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import * as CollabRooms from "./CollabRooms.ts";
 
@@ -20,6 +23,7 @@ const input = {
 /** The rooms service with a runner that records what it was asked and can be made to fail. */
 const setup = (
   options: {
+    store?: CollabRooms.CollabRoomStore;
     failCreateAt?: number;
     failSendTo?: string;
     failAttach?: string;
@@ -27,7 +31,7 @@ const setup = (
   } = {},
 ) =>
   Effect.gen(function* () {
-    const rooms = yield* CollabRooms.make;
+    const rooms = yield* CollabRooms.makeWith(options.store);
     const calls = {
       created: [] as string[],
       attached: [] as string[],
@@ -142,13 +146,13 @@ it.effect("refuses a room with too few members, repeated names or too long a cha
   Effect.gen(function* () {
     const { rooms } = yield* setup();
     const few = yield* rooms.create({ ...input, members: [input.members[0]!] }).pipe(Effect.flip);
-    assert.include(few.message, "at least");
+    assert.include(few.message, "至少需要");
     const twin = yield* rooms
       .create({ ...input, members: [input.members[0]!, { ...input.members[1]!, name: "planner" }] })
       .pipe(Effect.flip);
-    assert.include(twin.message, "Two members");
+    assert.include(twin.message, "重名");
     const long = yield* rooms.create({ ...input, maxHops: 99 }).pipe(Effect.flip);
-    assert.include(long.message, "at most");
+    assert.include(long.message, "最多进行");
   }),
 );
 
@@ -250,7 +254,7 @@ it.effect("removes a room, stopping it first, and refuses one that is gone", () 
     assert.deepStrictEqual(calls.stopped, ["thread-0"]);
     assert.deepStrictEqual(yield* rooms.all, []);
     const gone = yield* rooms.post({ roomId: room.id, text: "hello?" }).pipe(Effect.flip);
-    assert.include(gone.message, "no longer exists");
+    assert.strictEqual(gone.message, "这个协作室已不存在。");
   }),
 );
 
@@ -329,7 +333,7 @@ it.effect("rejects duplicate existing threads or threads already in another room
         ],
       })
       .pipe(Effect.flip);
-    assert.include(duplicate.message, "same session");
+    assert.include(duplicate.message, "共用同一个会话");
 
     yield* rooms.create({
       projectId: "project-1" as never,
@@ -361,7 +365,7 @@ it.effect("rejects duplicate existing threads or threads already in another room
         ],
       })
       .pipe(Effect.flip);
-    assert.include(taken.message, "already belongs");
+    assert.strictEqual(taken.message, "该会话已属于某个协作室。");
   }),
 );
 
@@ -414,7 +418,7 @@ it.effect("updates maxHops, adds/removes idle members, and refuses removing acti
         removeMemberNames: ["Planner"],
       })
       .pipe(Effect.flip);
-    assert.include(removeSpeaking.message, "still speaking");
+    assert.include(removeSpeaking.message, "正在发言");
 
     yield* rooms.update({
       roomId,
@@ -557,7 +561,7 @@ it.effect(
       const { roomId } = yield* rooms.create(input);
 
       const empty = yield* rooms.post({ roomId, text: "   " }).pipe(Effect.flip);
-      assert.strictEqual(empty.message, "Message cannot be empty.");
+      assert.strictEqual(empty.message, "消息不能为空。");
 
       const pending: ChatAttachment = {
         type: "image",
@@ -637,4 +641,60 @@ it.effect(
       assert.strictEqual(fallback.calls.sent[1]?.member, "Planner");
       assert.include(fallback.calls.sent[1]?.text ?? "", "follow up after");
     }),
+);
+
+it.effect("changes nothing while the rooms file cannot be read, and says where the file is", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const file = path.join(dir, "collab-rooms.json");
+    yield* fs.writeFileString(file, "[{not rooms");
+    const { rooms, calls } = yield* setup({ store: yield* CollabRooms.fileStore(file) });
+
+    for (const attempt of [
+      rooms.create(input),
+      rooms.post({ roomId: "room-none", text: "hello" }),
+      rooms.update({ roomId: "room-none", pinned: true }),
+      rooms.stop("room-none"),
+      rooms.remove("room-none"),
+    ]) {
+      assert.include((yield* Effect.flip(attempt)).message, file);
+    }
+    assert.deepStrictEqual(calls.created, []);
+    assert.deepStrictEqual(yield* rooms.all, []);
+    assert.strictEqual(yield* fs.readFileString(file), "[{not rooms");
+    assert.deepStrictEqual(yield* fs.readDirectory(dir), ["collab-rooms.json"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leaves no temporary file behind when a save cannot be completed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const file = path.join(dir, "collab-rooms.json");
+    // A folder in the file's place: no save can be renamed onto it.
+    yield* fs.makeDirectory(path.join(file, "taken"), { recursive: true });
+
+    yield* (yield* CollabRooms.fileStore(file)).save([]);
+
+    assert.deepStrictEqual(yield* fs.readDirectory(dir), ["collab-rooms.json"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("removes the temporary files an interrupted save left next to the rooms", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const stale = path.join(dir, "collab-rooms.json.tmp-c1d0563f-6685-4fa2-9a61-6ee885ceeb6f");
+    yield* fs.writeFileString(stale, "");
+    // Another file's leftovers are not ours to remove.
+    yield* fs.writeFileString(path.join(dir, "settings.json.tmp-20261204"), "");
+
+    yield* CollabRooms.fileStore(path.join(dir, "collab-rooms.json"));
+
+    assert.deepStrictEqual(yield* fs.readDirectory(dir), ["settings.json.tmp-20261204"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

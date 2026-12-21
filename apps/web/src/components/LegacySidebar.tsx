@@ -39,6 +39,7 @@ import { SidebarArchiveMenuItem, SidebarProjectTools } from "./sidebar/SidebarPr
 import { StickyProjectsTrigger } from "./sidebar/StickyProjectsPanel";
 import { useStickyProjectsStore } from "./sidebar/stickyProjectsStore";
 import { isProjectSticky } from "./sidebar/stickyProjects.logic";
+import { SIDEBAR_CAP_CLASS } from "./sidebar/sectionRows";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
@@ -638,7 +639,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         stackedThreadToast({
           type: "error",
           title: uiText("Unable to open preview"),
-          description: error instanceof Error ? error.message : "The preview could not be opened.",
+          description:
+            error instanceof Error ? error.message : uiText("The preview could not be opened."),
         }),
       );
     })();
@@ -1950,7 +1952,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
           description: uiText("Delete all threads in this project before removing it."),
           actionVariant: "destructive",
           actionProps: {
-            children: "Delete anyway",
+            children: uiText("Delete anyway"),
             onClick: () => {
               void (async () => {
                 toastManager.close(warningToastId);
@@ -2005,13 +2007,17 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                       type: "error",
                       title: uiText('Failed to remove "{0}"', { "0": member.title }),
                       description:
-                        error instanceof Error ? error.message : "Unknown error removing project.",
+                        error instanceof Error
+                          ? error.message
+                          : uiText("Unknown error removing project."),
                     }),
                   );
                 }
               })().catch((error) => {
                 const message =
-                  error instanceof Error ? error.message : "Unknown error removing project.";
+                  error instanceof Error
+                    ? error.message
+                    : uiText("Unknown error removing project.");
                 console.error("Failed to remove project", {
                   projectId: member.id,
                   environmentId: member.environmentId,
@@ -2045,7 +2051,8 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     const result = await removeProject(member);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      const message = error instanceof Error ? error.message : "Unknown error removing project.";
+      const message =
+        error instanceof Error ? error.message : uiText("Unknown error removing project.");
       console.error("Failed to remove project", {
         projectId: member.id,
         environmentId: member.environmentId,
@@ -2328,7 +2335,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     if (clicked === "archive") {
       if (appSettingsConfirmThreadArchive) {
         const confirmed = await api.dialogs.confirm(
-          `Archive ${count} thread${count === 1 ? "" : "s"}?`,
+          count === 1 ? uiText("Archive 1 thread?") : uiText("Archive {count} threads?", { count }),
         );
         if (!confirmed) return;
       }
@@ -2677,7 +2684,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
           : []),
         { id: "rename", label: uiText("Rename thread"), disabled: !canOperateThread },
         ...(appAtomRegistry.get(canShareWithGuestAtom(thread.environmentId))
-          ? [{ id: "share-guest", label: "Share with guest" }]
+          ? [{ id: "share-guest", label: uiText("Share with guest") }]
           : []),
         { id: "set-category", label: uiText("Change category…") },
         { id: "move-project", label: uiText("Move to project…") },
@@ -3497,10 +3504,7 @@ function ProjectListSection({
   return (
     <section className="mb-2" aria-label={label || undefined}>
       {label ? (
-        <div
-          className="px-2 pt-3 pb-1 text-2xs tracking-wider text-sidebar-muted-foreground"
-          data-sidebar-cap=""
-        >
+        <div className={cn(SIDEBAR_CAP_CLASS, "mt-2")} data-sidebar-cap="">
           {label}
         </div>
       ) : null}
@@ -3810,11 +3814,8 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
       ) : null}
       <LocalSecondaryStatus />
       <SidebarGroup>
-        <div className="group/cap mb-1 flex items-center justify-between pl-2 pr-1.5">
-          <span
-            className="text-2xs tracking-wider text-sidebar-muted-foreground"
-            data-sidebar-cap=""
-          >
+        <div className={cn(SIDEBAR_CAP_CLASS, "group/cap justify-between")}>
+          <span data-sidebar-cap="">
             {sidebarGrouping === "category"
               ? uiText("Categories")
               : sidebarGrouping === "project"
@@ -3917,13 +3918,16 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                 </ProjectListSection>
               ))}
               {emptyCategories.length ? (
-                <ul
-                  className="space-y-1 px-2 py-1 text-xs text-sidebar-muted-foreground/75"
-                  aria-label={uiText("Empty categories")}
-                >
+                <ul className="py-1" aria-label={uiText("Empty categories")}>
                   {emptyCategories.map((category) => (
-                    <li key={category.id} className="flex min-h-6 items-center gap-2">
-                      <span aria-hidden className="size-2 shrink-0 rounded-sm bg-current/30" />
+                    <li
+                      key={category.id}
+                      className="text-sidebar-muted-foreground relative flex min-h-7.5 items-center rounded-lg pr-2 pl-5.5 text-ui-body leading-4.5 font-medium"
+                    >
+                      <span
+                        aria-hidden
+                        className="absolute top-[11px] left-2 size-2 rounded-sm bg-current/30"
+                      />
                       <span className="truncate">{category.label}</span>
                     </li>
                   ))}

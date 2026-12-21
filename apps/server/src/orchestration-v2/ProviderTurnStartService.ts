@@ -239,6 +239,14 @@ const startFailureMessage = (error: Error): string => {
   );
 };
 
+const RECOVERY_REASON_LIMIT = 200;
+
+/** A failure message as one short line for the recovery card. */
+const oneLineReason = (error: Error): string => {
+  const line = startFailureMessage(error).replace(/\s+/g, " ").trim();
+  return line.length > RECOVERY_REASON_LIMIT ? `${line.slice(0, RECOVERY_REASON_LIMIT)}…` : line;
+};
+
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
     readonly threadId: ThreadId;
@@ -1708,6 +1716,15 @@ export const layer: Layer.Layer<
                   : "resume_failed",
           errorTag: resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
         });
+        const recoveryReason = uncertainDelivery
+          ? "无法确认原会话收到了哪些历史"
+          : nativeSessionLacksKeptTurns
+            ? "原生会话里没有保留下来的对话"
+            : rejectedHistory
+              ? "原生会话拒绝了已有历史"
+              : resumed._tag === "Success"
+                ? "对话太长，原会话装不下"
+                : oneLineReason(resumed.failure);
         const replacement = yield* loadFromProvider(
           session.ensureThread({
             threadId: projection.thread.id,
@@ -1779,7 +1796,7 @@ export const layer: Layer.Layer<
             placement: "run_start",
           }),
           status: "completed",
-          title: "Recovered context",
+          title: `原会话加载失败，已带着摘要换到新会话。原因：${recoveryReason}`,
           startedAt: createdAt,
           completedAt: createdAt,
           updatedAt: createdAt,

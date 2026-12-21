@@ -4,6 +4,7 @@ import { TianshuWordmark } from "../TianshuWordmark";
 import { useTaskBoard } from "~/taskBoard";
 import { useVisibleThreadShells } from "~/state/entities";
 import { recentProjectThreads, startThreadStatus } from "./newChatStartModel";
+import { greetingForHour } from "./DraftHeroHeadline.logic";
 import type { DraftId } from "~/composerDraftStore";
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
@@ -75,10 +76,7 @@ export function DraftHeroHeadline({
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const uiText = useUiText();
-  const [greeting] = useState(() => {
-    const hour = new Date().getHours();
-    return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  });
+  const [greeting] = useState(() => greetingForHour(new Date().getHours()));
   const threads = useVisibleThreadShells();
   const boards = useTaskBoard((state) => state.data?.tasks);
   const hasContinuation = recentProjectThreads(threads, activeProjectRef).some(

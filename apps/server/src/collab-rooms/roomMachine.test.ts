@@ -432,12 +432,12 @@ describe("memberProblem", () => {
   });
 
   it("refuses too few, too many, repeated or unwritable names", () => {
-    expect(memberProblem([{ name: "A" }], limits)).toContain("at least 2");
+    expect(memberProblem([{ name: "A" }], limits)).toContain("至少需要 2 位");
     expect(
       memberProblem([{ name: "A" }, { name: "B" }, { name: "C" }, { name: "D" }], limits),
-    ).toContain("at most 3");
-    expect(memberProblem([{ name: "A" }, { name: "a" }], limits)).toContain("Two members");
-    expect(memberProblem([{ name: "A B" }, { name: "C" }], limits)).toContain("spaces");
+    ).toContain("最多容纳 3 位");
+    expect(memberProblem([{ name: "A" }, { name: "a" }], limits)).toContain("重名");
+    expect(memberProblem([{ name: "A B" }, { name: "C" }], limits)).toContain("空格");
     expect(memberProblem([{ name: "A" }, { name: "x".repeat(25) }], limits)).toContain("24");
   });
 });

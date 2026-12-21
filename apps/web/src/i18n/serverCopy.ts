@@ -463,7 +463,74 @@ const serverMessages = new Map([
   ["批注页面不匹配", "The annotations belong to a different page."],
   ["批注截图范围无效", "Invalid annotation screenshot area."],
   ["不支持的批注操作", "Unsupported annotation action."],
+  ["这个协作室已不存在。", "This room no longer exists."],
+  ["天枢还在启动，请稍后再试。", "Tianshu is still starting up. Try again in a moment."],
+  ["两个成员不能共用同一个会话。", "Two members cannot share the same session."],
+  ["该会话已属于某个协作室。", "That session already belongs to a collaboration room."],
+  ["消息不能为空。", "Message cannot be empty."],
+  ["当前不支持接入已有会话。", "attaching an existing session is unavailable."],
+  ["该回合已不在成员的会话里。", "The turn is no longer in the member's session."],
+  ["成员没有给出回复。", "The member finished without a reply."],
+  ["已停止", "Stopped"],
+  ["已取消", "Canceled"],
+  ["已回滚", "Rolled back"],
+  ["运行失败", "The run failed"],
+  [
+    "无法确认原会话收到了哪些历史",
+    "It could not be confirmed which history the original session received",
+  ],
+  ["原生会话里没有保留下来的对话", "The native session holds none of the kept conversation"],
+  ["原生会话拒绝了已有历史", "The native session rejected the existing history"],
+  ["对话太长，原会话装不下", "The conversation is too long for the original session"],
 ]);
+
+// Room messages that carry a name, a number or a nested reason; "reason" is translated in turn.
+const roomPatterns: ReadonlyArray<readonly [RegExp, string, ReadonlyArray<string>]> = [
+  [
+    /^无法为 (.+?) 接入已有会话：(.+)$/su,
+    "Could not attach session for {name}: {reason}",
+    ["name", "reason"],
+  ],
+  [
+    /^无法为 (.+?) 开启会话：(.+)$/su,
+    "Could not open a session for {name}: {reason}",
+    ["name", "reason"],
+  ],
+  [/^一条接力链最多进行 (\d+) 轮。$/u, "A chain runs at most {count} turns.", ["count"]],
+  [
+    /^(.+) 正在发言，暂时不能移除。$/u,
+    "Cannot remove {name} while that member is still speaking.",
+    ["name"],
+  ],
+  [/^一个协作室至少需要 (\d+) 位成员。$/u, "A room needs at least {count} members.", ["count"]],
+  [/^一个协作室最多容纳 (\d+) 位成员。$/u, "A room holds at most {count} members.", ["count"]],
+  [
+    /^成员名字不能含空格或 @：「(.*)」。$/u,
+    `A member's name cannot hold spaces or @: "{name}".`,
+    ["name"],
+  ],
+  [
+    /^成员名字最长 24 个字：「(.*)」。$/u,
+    `A member's name is at most 24 characters: "{name}".`,
+    ["name"],
+  ],
+  [/^有两位成员重名：「(.*)」。$/u, `Two members are called "{name}".`, ["name"]],
+  [
+    /^协作室记录读不出来。为避免覆盖，原文件原样保留，所有协作室操作暂停。修好或移走这个文件后重启天枢即可恢复：(.+)$/su,
+    "The collaboration room records could not be read. To avoid overwriting them, the original file was left as it is and all room actions are paused. Repair or move the file, then restart Tianshu: {path}",
+    ["path"],
+  ],
+  [
+    /^原会话加载失败，已带着摘要换到新会话。原因：(.+)$/su,
+    "The original session failed to load, so the conversation moved to a new session with a summary. Reason: {reason}",
+    ["reason"],
+  ],
+];
+
+/** A handoff the server titled as a recovery: the conversation moved to a new session with a summary. */
+export function isRecoveredHandoffTitle(title: string): boolean {
+  return title.startsWith("原会话加载失败，已带着摘要换到新会话");
+}
 
 // Older servers and persisted operations carry the original Chinese copy.
 export function serverCopy(message: string): string {
@@ -502,5 +569,15 @@ export function serverCopy(message: string): string {
       provider: fallback[1],
       fallback: fallback[2],
     });
+  for (const [pattern, template, names] of roomPatterns) {
+    const match = pattern.exec(message);
+    if (match === null) continue;
+    const values: Record<string, string> = {};
+    names.forEach((name, index) => {
+      const value = match[index + 1] ?? "";
+      values[name] = name === "reason" ? serverCopy(value) : value;
+    });
+    return uiText(template, values);
+  }
   return message;
 }

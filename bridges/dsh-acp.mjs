@@ -78,6 +78,17 @@ class LinkLost extends UserError {
   }
 }
 
+/** Why a prompt did not reach the App, said for the client to show with the failed turn; the bridge's own errors pass on. */
+function refused(e) {
+  return e instanceof UserError || e.code
+    ? new UserError(`${e.message}\n（这条消息没有发到 DSH，可以直接重发。）`)
+    : e;
+}
+
+/** The App's cancel ends the running turn and keeps the queue: said when a message of ours could not be taken out. */
+const LEFT_QUEUED =
+  "这条消息仍在 DSH App 里排队，稍后会在 App 里执行；要拦住它，请到 DSH App 里点停止。";
+
 // ------------------------------------------------------------------ ACP over stdio
 const log = (...a) => process.stderr.write(`[dsh-acp] ${a.join(" ")}\n`);
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
@@ -764,6 +775,11 @@ async function runTurn(acpId, s, content) {
     attempts: new Map(),
     tools: new Set(),
     cancelled: false,
+    stopped: false, // a stop ended this run: nothing the App still records is passed on
+    stop: null, // ends this run from `session/cancel`
+    stopReason: null, // what the stop concluded, whatever the App records after it
+    itemId: null, // the App's id of this message, while it could still be waiting in a queue
+    joined: false, // put into a running turn, where a cancel hands it back to the queue unless it was taken
     running: null, // the turn the App is in, as far as this run has seen
     joinRunning: false, // the message went into the running turn before any of its records came
     relayedOther: false,
@@ -784,6 +800,11 @@ async function runTurn(acpId, s, content) {
     finish = r;
   });
   s.turn = t;
+  t.stop = (reason) => {
+    t.stopped = true;
+    t.stopReason = reason;
+    finish(reason);
+  };
   /** What of a recorded message still has to go out: all of it, unless the step streamed (then only what the gap cost). */
   const rest = (stepKey, kind, full) => {
     if (!t.streamedSteps.has(stepKey)) return full;
@@ -803,9 +824,12 @@ async function runTurn(acpId, s, content) {
       (d.inserted || []).some((x) => x.source?.rpcId === requestId)
     ) {
       t.admitted = true;
+      const mine = (d.inserted || []).find((x) => x.source?.rpcId === requestId);
+      t.itemId = typeof mine?.id === "string" ? mine.id : null;
       // Queued (`next-turn`) the message opens the next turn; put into the running turn, it joins that one
       // (known now, or from that turn's next record).
       if (t.turn === null && d.target && d.target !== "next-turn") {
+        t.joined = true;
         if (t.running !== null) t.turn = t.running;
         else t.joinRunning = true;
       }
@@ -815,7 +839,7 @@ async function runTurn(acpId, s, content) {
       t.running = d.turn;
       if (t.admitted && t.turn === null) {
         t.turn = d.turn;
-        if (t.relayedOther)
+        if (t.relayedOther && !t.stopped)
           update(acpId, textChunk("agent_message_chunk", "\n\n（轮到你这条消息了。）\n\n"));
       }
       return;
@@ -825,6 +849,7 @@ async function runTurn(acpId, s, content) {
       else if (d.turn === t.running) t.running = null;
       return;
     }
+    if (t.stopped) return;
     // Until this message's turn starts, a turn already running (one that was not finished, or one the App began
     // by itself when a subagent or a background job finished) is shown as it goes, as the App shows it: the
     // message waits behind it. Once this message's turn starts, only that turn belongs to this run.
@@ -1021,7 +1046,7 @@ async function runTurn(acpId, s, content) {
       await sendPrompt();
     } catch (e) {
       // A network error: the request may or may not have reached the App. Its record shows which.
-      if (!(e instanceof TypeError)) throw e;
+      if (!(e instanceof TypeError)) throw refused(e);
       promptUnsure = true;
       lost = new LinkLost(!appRunning());
     }
@@ -1039,7 +1064,7 @@ async function runTurn(acpId, s, content) {
       if (outcome.reason) {
         reason = outcome.reason;
       } else if (outcome.closed) {
-        reason = { kind: "error", error: { message: "DSH App 中断了这次输出。" } };
+        reason = { kind: "error", error: { message: "App 中断了这次输出。" } };
       } else {
         if (!(outcome.lost instanceof LinkLost)) throw outcome.lost;
         if (++resumes > RESUMES_PER_TURN) throw outcome.lost;
@@ -1051,7 +1076,7 @@ async function runTurn(acpId, s, content) {
             await sendPrompt(); // same requestId
             promptUnsure = false;
           } catch (e) {
-            if (!(e instanceof TypeError)) throw e;
+            if (!(e instanceof TypeError)) throw refused(e);
             lost = new LinkLost(!appRunning());
           }
         } else {
@@ -1059,11 +1084,19 @@ async function runTurn(acpId, s, content) {
         }
       }
     }
+    if (t.stopReason) reason = t.stopReason;
+    if (reason.kind === "left-queued") {
+      // Tianshu shows a turn the user stopped as stopped, whatever the agent answers: the note is what it shows.
+      update(acpId, textChunk("agent_message_chunk", `\n\n（没能停下：${LEFT_QUEUED}）\n\n`));
+      throw new UserError(`没能停下：${LEFT_QUEUED}`);
+    }
     if (t.cancelled || reason.kind === "cancelled" || reason.kind === "aborted")
       return { stopReason: "cancelled" };
-    if (reason.kind === "error") {
-      update(acpId, textChunk("agent_message_chunk", `\n\n${reason.error?.message || "DSH 报错"}`));
-    }
+    // What went out before stays with the turn; the client shows the reason with the turn it fails.
+    if (reason.kind === "error")
+      throw new UserError(`DSH 这一轮没有做完：${reason.error?.message || "DSH 报错"}`);
+    if (reason.kind === "interrupted")
+      throw new UserError("DSH App 中途崩溃或被强制退出过，这一轮没有做完。再发一次即可。");
     return { stopReason: "end_turn" };
   } finally {
     follow.close();
@@ -1072,7 +1105,7 @@ async function runTurn(acpId, s, content) {
 }
 
 function onStreamFrame(acpId, t, f) {
-  if (!f) return;
+  if (!f || t.stopped) return;
   if (f.type === "start") {
     const ours = t.turn !== null && f.turn === t.turn;
     // A turn already running before this message's (known from its recorded events) streams as well.
@@ -1266,17 +1299,10 @@ async function hPrompt(p) {
     await ensureSession(acpId, s);
     if (fresh) await applyModel(s, await catalog(true));
   } catch (e) {
-    if (!(e instanceof UserError) && !e.code) throw e;
-    throw new Error(`${e.message}\n（这条消息没有发到 DSH，可以直接重发。）`);
+    throw refused(e);
   }
-  try {
-    s.started = true;
-    return await runTurn(acpId, s, content);
-  } catch (e) {
-    if (!(e instanceof UserError) && !e.code) throw e;
-    update(acpId, textChunk("agent_message_chunk", `\n\n${e.message}`));
-    return { stopReason: "end_turn" };
-  }
+  s.started = true;
+  return runTurn(acpId, s, content);
 }
 
 /** Read a session's history through the App: the follow opening carries the newest records and the projections. */
@@ -1424,13 +1450,33 @@ async function hList(p) {
 
 async function hCancel(p) {
   const s = SESS.get(p?.sessionId);
-  if (!s?.dsh || !s.turn) return;
-  s.turn.cancelled = true;
+  const t = s?.turn;
+  if (!s?.dsh || !t) return;
+  t.cancelled = true;
+  // The App's cancel ends the running turn and keeps the queue. A message of ours that may still be in it is
+  // taken out first, by the id its record gave; only an App that says so makes this stop a plain cancel.
+  const waiting = t.turn === null || t.joined;
+  let left = false;
+  if (waiting) {
+    t.stopped = true;
+    try {
+      if (!t.itemId) throw new Error("the App gave no id for this message");
+      await app.call(
+        "session/updateQueue",
+        { request: { sessionId: s.dsh, itemId: t.itemId, action: { kind: "remove" } } },
+        false,
+      );
+    } catch (e) {
+      left = e.code !== "session/queue-item-not-found";
+      if (left) log(`the message may still be waiting in the App: ${e.message}`);
+    }
+  }
   try {
     await app.call("session/cancel", { request: { sessionId: s.dsh } });
   } catch (e) {
     log("cancel:", e.message);
   }
+  if (waiting) t.stop({ kind: left ? "left-queued" : "cancelled" });
 }
 
 const HANDLERS = {

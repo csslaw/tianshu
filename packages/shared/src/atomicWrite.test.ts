@@ -60,6 +60,21 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
+  it.effect("writes bytes as they are", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+      const filePath = path.join(root, "page.loro");
+      const bytes = new Uint8Array([0, 255, 1, 254, 10, 13]);
+
+      yield* writeFileStringAtomically({ filePath, contents: bytes });
+
+      assert.deepStrictEqual(yield* fs.readFile(filePath), bytes);
+      assert.deepStrictEqual(yield* fs.readDirectory(root), ["page.loro"]);
+    }),
+  );
+
   it.effect("keeps a symlinked file linked and rewrites its destination", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

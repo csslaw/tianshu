@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { TestClock } from "effect/testing";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -205,6 +206,36 @@ it.effect(
         threadId: root,
       });
       assert.isNull((yield* projections.getThread(root)).archivedAt);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "restoring an idle-archived thread restamps it, so inactivity archiving starts over",
+  () =>
+    Effect.gen(function* () {
+      yield* create;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("archive:idle"),
+        threadId: root,
+        requireIdle: true,
+      });
+      const archived = yield* projections.getThread(root);
+      assert.isNotNull(archived.archivedAt);
+      yield* TestClock.adjust("40 days");
+      yield* orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("archive:restore"),
+        threadId: root,
+      });
+      const restored = yield* projections.getThread(root);
+      assert.isNull(restored.archivedAt);
+      assert.isAbove(
+        DateTime.toEpochMillis(restored.updatedAt),
+        DateTime.toEpochMillis(archived.updatedAt) + 39 * 86_400_000,
+      );
     }).pipe(Effect.provide(layer)),
 );
 

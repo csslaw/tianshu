@@ -139,20 +139,18 @@ const make = Effect.gen(function* () {
       // A wake run may hold a plan written any time since the loop began; a user run, one from
       // this run.
       const wake = yield* isWakeRun(loop.threadId, run);
-      const plan = planOfRun({
-        wake,
-        proposed: output.plan,
-        kept: yield* keptPlan(
-          loop.threadId,
-          wake ? Date.parse(loop.createdAt) : DateTime.toEpochMillis(run.requestedAt),
-        ),
-        reply: output.reply,
-      });
+      const kept = yield* keptPlan(
+        loop.threadId,
+        wake ? Date.parse(loop.createdAt) : DateTime.toEpochMillis(run.requestedAt),
+      );
+      const plan = planOfRun({ wake, proposed: output.plan, kept, reply: output.reply });
+      const explicit = output.plan !== null || kept !== null;
       // The planner is still working after a background task: wait for its real plan.
       if (wake && plan === null) return;
       yield* loops.handle(loop.threadId, {
         type: "plan_settled",
         ok,
+        explicit,
         plan,
         at: yield* now,
       });

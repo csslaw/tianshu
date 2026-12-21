@@ -31,6 +31,7 @@ import {
   type WorkflowProposal,
   type WorkflowRoleSlot,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -46,6 +47,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
+import { removeStaleTempFiles, setAsideUnreadable } from "../stateFile.ts";
 import { PYTHON_WORKFLOW_HARNESS } from "./pythonHarness.ts";
 import {
   formatWorkflowReport,
@@ -1003,10 +1005,15 @@ export const makeWith = Effect.fn("DynamicWorkflows.make")(function* (
 
 export const make = makeWith(undefined);
 
+/**
+ * Workflows in a JSON file, saved whole and atomically. An unreadable file is put aside, not
+ * saved over, and the server starts with nothing recorded.
+ */
 export const fileStore = Effect.fn("DynamicWorkflows.fileStore")(function* (stateDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(stateDir, "dynamic-workflows.json");
+  yield* removeStaleTempFiles(file);
 
   const load = fs.readFileString(file).pipe(
     Effect.flatMap((text) => decodeSnapshot(text)),
@@ -1015,19 +1022,21 @@ export const fileStore = Effect.fn("DynamicWorkflows.fileStore")(function* (stat
       PlatformError.isPlatformError(error) && error.reason._tag === "NotFound"
         ? Effect.succeed(EMPTY_SNAPSHOT)
         : Effect.logWarning("Could not read dynamic workflows state", error).pipe(
+            Effect.andThen(setAsideUnreadable(fs, file)),
             Effect.as(EMPTY_SNAPSHOT),
           ),
     ),
   );
 
   const save = Effect.fn("DynamicWorkflows.save")(
-    function* (snapshot: DynamicWorkflowSnapshot) {
-      const text = encodeJson(snapshot, 2);
-      const temp = `${file}.tmp-${NodeCrypto.randomUUID()}`;
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-      yield* fs.writeFileString(temp, text);
-      yield* fs.rename(temp, file);
-    },
+    (snapshot: DynamicWorkflowSnapshot) =>
+      writeFileStringAtomically({
+        filePath: file,
+        contents: encodeJson(snapshot, 2),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      ),
     Effect.catch((error) => Effect.logWarning("Could not save dynamic workflows state", error)),
   );
 

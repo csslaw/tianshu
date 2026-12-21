@@ -68,6 +68,7 @@ export interface SettingsSearchItem {
   readonly localEnvironmentOnly?: boolean;
   readonly primaryEnvironmentOnly?: boolean;
   readonly wslAvailableOnly?: boolean;
+  readonly boringSidebarAvailableOnly?: boolean;
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
@@ -82,6 +83,7 @@ export interface SettingsSearchAvailability {
   readonly hasProviderSettingsEnvironment: boolean;
   readonly canManageLocalBackend: boolean;
   readonly isWslSettingsRowVisible: boolean;
+  readonly isBoringSidebarRowVisible?: boolean;
   readonly hasThreadAutoSettlement: boolean;
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
@@ -545,6 +547,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",
+    boringSidebarAvailableOnly: true,
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
@@ -553,6 +556,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
     targetId: "boring-sidebar",
+    boringSidebarAvailableOnly: true,
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
   {
@@ -876,7 +880,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "sub-session-confirmation",
-    title: msg("Confirm sub-sessions before they start"),
+    get title() {
+      return uiText("Confirm sub-sessions before they start");
+    },
     to: "/settings/chat",
     searchTerms: [msg("sub-session delegate child agent confirm preview approve")],
     scope: "environment-defaults",
@@ -902,7 +908,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "provider-auto-update",
-    title: msg("Update agents automatically"),
+    get title() {
+      return uiText("Update agents automatically");
+    },
     to: "/settings/maintenance",
     searchTerms: [msg("auto update agents install new versions automatically")],
     scope: "environment-defaults",
@@ -1066,13 +1074,17 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "privacy-policy",
-    title: msg("Data and privacy"),
+    get title() {
+      return uiText("Data and privacy");
+    },
     to: "/settings/about",
     searchTerms: [msg("telemetry analytics usage data tracking legal opt out")],
   },
   {
     id: "based-on",
-    title: msg("Based on"),
+    get title() {
+      return uiText("Based on");
+    },
     to: "/settings/about",
     searchTerms: [msg("T3 Code open source fork credits license")],
   },
@@ -1734,6 +1746,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&
       (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
+      (!item.boringSidebarAvailableOnly || availability.isBoringSidebarRowVisible === true) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&

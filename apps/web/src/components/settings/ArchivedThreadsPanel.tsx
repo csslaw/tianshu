@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useUiText } from "~/i18n/useUiText";
 import { m as resolveMessage } from "~/i18n/messages";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
@@ -47,6 +48,7 @@ type ArchiveAction = (typeof ARCHIVE_ACTIONS)[number]["action"];
 export function ArchivedThreadsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const uiText = useUiText();
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
@@ -212,6 +214,9 @@ export function ArchivedThreadsPanel() {
 
   return (
     <SettingsPageContainer>
+      <p className="text-sm text-muted-foreground">
+        {uiText("Archived threads can be restored at any time.")}
+      </p>
       {archivedGroups.length === 0 ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}

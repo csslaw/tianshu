@@ -14,12 +14,13 @@ import { threadResumeToken } from "../../resumeCard";
 
 const toast = vi.hoisted(() => ({ add: vi.fn(() => "toast"), close: vi.fn() }));
 const shell = vi.hoisted(() => ({ value: null as unknown }));
+const projectionRead = vi.hoisted(() => vi.fn((_ref: unknown) => null));
 vi.mock("../ui/toast", () => ({ toastManager: toast }));
 vi.mock("../../useWallArtifacts", () => ({ useWallArtifacts: () => ({ artifacts: [] }) }));
 vi.mock("../../state/entities", async (original) => ({
   ...(await original<typeof import("../../state/entities")>()),
   useQuietThreadShell: () => shell.value as never,
-  useQuietThreadProjection: () => null,
+  useQuietThreadProjection: (ref: unknown) => projectionRead(ref) as never,
 }));
 const ref = scopeThreadRef(EnvironmentId.make("strip-test"), ThreadId.make("strip-test"));
 const key = scopedThreadKey(ref);
@@ -32,6 +33,7 @@ function setup(reason: string) {
   useResumeCardStore.getState().open({ key, token: "one", ref, title: "Ready", reason });
   return {
     [Symbol.dispose]() {
+      shell.value = null;
       useResumeCardStore.setState(previous, true);
       useTaskBoard.setState(previousTasks, true);
     },
@@ -76,6 +78,21 @@ it.each([
     expect(resume).not.toHaveBeenCalled();
   },
 );
+it.each([
+  { name: "a draft thread the server does not know yet", known: false },
+  { name: "a thread the server already lists", known: true },
+])("reads the thread projection only for $name", async ({ known }) => {
+  using _state = setup("需要你扫码");
+  shell.value = known ? { latestRun: null, lineage: {} } : null;
+  projectionRead.mockClear();
+  await using _screen = await render(
+    <InboxStrip threadRef={ref} prompt="" disabled={false} onContinue={async () => {}} />,
+  );
+  expect(projectionRead).toHaveBeenCalled();
+  expect(projectionRead.mock.calls.every(([arg]) => (known ? arg === ref : arg === null))).toBe(
+    true,
+  );
+});
 it("opens reminder choices above the strip and closes without continuing", async () => {
   using _state = setup("需要你扫码");
   using _now = vi.spyOn(Date, "now").mockReturnValue(1794820000000);

@@ -1,10 +1,13 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
-import { VibeLearning, make } from "./VibeLearning.ts";
+import { VibeLearning, fileStore, make } from "./VibeLearning.ts";
 
 describe("VibeLearning service", () => {
   it.effect(
@@ -282,5 +285,28 @@ describe("VibeLearning service", () => {
         yield* vl.removeEdge(edgeRes.edgeId);
         expect((yield* vl.current).edges).toEqual([]);
       }).pipe(Effect.provideServiceEffect(VibeLearning, make)),
+  );
+});
+
+describe("VibeLearning history file", () => {
+  it.effect("moves an unreadable history aside and keeps it through the next save", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const file = path.join(dir, "vibe-learning.json");
+      yield* fs.writeFileString(file, "{not json");
+      const store = yield* fileStore(file);
+      const loaded = yield* store.load;
+      expect(loaded.sessions).toEqual([]);
+      yield* store.save(loaded);
+      const names = (yield* fs.readDirectory(dir)).toSorted();
+      expect(names).toEqual([
+        "vibe-learning.json",
+        expect.stringMatching(/^vibe-learning\.json\.unreadable-\d+$/),
+      ]);
+      expect(yield* fs.readFileString(path.join(dir, names[1] ?? ""))).toBe("{not json");
+      expect((yield* store.load).sessions).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

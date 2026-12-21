@@ -73,9 +73,43 @@ describe("loop steps", () => {
     expect(ready.loop.status).toBe("plan_ready");
     expect(ready.loop.plan).toBe("Plan A");
     expect(ready.actions).toEqual([]);
-    const revised = step(ready.loop, { type: "plan_settled", ok: true, plan: "Plan B", at: AT });
+    const revised = step(ready.loop, {
+      type: "plan_settled",
+      ok: true,
+      explicit: true,
+      plan: "Plan B",
+      at: AT,
+    });
     expect(revised.loop.status).toBe("plan_ready");
     expect(revised.loop.plan).toBe("Plan B");
+  });
+
+  it("keeps a waiting plan when a plain reply arrives", () => {
+    const ready = loop({ status: "plan_ready", plan: "Plan A" });
+    const answered = step(ready, {
+      type: "plan_settled",
+      ok: true,
+      explicit: false,
+      plan: "an answer to a question",
+      at: AT,
+    });
+    expect(answered.loop).toEqual(ready);
+    expect(answered.actions).toEqual([]);
+  });
+
+  it("keeps a waiting plan when the run failed", () => {
+    const ready = loop({ status: "plan_ready", plan: "Plan A" });
+    for (const explicit of [true, false]) {
+      const failed = step(ready, {
+        type: "plan_settled",
+        ok: false,
+        explicit,
+        plan: null,
+        at: AT,
+      });
+      expect(failed.loop).toEqual(ready);
+      expect(failed.actions).toEqual([]);
+    }
   });
 
   it("starts the executor only after the user confirms", () => {

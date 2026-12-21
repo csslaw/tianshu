@@ -6,7 +6,7 @@ import { ensureLoroReady, LoroDoc } from "../loro";
 
 import type { TodayDate } from "../model/dates";
 import { configureTodayTextStyles } from "../model/outline";
-import { createTodayPageStore, type TodayPageStore } from "./page-store";
+import { createTodayPageStore, type TodayPageStore, type TodaySaveState } from "./page-store";
 import { createManagedStoreCache } from "./ref-tracker";
 import type { DailyNoteDateEntry, DailyNotesRepoPort } from "./repo-port";
 
@@ -24,8 +24,12 @@ export type TodayPageStoreCache = {
   observeDates(listener: (entries: readonly DailyNoteDateEntry[]) => void): () => void;
   /** Re-read the index and pull in days another window saved. */
   refresh(): Promise<void>;
-  /** Saves every open page's pending changes. */
-  flushAll(): Promise<void>;
+  /** The worst save state among the open pages and the released pages still saving. */
+  saveState(): TodaySaveState;
+  /** The listener runs when `saveState()` changes. */
+  subscribeSaveState(listener: () => void): () => void;
+  /** Saves every open page's pending changes; never rejects, resolves false if any is still unsaved. */
+  flushAll(): Promise<boolean>;
   releaseIdle(): Promise<void>;
   disposeAll(): Promise<void>;
 };
@@ -43,9 +47,44 @@ export function createTodayPageStoreCache(options: {
   const entries = new Map<TodayDate, DailyNoteDateEntry>();
   const dateListeners = new Set<(entries: readonly DailyNoteDateEntry[]) => void>();
   let indexLoaded: Promise<void> | undefined;
-  // Final saves of released pages, awaited before the same day is opened again.
-  const closing = new Map<string, Promise<void>>();
+  // First save attempt of a released page, awaited before the same day is opened again.
+  const closing = new Map<string, Promise<unknown>>();
   const open = new Map<string, TodayPageStore>();
+  // Released pages whose changes are not saved yet. The page store owns its own retry timer, so it
+  // keeps retrying; the model is destroyed only once it is saved. Opening the day again takes the
+  // page back from here instead of reading the older saved version.
+  const unsaved = new Map<string, { store: TodayPageStore; destroy: () => void }>();
+  const saveListeners = new Set<() => void>();
+  const SAVE_STATE_RANK: Record<TodaySaveState, number> = {
+    saved: 0,
+    unsaved: 1,
+    retrying: 2,
+    failed: 3,
+  };
+  const aggregateSaveState = (): TodaySaveState => {
+    let worst: TodaySaveState = "saved";
+    const stores = [...open.values(), ...[...unsaved.values()].map((entry) => entry.store)];
+    for (const store of stores) {
+      const state = store.saveState();
+      if (SAVE_STATE_RANK[state] > SAVE_STATE_RANK[worst]) worst = state;
+    }
+    return worst;
+  };
+  let lastSaveState = aggregateSaveState();
+  const publishSaveState = () => {
+    const next = aggregateSaveState();
+    if (next === lastSaveState) return;
+    lastSaveState = next;
+    for (const listener of saveListeners) listener();
+  };
+
+  const settleUnsaved = (docId: string) => {
+    const entry = unsaved.get(docId);
+    if (!entry || entry.store.saveState() !== "saved") return;
+    unsaved.delete(docId);
+    entry.destroy();
+    publishSaveState();
+  };
 
   const sorted = () => [...entries.values()].toSorted((a, b) => (a.date < b.date ? 1 : -1));
   const emit = () => {
@@ -78,6 +117,13 @@ export function createTodayPageStoreCache(options: {
     },
     create: async (docId) => {
       const date = docId as TodayDate;
+      const kept = unsaved.get(docId);
+      if (kept) {
+        unsaved.delete(docId);
+        open.set(docId, kept.store);
+        publishSaveState();
+        return kept.store;
+      }
       await closing.get(docId);
       await ensureLoroReady();
       const loaded = await repo.load(date);
@@ -98,16 +144,30 @@ export function createTodayPageStoreCache(options: {
           emit();
         },
         onBackgroundError: (error) => options.onBackgroundError?.(date, error),
+        onSaveStateChange: () => {
+          publishSaveState();
+          settleUnsaved(docId);
+        },
       });
       open.set(docId, store);
-      const dispose = store.dispose.bind(store);
+      publishSaveState();
+      const destroy = store.dispose.bind(store);
       store.dispose = () => {
         open.delete(docId);
+        if (store.saveState() === "saved") {
+          destroy();
+          publishSaveState();
+          return;
+        }
+        unsaved.set(docId, { store, destroy });
+        publishSaveState();
+        const attempt = store.flush().then(() => settleUnsaved(docId));
         closing.set(
           docId,
-          store.flush().finally(() => closing.delete(docId)),
+          attempt.finally(() => {
+            if (closing.get(docId) === attempt) closing.delete(docId);
+          }),
         );
-        dispose();
       };
       return store;
     },
@@ -161,9 +221,19 @@ export function createTodayPageStoreCache(options: {
       await loadIndex();
       await Promise.all([...open.values()].map((store) => store.syncFromServer()));
     },
+    saveState: aggregateSaveState,
+    subscribeSaveState: (listener) => {
+      saveListeners.add(listener);
+      return () => {
+        saveListeners.delete(listener);
+      };
+    },
     flushAll: async () => {
-      await Promise.all([...open.values()].map((store) => store.flush()));
+      const stores = [...open.values(), ...[...unsaved.values()].map((entry) => entry.store)];
+      const results = await Promise.all(stores.map((store) => store.flush()));
       await Promise.all(closing.values());
+      for (const docId of unsaved.keys()) settleUnsaved(docId);
+      return results.every(Boolean);
     },
     releaseIdle: async () => {
       idle.length = 0;
@@ -175,6 +245,10 @@ export function createTodayPageStoreCache(options: {
       dateListeners.clear();
       await stores.disposeAll();
       await Promise.all(closing.values());
+      // The workspace is going away: stop the retries of pages that never got saved.
+      for (const entry of unsaved.values()) entry.destroy();
+      unsaved.clear();
+      publishSaveState();
     },
   };
 }

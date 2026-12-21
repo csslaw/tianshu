@@ -35,6 +35,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { shellEnvironment } from "../../state/shell";
 import { Button } from "../ui/button";
+import { MiddleTruncate } from "../ui/middle-truncate";
 import { cn } from "~/lib/utils";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -687,27 +688,20 @@ export const ArtifactWall = memo(function ArtifactWall({
                                 : "h-6 w-9.5 shrink-0 rounded-sm bg-muted object-cover ring-1 ring-border"
                             }
                           />
-                        ) : (
+                        ) : isArtifactVideo(a) ? (
                           <span
                             data-artifact-type={a.kind}
                             className={
                               apple
                                 ? "flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-4xs font-semibold"
-                                : "w-9.5 shrink-0 truncate text-3xs font-semibold tracking-wide text-muted-foreground"
+                                : "flex w-9.5 shrink-0 items-center justify-center text-3xs font-semibold tracking-wide text-muted-foreground"
                             }
                           >
-                            {isArtifactVideo(a) ? (
-                              <PlayIcon
-                                className="size-3.5"
-                                aria-label={a.extension.toUpperCase()}
-                              />
-                            ) : (
-                              a.extension.toUpperCase()
-                            )}
+                            <PlayIcon className="size-3.5" aria-label={a.extension.toUpperCase()} />
                           </span>
-                        )}
+                        ) : null}
                         <span className="min-w-0 flex-1 text-xs text-foreground/85 group-hover:text-foreground">
-                          <span className="block truncate">{a.name}</span>
+                          <MiddleTruncate className="flex" value={a.name} showTitle={false} />
                           {apple ? (
                             <small className="block truncate text-3xs text-muted-foreground">
                               {a.path.replaceAll("\\", "/").split("/").slice(-2, -1)[0] || "/"}

@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- unique temporary file names for atomic writes.
-import * as NodeCrypto from "node:crypto";
-
 import {
   type DailyNoteEntry,
   DailyNoteError,
@@ -9,6 +6,7 @@ import {
   type SaveDailyNoteInput,
   type SaveDailyNoteResult,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -72,16 +70,11 @@ const make = Effect.gen(function* () {
       Effect.map((option) => (option?._tag === "Some" ? option.value : null)),
     );
 
-  const writeAtomically = Effect.fn("DailyNotes.writeAtomically")(function* (
-    file: string,
-    data: Uint8Array | string,
-  ) {
-    const temporary = `${file}.tmp-${NodeCrypto.randomUUID()}`;
-    yield* typeof data === "string"
-      ? fs.writeFileString(temporary, data)
-      : fs.writeFile(temporary, data);
-    yield* fs.rename(temporary, file);
-  });
+  const writeAtomically = (file: string, data: Uint8Array | string) =>
+    writeFileStringAtomically({ filePath: file, contents: data }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
 
   const get = Effect.fn("DailyNotes.get")(function* (date: string) {
     const meta = yield* readMeta(date);

@@ -1482,7 +1482,9 @@ export const StorageCleanupSettings = Schema.Struct({
   browserArtifactsAfterDays: StorageRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  logsAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  logsAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(30))),
+  /** Archives, never deletes, top-level threads with no activity for 30 days. */
+  archiveInactiveThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
@@ -2025,6 +2027,7 @@ export const ServerSettingsPatch = Schema.Struct({
       worktreeUnchanged: Schema.optionalKey(Schema.Boolean),
       browserArtifactsAfterDays: Schema.optionalKey(StorageRetentionDays),
       logsAfterDays: Schema.optionalKey(StorageRetentionDays),
+      archiveInactiveThreads: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),

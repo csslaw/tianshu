@@ -8,6 +8,7 @@ import type { BoardTask } from "../../taskBoard.logic";
 import { useQuietThreadProjection, useThreadShell } from "../../state/entities";
 import { taskProgressSnapshot } from "../../taskProgress";
 import { resumeCardDetails, lastRequestSentence } from "../../resumeCard";
+import { SIDEBAR_ROW_DETAIL_CLASS } from "./sectionRows";
 
 export function InboxProgress({
   thread,
@@ -44,8 +45,12 @@ export function InboxProgress({
         ) ?? detail);
   return (
     <>
-      <span className="block truncate text-xs text-sidebar-muted-foreground">
-        <span className={reason === "运行失败" ? "text-destructive" : "text-warning"}>
+      <span className={SIDEBAR_ROW_DETAIL_CLASS}>
+        <span
+          className={
+            reason === "运行失败" ? "text-destructive-foreground" : "text-warning-foreground"
+          }
+        >
           {inboxLabel(reason)}
         </span>
         {approval
@@ -60,7 +65,7 @@ export function InboxProgress({
             count: model.steps.filter((step) => step.status === "completed").length,
             total: model.steps.length,
           })}
-          className="mt-1 flex h-0.75 gap-0.5 overflow-hidden rounded-full"
+          className="absolute right-2 bottom-0.5 left-5.5 flex h-0.75 gap-0.5 overflow-hidden rounded-full"
         >
           {model.steps.map((step, index) => (
             <span

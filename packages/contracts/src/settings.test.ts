@@ -56,7 +56,7 @@ it("drops theme defaults from a client's settings patch", () => {
 });
 
 describe("storage cleanup settings", () => {
-  it("keeps cleanup disabled for existing installations", () => {
+  it("keeps worktree cleanup disabled for existing installations, and trims logs and idle threads", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
     expect(decodeServerSettings({}).storageCleanup).toEqual({
       worktreeAfterDays: null,
@@ -66,7 +66,8 @@ describe("storage cleanup settings", () => {
       worktreeUnchanged: false,
       worktreeKeepWhen: "uncommitted-changes",
       browserArtifactsAfterDays: null,
-      logsAfterDays: null,
+      logsAfterDays: 30,
+      archiveInactiveThreads: true,
     });
   });
 

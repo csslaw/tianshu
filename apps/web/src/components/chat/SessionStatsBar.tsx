@@ -219,7 +219,9 @@ export const SessionStatsBar = memo(function SessionStatsBar({
 
         {stats.usageReported ? (
           <>
-            <span aria-hidden="true" data-v9-stats-sep />
+            <span aria-hidden="true" data-v9-stats-sep>
+              ·
+            </span>
             <Popover
               open={open === "tokens"}
               onOpenChange={(next) => setOpen(next ? "tokens" : null)}
@@ -268,7 +270,9 @@ export const SessionStatsBar = memo(function SessionStatsBar({
           </>
         ) : current !== null ? (
           <>
-            <span aria-hidden="true" data-v9-stats-sep />
+            <span aria-hidden="true" data-v9-stats-sep>
+              ·
+            </span>
             <span className="px-2 text-xs text-muted-foreground">
               {uiText("Reported after this turn")}
             </span>

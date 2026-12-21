@@ -45,7 +45,7 @@ export interface ParsedSubSessionPrompt {
 }
 
 export function parseSubSessionPrompt(text: string): ParsedSubSessionPrompt | undefined {
-  if (!text.includes(HEAD)) return undefined;
+  if (!text.trimStart().startsWith(HEAD)) return undefined;
   const task = /<task>\n([\s\S]*?)\n<\/task>/.exec(text)?.[1]?.trim();
   if (!task) return undefined;
   let providerInstanceId: string | null = null;

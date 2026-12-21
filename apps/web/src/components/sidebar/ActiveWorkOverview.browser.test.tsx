@@ -112,7 +112,11 @@ describe("active work navigation", () => {
         navigate={navigate}
       />,
     );
-    await expect.element(screen.getByText("No active tasks")).toBeVisible();
+    // An empty section keeps only its caption: no placeholder line and no zero count.
+    const overview = screen.getByRole("region", { name: "Running tasks overview" });
+    await expect.element(overview.getByText("Running")).toBeVisible();
+    await expect.element(overview.getByText("No active tasks")).not.toBeInTheDocument();
+    await expect.element(overview.getByText("0")).not.toBeInTheDocument();
   });
   it.each([390, 1440])(
     "fits a 280px sidebar at viewport %i and exposes disconnected state",

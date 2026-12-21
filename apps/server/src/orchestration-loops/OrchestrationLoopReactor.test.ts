@@ -17,6 +17,8 @@ const RUN_STARTED = "2026-12-01T01:43:17.000Z";
 const fixture = (input: {
   readonly triggeredBy: "user" | "agent";
   readonly reply: string;
+  readonly status?: "planning" | "plan_ready";
+  readonly proposedPlan?: string;
   readonly keptPlan?: { readonly markdown: string; readonly updatedAt: string };
 }) => {
   const events: unknown[] = [];
@@ -33,7 +35,17 @@ const fixture = (input: {
           },
           { id: "m-reply", role: "assistant", runId: "run-2", text: input.reply },
         ],
-        plans: [],
+        plans:
+          input.proposedPlan === undefined
+            ? []
+            : [
+                {
+                  kind: "proposed_plan",
+                  runId: "run-2",
+                  status: "proposed",
+                  markdown: input.proposedPlan,
+                },
+              ],
       }),
   };
   const loops = {
@@ -41,7 +53,7 @@ const fixture = (input: {
       Effect.succeed({
         id: "loop-1",
         threadId: THREAD,
-        status: "planning",
+        status: input.status ?? "planning",
         createdAt: LOOP_STARTED,
       }),
     handle: (_thread: string, event: unknown) => Effect.sync(() => void events.push(event)),
@@ -131,5 +143,37 @@ it.effect("ignores a plan kept from before the loop began", () =>
       keptPlan: { markdown: "OLD PLAN", updatedAt: "2026-11-30T08:00:00.000Z" },
     });
     assert.deepStrictEqual(events, []);
+  }),
+);
+
+it.effect("marks a plan the planner proposed as explicit while one waits for the user", () =>
+  Effect.gen(function* () {
+    const events = yield* settle({
+      triggeredBy: "user",
+      status: "plan_ready",
+      reply: "Here it is.",
+      proposedPlan: "NEW PLAN",
+    });
+    assert.deepStrictEqual(
+      events.map((event) => ({
+        plan: (event as { plan: string }).plan,
+        explicit: (event as { explicit: boolean }).explicit,
+      })),
+      [{ plan: "NEW PLAN", explicit: true }],
+    );
+  }),
+);
+
+it.effect("marks a plain reply as not explicit while a plan waits for the user", () =>
+  Effect.gen(function* () {
+    const events = yield* settle({
+      triggeredBy: "user",
+      status: "plan_ready",
+      reply: "Yes, that file is safe to touch.",
+    });
+    assert.deepStrictEqual(
+      events.map((event) => (event as { explicit: boolean }).explicit),
+      [false],
+    );
   }),
 );

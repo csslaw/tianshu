@@ -14,6 +14,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { useLegacySidebarEnabled } from "~/hooks/useSettings";
 
 /** Features still settling in. */
 export function LabsSettingsPanel() {
@@ -61,6 +62,9 @@ function BoringSidebarRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  const legacySidebarInUse = useLegacySidebarEnabled();
+  // Hidden while the legacy sidebar is in use; anyone already on the boring sidebar keeps the way back.
+  if (legacySidebarInUse) return null;
   return (
     <SettingsRow
       {...searchableSetting("boring-sidebar")}

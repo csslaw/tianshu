@@ -7,6 +7,7 @@ import {
   ArrowUpRightIcon,
   CheckIcon,
   MessageSquareIcon,
+  MoreHorizontalIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -20,7 +21,16 @@ import { useState } from "react";
 
 import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import {
   Select,
   SelectItem,
@@ -29,6 +39,8 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { SidebarInset } from "~/components/ui/sidebar";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { isElectron } from "~/env";
 import { useUiText } from "~/i18n/useUiText";
@@ -40,8 +52,17 @@ import {
 } from "~/dailyNotes/thread-mention";
 import { collabRooms, useCollabRooms } from "~/state/collabRooms";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
-import { useEnvironmentProviders, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  useEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
+import {
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+  type ProviderInstanceEntry,
+} from "~/providerInstances";
 
 import { activeTurnsOf } from "./collabRoomLive";
 import {
@@ -55,7 +76,10 @@ import {
   type RoomsHubTab,
 } from "./collabRoomManagement";
 import { NewCollabRoomDialog } from "./NewCollabRoomDialog";
+import { projectDisplayTitle } from "./projectDisplayTitle";
+import { useRoomCommand, useRoomFailureToast } from "./useRoomCommand";
 
+const MEMBER_CHIP_LIMIT = 5;
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
 function RoomHubCard(props: {
@@ -64,14 +88,14 @@ function RoomHubCard(props: {
   projectTitle: string | undefined;
   needsApproval: boolean;
   needsQuestion: boolean;
-  providers: ReadonlyArray<ServerProvider>;
+  providerEntries: ReadonlyMap<string, ProviderInstanceEntry>;
   instanceByThreadKey: ReadonlyMap<string, string>;
 }) {
   const uiText = useUiText();
   const navigate = useNavigate();
-  const update = useAtomCommand(collabRooms.update, { reportFailure: false });
-  const stop = useAtomCommand(collabRooms.stop, { reportFailure: false });
-  const remove = useAtomCommand(collabRooms.remove, { reportFailure: false });
+  const update = useRoomCommand(collabRooms.update);
+  const stop = useRoomCommand(collabRooms.stop);
+  const remove = useRoomCommand(collabRooms.remove);
   const [editingTitle, setEditingTitle] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
@@ -95,6 +119,8 @@ function RoomHubCard(props: {
   };
 
   const openRoom = () => void navigate({ to: "/rooms/$roomId", params: { roomId: room.id } });
+  const visibleMembers = room.members.slice(0, MEMBER_CHIP_LIMIT);
+  const hiddenMembers = room.members.slice(MEMBER_CHIP_LIMIT);
 
   return (
     <article
@@ -111,7 +137,7 @@ function RoomHubCard(props: {
         event.dataTransfer.effectAllowed = "copyMove";
       }}
       className={cn(
-        "flex flex-col gap-2.5 rounded-xl border p-3.5 transition-colors",
+        "flex h-full flex-col gap-3 rounded-xl border p-4 transition-colors",
         needsAttention
           ? "border-warning/60 bg-warning-surface/20"
           : running
@@ -120,7 +146,7 @@ function RoomHubCard(props: {
       )}
       data-collab-hub-card={room.id}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2">
         <span
           className={cn(
             "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-medium",
@@ -161,115 +187,117 @@ function RoomHubCard(props: {
           </span>
         ) : null}
 
-        {editingTitle !== null ? (
-          <div className="flex min-w-40 flex-1 items-center gap-1">
-            <Input
-              autoFocus
-              size="compact"
-              aria-label={uiText("Room title")}
-              value={editingTitle}
-              onChange={(event) => setEditingTitle(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return;
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  commitRename(event.currentTarget.value);
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  setEditingTitle(null);
-                }
-              }}
-            />
-            <Button size="icon-xs" variant="ghost" onClick={() => commitRename(editingTitle)}>
-              <CheckIcon className="size-3.5" />
-            </Button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="hover:text-primary min-w-0 flex-1 truncate text-left text-sm font-medium"
-            onClick={openRoom}
-          >
-            {room.title}
-          </button>
-        )}
-
-        {props.projectTitle !== undefined ? (
-          <span className="bg-muted text-muted-foreground max-w-44 shrink-0 truncate rounded px-1.5 py-0.5 text-2xs">
-            {props.projectTitle}
-          </span>
-        ) : null}
-
         {relativeTime !== "" ? (
-          <span className="text-muted-foreground shrink-0 text-2xs tabular-nums">
+          <span className="text-muted-foreground ml-auto shrink-0 text-2xs tabular-nums">
             {relativeTime}
           </span>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {room.members.map((member) => {
-            const key = scopedThreadKey(scopeThreadRef(props.environmentId, member.threadId));
-            const instanceId = props.instanceByThreadKey.get(key);
-            const provider = props.providers.find((item) => item.instanceId === instanceId);
-            return (
-              <span
-                key={member.threadId}
-                className="bg-background/80 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs"
-              >
-                {provider !== undefined ? (
-                  <ProviderInstanceIcon
-                    driverKind={provider.driver}
-                    displayName={provider.displayName ?? provider.instanceId}
-                    size="compact"
-                  />
-                ) : null}
-                <span>@{member.name}</span>
-              </span>
-            );
-          })}
+      {editingTitle !== null ? (
+        <div className="flex items-center gap-1">
+          <Input
+            autoFocus
+            size="compact"
+            aria-label={uiText("Room title")}
+            value={editingTitle}
+            onChange={(event) => setEditingTitle(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commitRename(event.currentTarget.value);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setEditingTitle(null);
+              }
+            }}
+          />
+          <Button size="icon-xs" variant="ghost" onClick={() => commitRename(editingTitle)}>
+            <CheckIcon className="size-3.5" />
+          </Button>
         </div>
-        <span className="text-muted-foreground ml-auto flex items-center gap-2 text-2xs tabular-nums">
-          <span className="inline-flex items-center gap-1">
-            <MessageSquareIcon className="size-3" />
-            {uiText("{count} messages", { count: room.messages.length })}
-          </span>
-          <span>
-            {uiText("{hops}/{maxHops} turns", { hops: room.hops, maxHops: room.maxHops })}
-          </span>
-        </span>
+      ) : (
+        <button
+          type="button"
+          className="hover:text-primary line-clamp-2 text-left text-sm leading-5 font-medium break-words"
+          onClick={openRoom}
+        >
+          {room.title}
+        </button>
+      )}
+
+      <div className="flex min-h-6 flex-wrap items-center gap-1.5">
+        {visibleMembers.map((member) => {
+          const key = scopedThreadKey(scopeThreadRef(props.environmentId, member.threadId));
+          const instanceId = props.instanceByThreadKey.get(key);
+          const provider =
+            instanceId === undefined ? undefined : props.providerEntries.get(instanceId);
+          return (
+            <span
+              key={member.threadId}
+              className="bg-background/80 inline-flex max-w-full items-center gap-1.5 rounded-full border py-0.5 pr-2 pl-1 text-2xs"
+            >
+              {provider !== undefined ? (
+                <ProviderInstanceIcon
+                  driverKind={provider.driverKind}
+                  displayName={provider.displayName}
+                  accentColor={provider.accentColor}
+                  acpRegistryAgentId={provider.acpRegistryAgentId}
+                  acpRegistryIconUrl={provider.acpRegistryIconUrl}
+                  size="compact"
+                />
+              ) : (
+                <span
+                  aria-hidden
+                  className="bg-muted text-muted-foreground flex size-3.5 shrink-0 items-center justify-center rounded-full text-4xs font-semibold uppercase"
+                >
+                  {Array.from(member.name)[0] ?? "?"}
+                </span>
+              )}
+              <span className="truncate">@{member.name}</span>
+            </span>
+          );
+        })}
+        {hiddenMembers.length > 0 ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className="text-muted-foreground inline-flex items-center rounded-full border border-dashed px-2 py-0.5 text-2xs tabular-nums" />
+              }
+            >
+              +{hiddenMembers.length}
+            </TooltipTrigger>
+            <TooltipPopup>
+              {hiddenMembers.map((member) => `@${member.name}`).join("  ")}
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
       </div>
 
-      <p className="text-muted-foreground line-clamp-2 text-xs">
+      <p className="text-muted-foreground line-clamp-2 min-h-8 text-xs leading-4">
         {excerpt === null
           ? uiText("No messages yet.")
           : `${excerpt.author === "user" ? uiText("You") : (excerpt.name ?? "")}: ${excerpt.text}`}
       </p>
 
-      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+      <div className="text-muted-foreground flex items-center gap-3 text-2xs tabular-nums">
+        {props.projectTitle !== undefined ? (
+          <span className="min-w-0 truncate">{props.projectTitle}</span>
+        ) : null}
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1">
+          <MessageSquareIcon className="size-3" />
+          {uiText("{count} messages", { count: room.messages.length })}
+        </span>
+        <span className="shrink-0">
+          {uiText("{hops}/{maxHops} turns", { hops: room.hops, maxHops: room.maxHops })}
+        </span>
+      </div>
+
+      <div className="mt-auto flex items-center gap-1.5 border-t pt-3">
         <Button size="xs" variant="secondary" onClick={openRoom}>
           <ArrowUpRightIcon />
-          {uiText("Open")}
-        </Button>
-        {!archived ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() =>
-              void update({
-                environmentId: props.environmentId,
-                input: { roomId: room.id, pinned: !pinned },
-              })
-            }
-          >
-            {pinned ? <PinOffIcon /> : <PinIcon />}
-            {pinned ? uiText("Unpin room") : uiText("Pin room")}
-          </Button>
-        ) : null}
-        <Button size="xs" variant="ghost" onClick={() => setEditingTitle(room.title)}>
-          <PencilIcon />
-          {uiText("Rename")}
+          {uiText("Open room")}
         </Button>
         {running ? (
           <Button
@@ -283,33 +311,81 @@ function RoomHubCard(props: {
             {uiText("Stop")}
           </Button>
         ) : null}
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() =>
-            void update({
-              environmentId: props.environmentId,
-              input: { roomId: room.id, archived: !archived },
-            })
-          }
-        >
-          {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-          {archived ? uiText("Restore room") : uiText("Archive room")}
-        </Button>
-        <Button
-          size="xs"
-          variant={confirmRemove ? "destructive" : "ghost"}
-          className="ml-auto"
-          onClick={() => {
-            if (!confirmRemove) return setConfirmRemove(true);
-            void remove({ environmentId: props.environmentId, input: { roomId: room.id } });
-          }}
-          onBlur={() => setConfirmRemove(false)}
-        >
-          <Trash2Icon />
-          {confirmRemove ? uiText("Confirm remove?") : uiText("Remove")}
-        </Button>
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                className="ml-auto"
+                aria-label={uiText("More actions")}
+              />
+            }
+          >
+            <MoreHorizontalIcon />
+          </MenuTrigger>
+          <MenuPopup align="end" finalFocus={false}>
+            {!archived ? (
+              <MenuItem
+                onClick={() =>
+                  void update({
+                    environmentId: props.environmentId,
+                    input: { roomId: room.id, pinned: !pinned },
+                  })
+                }
+              >
+                {pinned ? <PinOffIcon /> : <PinIcon />}
+                {pinned ? uiText("Unpin room") : uiText("Pin room")}
+              </MenuItem>
+            ) : null}
+            <MenuItem onClick={() => setEditingTitle(room.title)}>
+              <PencilIcon />
+              {uiText("Rename")}
+            </MenuItem>
+            <MenuItem
+              onClick={() =>
+                void update({
+                  environmentId: props.environmentId,
+                  input: { roomId: room.id, archived: !archived },
+                })
+              }
+            >
+              {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+              {archived ? uiText("Restore room") : uiText("Archive room")}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem variant="destructive" onClick={() => setConfirmRemove(true)}>
+              <Trash2Icon />
+              {uiText("Remove this room")}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
       </div>
+
+      <Dialog open={confirmRemove} onOpenChange={setConfirmRemove}>
+        <DialogPopup>
+          <DialogHeader>
+            <DialogTitle>{uiText("Remove this room")}</DialogTitle>
+            <DialogDescription>
+              {uiText("Remove? The sessions of the members stay.")}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmRemove(false)}>
+              {uiText("Cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setConfirmRemove(false);
+                void remove({ environmentId: props.environmentId, input: { roomId: room.id } });
+              }}
+            >
+              {uiText("Remove")}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
     </article>
   );
 }
@@ -322,7 +398,9 @@ export function CollabRoomsHubPage() {
   const shells = useQuietThreadShells();
   const projects = useProjects();
   const providerMap = useEnvironmentProviders();
+  const { environments } = useEnvironments();
   const update = useAtomCommand(collabRooms.update, { reportFailure: false });
+  const reportFailure = useRoomFailureToast();
 
   const [tab, setTab] = useState<RoomsHubTab>("active");
   const [projectFilter, setProjectFilter] = useState<string>("all");
@@ -333,6 +411,16 @@ export function CollabRoomsHubPage() {
   if (environmentId === null) return null;
 
   const providers = providerMap.get(environmentId) ?? NO_PROVIDERS;
+  const providerSettings = environments.find(
+    (environment) => environment.environmentId === environmentId,
+  )?.serverConfig?.settings;
+  const derivedEntries = deriveProviderInstanceEntries(providers);
+  const providerEntries = new Map(
+    (providerSettings
+      ? brandProviderInstanceEntries(derivedEntries, providerSettings)
+      : derivedEntries
+    ).map((entry) => [entry.instanceId as string, entry] as const),
+  );
 
   const instanceByThreadKey = new Map<string, string>();
   const approvalKeys = new Set<string>();
@@ -364,7 +452,7 @@ export function CollabRoomsHubPage() {
   const projectTitlesById = new Map(
     projects
       .filter((project) => project.environmentId === environmentId)
-      .map((project) => [project.id, project.title] as const),
+      .map((project) => [project.id, projectDisplayTitle(project, uiText)] as const),
   );
   const usedProjects = Array.from(
     new Map(
@@ -395,13 +483,15 @@ export function CollabRoomsHubPage() {
   const archiveStaleRooms = async () => {
     if (archivingStale || staleIdle.length === 0) return;
     setArchivingStale(true);
-    await Promise.all(
+    const results = await Promise.all(
       staleIdle.map((room) =>
         update({ environmentId, input: { roomId: room.id, archived: true } }),
       ),
     ).finally(() => {
       setArchivingStale(false);
     });
+    const failed = results.find((result) => result._tag !== "Success");
+    if (failed !== undefined) reportFailure(failed);
   };
 
   return (
@@ -478,7 +568,14 @@ export function CollabRoomsHubPage() {
             ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist">
+          <ToggleGroup
+            aria-label={uiText("Collaboration rooms")}
+            value={[tab]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next !== undefined) setTab(next as RoomsHubTab);
+            }}
+          >
             {(
               [
                 ["active", uiText("Active"), activeCount],
@@ -487,22 +584,12 @@ export function CollabRoomsHubPage() {
                 ["archived", uiText("Archived"), archivedCount],
               ] as const
             ).map(([key, label, count]) => (
-              <Button
-                key={key}
-                size="xs"
-                role="tab"
-                aria-selected={tab === key}
-                variant={tab === key ? "secondary" : "ghost"}
-                data-collab-hub-tab={key}
-                onClick={() => setTab(key)}
-              >
+              <Toggle key={key} value={key} data-collab-hub-tab={key}>
                 <span>{label}</span>
-                <span className="bg-background/70 text-muted-foreground rounded-full px-1.5 text-2xs tabular-nums">
-                  {count}
-                </span>
-              </Button>
+                <span className="text-muted-foreground tabular-nums">{count}</span>
+              </Toggle>
             ))}
-          </div>
+          </ToggleGroup>
 
           {filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed py-12 text-center">
@@ -534,7 +621,7 @@ export function CollabRoomsHubPage() {
                   projectTitle={projectTitlesById.get(room.projectId)}
                   needsApproval={approvalRoomIds.has(room.id)}
                   needsQuestion={questionRoomIds.has(room.id)}
-                  providers={providers}
+                  providerEntries={providerEntries}
                   instanceByThreadKey={instanceByThreadKey}
                 />
               ))}

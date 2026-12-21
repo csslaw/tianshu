@@ -30,11 +30,11 @@ import { useAllEnvironmentShellsBootstrapped } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useUiStateStore } from "../../uiStateStore";
 import {
+  inboxBadge,
   inboxReason,
   inboxThreadKey,
   resumableThreads,
   resumeVisits,
-  shouldShowInboxRow,
   inboxHoldsBackgroundWork,
 } from "../../workbenchInbox";
 import { useWorkbenchInboxStore } from "../../workbenchInboxStore";
@@ -58,6 +58,15 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle, DialogClose } from "../ui/dialog";
 import { SidebarMenu, SidebarMenuItem } from "../ui/sidebar";
+import {
+  SIDEBAR_CAP_CLASS,
+  SIDEBAR_ROW_CLASS,
+  SIDEBAR_ROW_TIME_CLASS,
+  SIDEBAR_ROW_TITLE_CLASS,
+  SIDEBAR_ROW_TITLE_TEXT_CLASS,
+  SIDEBAR_STATUS_DOT_CLASS,
+  sidebarCountClass,
+} from "./sectionRows";
 
 // Read the clock only from event handlers and the committed-navigation effect.
 const visitTimestamp = () => new Date().toISOString();
@@ -226,10 +235,13 @@ export function WorkbenchInbox({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [attention, activeKey, keybindings, navigate, reasons]);
   // Same rule as the right-panel "待回复" tab: things that need an answer, not unread results.
-  const requestCount =
-    attention.filter((thread) => reasons.get(inboxThreadKey(thread)) !== "有新结果").length +
-    boardAttention.length;
-  const badgeRef = useInboxCountBounce(requestCount);
+  const badge = inboxBadge([
+    ...attention.map((thread) => ({
+      needsAnswer: reasons.get(inboxThreadKey(thread)) !== "有新结果",
+    })),
+    ...boardAttention.map(() => ({ needsAnswer: true })),
+  ]);
+  const badgeRef = useInboxCountBounce(badge.count);
   const requests: InboxThreadRequest[] = attention.map((thread) => {
     const key = inboxThreadKey(thread);
     const reason = reasons.get(key) ?? "有新结果";
@@ -475,34 +487,27 @@ export function WorkbenchInbox({
         incomplete={incomplete}
       />
       <SidebarMenu>
-        {/* Nothing counted and nothing listed: the row stays out of the way. */}
-        {exiting.length > 0 ||
-        shouldShowInboxRow(requestCount, attention.length + boardAttention.length) ? (
+        {/* Nothing listed: the row stays out of the way. */}
+        {exiting.length > 0 || allRows.length > 0 ? (
           <SidebarMenuItem>
-            <div
-              className="group/inbox-cap flex items-center gap-1.5 px-2 pt-2 pb-1 text-2xs tracking-wider text-sidebar-muted-foreground"
-              data-sidebar-cap=""
-            >
+            <div className={cn(SIDEBAR_CAP_CLASS, "group/inbox-cap")} data-sidebar-cap="">
               <span>{uiText("Needs my attention")}</span>
               {nextShortcut && attention.length > 0 ? (
-                <span className="tracking-normal opacity-0 transition-opacity group-hover/inbox-cap:opacity-70 motion-reduce:transition-none">
+                <span className="tracking-normal opacity-0 transition-opacity group-hover/inbox-cap:opacity-85 motion-reduce:transition-none">
                   {uiText("Next item ")}
                   {nextShortcut}
                 </span>
               ) : null}
               <span
                 ref={badgeRef}
-                aria-label={uiText("{requestCount} need answers", { requestCount })}
-                className={`ml-auto min-w-5 rounded-full px-1.5 text-center font-semibold tracking-normal tabular-nums ${requestCount ? "bg-warning text-background" : ""}`}
+                aria-label={`${uiText("Needs my attention")} · ${uiText("{count} items", { count: badge.count })}`}
+                className={cn("ml-auto", sidebarCountClass(badge.tone))}
               >
-                {requestCount}
+                {badge.count}
               </span>
             </div>
             {displayedRows.length > 0 ? (
-              <ul
-                aria-label={uiText("Conversations that need my attention")}
-                className="space-y-px"
-              >
+              <ul aria-label={uiText("Conversations that need my attention")}>
                 {displayedRows.map(
                   ({ key, thread, boardTask, reason, label, detail, timestamp }) => {
                     const failed = reason === "运行失败";
@@ -528,27 +533,29 @@ export function WorkbenchInbox({
                             else if (thread) openThread(thread);
                           }}
                           aria-current={activeKey === key ? "page" : undefined}
-                          className="relative block w-full min-w-0 rounded-lg py-1.5 pr-2 pl-5.5 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-sidebar-row-active"
+                          className={SIDEBAR_ROW_CLASS}
                         >
                           {thread && !boardTask ? null : (
                             <span
                               aria-hidden
-                              className={`absolute top-3.25 left-2.25 size-1.5 rounded-full ${failed ? "bg-destructive" : "bg-warning"}`}
+                              className={cn(
+                                SIDEBAR_STATUS_DOT_CLASS,
+                                failed ? "bg-destructive" : "bg-warning",
+                              )}
                             />
                           )}
                           <span
                             className={cn(
-                              "flex min-w-0 items-baseline gap-2",
+                              SIDEBAR_ROW_TITLE_CLASS,
                               // V14: the hover actions take this space instead of covering the title.
                               thread && !boardTask && "group-hover/inbox-row:pe-18",
                             )}
                           >
-                            <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
-                              {label.title}
-                            </span>
+                            <span className={SIDEBAR_ROW_TITLE_TEXT_CLASS}>{label.title}</span>
                             <span
                               className={cn(
-                                "shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground transition-opacity",
+                                SIDEBAR_ROW_TIME_CLASS,
+                                "transition-opacity",
                                 thread && !boardTask && "group-hover/inbox-row:hidden",
                               )}
                             >
@@ -595,7 +602,10 @@ export function WorkbenchInbox({
                       type="button"
                       aria-expanded={showAllAttention}
                       onClick={() => setShowAllAttention(!showAllAttention)}
-                      className="w-full rounded-lg py-1 pr-2 pl-5.5 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      className={cn(
+                        SIDEBAR_ROW_CLASS,
+                        "flex h-7.5 items-center py-0 text-xs text-sidebar-muted-foreground hover:text-sidebar-foreground",
+                      )}
                     >
                       {showAllAttention
                         ? uiText("Collapse recommendation")
@@ -618,11 +628,15 @@ export function WorkbenchInbox({
               type="button"
               aria-expanded={showDoneToday}
               onClick={() => setShowDoneToday(!showDoneToday)}
-              className="flex w-full items-center gap-1.5 rounded-md px-2 pt-2 pb-1 text-left text-2xs tracking-wider text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              className={cn(
+                SIDEBAR_CAP_CLASS,
+                "w-full rounded-md outline-none hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+              )}
+              data-sidebar-cap=""
             >
               <span>{uiText("Done today")}</span>
-              <span className="ml-auto inline-flex items-center gap-0.5 tracking-normal tabular-nums">
-                {doneToday.length}
+              <span className="ml-auto flex items-center gap-1">
+                <span className={sidebarCountClass("neutral")}>{doneToday.length}</span>
                 {showDoneToday ? (
                   <ChevronDownIcon aria-hidden className="size-3" />
                 ) : (
@@ -631,7 +645,7 @@ export function WorkbenchInbox({
               </span>
             </button>
             {showDoneToday ? (
-              <ul aria-label={uiText("Done today")} className="space-y-px">
+              <ul aria-label={uiText("Done today")}>
                 {doneToday.map((thread) => {
                   const ref = scopeThreadRef(thread.environmentId, thread.id);
                   return (
@@ -641,13 +655,23 @@ export function WorkbenchInbox({
                         data-inbox-done-thread={thread.id}
                         onClick={() => navigate(ref)}
                         aria-current={activeKey === inboxThreadKey(thread) ? "page" : undefined}
-                        className="relative block w-full min-w-0 rounded-lg py-1.5 pr-2 pl-5.5 text-left opacity-65 outline-none hover:bg-sidebar-row-hover hover:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-sidebar-row-active aria-[current=page]:opacity-100"
+                        className={cn(
+                          SIDEBAR_ROW_CLASS,
+                          "opacity-85 hover:opacity-100 aria-[current=page]:opacity-100",
+                        )}
                       >
-                        <span className="flex min-w-0 items-baseline gap-2 group-hover/inbox-row:pe-18">
-                          <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
+                        <span
+                          className={cn(SIDEBAR_ROW_TITLE_CLASS, "group-hover/inbox-row:pe-18")}
+                        >
+                          <span className={SIDEBAR_ROW_TITLE_TEXT_CLASS}>
                             {thread.title || uiText("Untitled thread")}
                           </span>
-                          <span className="shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground group-hover/inbox-row:hidden">
+                          <span
+                            className={cn(
+                              SIDEBAR_ROW_TIME_CLASS,
+                              "transition-opacity group-hover/inbox-row:hidden",
+                            )}
+                          >
                             {sidebarRelativeTime(thread.settledAt ?? thread.updatedAt)}
                           </span>
                         </span>

@@ -1622,6 +1622,10 @@ describe("orchestration v2 provider switching", () => {
             ["full_thread_summary"],
           );
           assert.include(claudeTurn?.text ?? "", "Remember the code word PELICAN.");
+          // The card tells why the conversation moved to a new session, not just that it did.
+          const recovered = projection.turnItems.find((item) => item.type === "handoff");
+          assert.include(recovered?.title ?? "", "原会话加载失败，已带着摘要换到新会话");
+          assert.include(recovered?.title ?? "", "simulated native resume failure");
           return;
         }
         assert.equal(claudeTurn?.nativeThreadId, "native-session");

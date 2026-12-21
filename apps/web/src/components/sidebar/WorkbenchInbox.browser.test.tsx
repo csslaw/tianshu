@@ -102,7 +102,7 @@ it("removes attention state immediately while an inert row exits, including the 
     <WorkbenchInbox threads={[waiting]} projects={[]} activeKey={null} navigate={navigate} />,
   );
   using _timers = fakeTimers();
-  const badge = screen.container.querySelector('[aria-label="需要回答 1 条"]')!;
+  const badge = screen.container.querySelector('[aria-label="待我处理 · 1 项"]')!;
   using bounce = vi.spyOn(badge, "animate");
   await screen.rerender(
     <WorkbenchInbox threads={[]} projects={[]} activeKey={null} navigate={navigate} />,
@@ -111,7 +111,7 @@ it("removes attention state immediately while an inert row exits, including the 
   expect(exit).not.toBeNull();
   expect(exit.inert).toBe(true);
   expect(exit.getAttribute("aria-hidden")).toBe("true");
-  expect(screen.container.querySelector('[aria-label="需要回答 0 条"]')).not.toBeNull();
+  expect(screen.container.querySelector('[aria-label="待我处理 · 0 项"]')).not.toBeNull();
   expect(bounce).toHaveBeenCalledTimes(1);
   await act(() => {
     vi.advanceTimersByTime(350);
@@ -437,14 +437,11 @@ it("V14 keeps titles clear of the hover actions, lists today's done threads, and
   await expect.element(doneHeader).toHaveAttribute("aria-expanded", "false");
   expect(document.querySelector('[data-inbox-done-thread="settled-today"]')).toBeNull();
   await doneHeader.click();
-  await expect
-    .element(screen.getByRole("button", { name: /Settled today/ }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Settled today/ })).toBeVisible();
   // The status dot opens the state list: done is checked, "in progress" follows the agent.
   await userEvent.click(row.querySelector<HTMLButtonElement>("[data-inbox-status]")!);
   await expect.element(page.getByRole("menuitem", { name: /待我处理/ })).toBeVisible();
-  await expect.element(page.getByRole("menuitem", { name: /进行中/ })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  await expect
+    .element(page.getByRole("menuitem", { name: /进行中/ }))
+    .toHaveAttribute("aria-disabled", "true");
 });

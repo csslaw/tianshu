@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, RunId, type OrchestrationV2Run } from "@t3tools/contracts";
+import { MessageId, ProviderInstanceId, RunId, type OrchestrationV2Run } from "@t3tools/contracts";
 import { providerFallbackCandidates, providerFallbackModelSelection } from "./providerFallback.ts";
 
 const id = ProviderInstanceId.make;
 const run = (instance: string, ordinal: number, previous?: OrchestrationV2Run) =>
   ({
     id: RunId.make(`run:${ordinal}`),
+    userMessageId: MessageId.make(`message:${ordinal}`),
     providerInstanceId: id(instance),
     ...(previous ? { providerFallbackOfRunId: previous.id } : {}),
   }) as OrchestrationV2Run;
@@ -34,6 +35,17 @@ describe("provider fallback chain", () => {
     expect(providerFallbackCandidates({ ...settings, providerFallbackChains: {} }, a, [a])).toEqual(
       [],
     );
+  });
+
+  it("offers a room's turn no fallback", () => {
+    const settings = {
+      providerFallbackEnabled: true,
+      providerFallbackChains: { [id("a")]: [id("b")] },
+    };
+    const own = run("a", 1);
+    const room = { ...own, userMessageId: MessageId.make("message:room:room-1:3:thread-1") };
+    expect(providerFallbackCandidates(settings, own, [own])).toEqual(["b"]);
+    expect(providerFallbackCandidates(settings, room, [room])).toEqual([]);
   });
 
   it("keeps a compatible model and drops foreign options when using a target default", () => {

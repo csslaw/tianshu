@@ -94,7 +94,9 @@ export function resumeVisits(
   return result;
 }
 
-// Hide the row only when there is nothing to count and nothing listed ("new result" entries are
-// listed but not counted).
-export const shouldShowInboxRow = (count: number, listedCount: number) =>
-  count > 0 || listedCount > 0;
+// The badge counts every row the list shows, so the two never disagree. It warns as soon as one
+// of them needs an answer; a list of new results alone stays neutral.
+export const inboxBadge = (rows: readonly { needsAnswer: boolean }[]) => ({
+  count: rows.length,
+  tone: rows.some((row) => row.needsAnswer) ? ("warning" as const) : ("neutral" as const),
+});

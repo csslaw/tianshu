@@ -11,10 +11,15 @@ import type {
 } from "@t3tools/contracts";
 
 export type LoopEvent =
-  /** A planner run ended. `plan` is its proposed plan, or its last reply when it wrote none. */
+  /**
+   * A planner run ended. `plan` is its proposed plan, or its last reply when it wrote none.
+   * `explicit` is true only when the planner proposed or kept a plan; a plan that is just its
+   * last reply is not. While a plan waits for the user, only an explicit plan replaces it.
+   */
   | {
       readonly type: "plan_settled";
       readonly ok: boolean;
+      readonly explicit?: boolean;
       readonly plan: string | null;
       readonly at: string;
     }
@@ -275,6 +280,7 @@ export function step(loop: OrchestrationLoop, event: LoopEvent): LoopStep {
       };
     case "plan_settled": {
       if (loop.status !== "planning" && loop.status !== "plan_ready") return same;
+      if (loop.status === "plan_ready" && (!event.ok || event.explicit !== true)) return same;
       const plan = event.plan?.trim() ?? "";
       if (!event.ok || plan === "") {
         return {

@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- sha256 of the plan, as DSH's living plan records it.
 import * as NodeCrypto from "node:crypto";
 
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -76,16 +77,6 @@ export type PlanWriteResult =
   | { readonly result: "saved"; readonly plan: PlanDocument }
   | { readonly result: "conflict"; readonly plan: PlanDocument };
 
-const writeAtomically = Effect.fn("PlanFiles.writeAtomically")(function* (
-  file: string,
-  text: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const temporary = `${file}.tmp-${NodeCrypto.randomUUID()}`;
-  yield* fs.writeFileString(temporary, text);
-  yield* fs.rename(temporary, file);
-});
-
 /**
  * Writes the next version when the plan is still at `expectedVersion`; otherwise returns the
  * current plan as a conflict. An empty plan with no version takes any write, since there is
@@ -119,8 +110,14 @@ export const writePlanDir = Effect.fn("PlanFiles.write")(function* (input: {
     path.join(input.dir, "history", `v${String(version).padStart(4, "0")}.md`),
     input.markdown,
   );
-  yield* writeAtomically(path.join(input.dir, "plan.md"), input.markdown);
-  yield* writeAtomically(path.join(input.dir, "meta.json"), yield* encodeMeta(meta));
+  yield* writeFileStringAtomically({
+    filePath: path.join(input.dir, "plan.md"),
+    contents: input.markdown,
+  });
+  yield* writeFileStringAtomically({
+    filePath: path.join(input.dir, "meta.json"),
+    contents: yield* encodeMeta(meta),
+  });
   return {
     result: "saved",
     plan: { markdown: input.markdown, version, updatedAt: input.now, updatedBy: input.updatedBy },

@@ -1247,6 +1247,84 @@ describe("deriveMessagesTimelineRows", () => {
     ).toBeDefined();
   });
 
+  describe("when the task summary already shows the turn time", () => {
+    const timelineEntries = [
+      {
+        id: "user-entry",
+        kind: "message" as const,
+        createdAt: "2026-01-01T00:00:00Z",
+        message: {
+          id: "user-1" as never,
+          role: "user" as const,
+          text: "Build it",
+          runId: null,
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+          streaming: false,
+        },
+      },
+      {
+        id: "work-entry-1",
+        kind: "work" as const,
+        createdAt: "2026-01-01T00:00:08Z",
+        entry: {
+          id: "work-1",
+          createdAt: "2026-01-01T00:00:08Z",
+          runId: "turn-1" as never,
+          label: "Ran command",
+          tone: "tool" as const,
+        },
+      },
+      {
+        id: "assistant-final-entry",
+        kind: "message" as const,
+        createdAt: "2026-01-01T00:00:20Z",
+        message: {
+          id: "assistant-final" as never,
+          role: "assistant" as const,
+          text: "Done",
+          runId: "turn-1" as never,
+          createdAt: "2026-01-01T00:00:20Z",
+          updatedAt: "2026-01-01T00:00:22Z",
+          streaming: false,
+        },
+      },
+    ];
+    const latestRun = {
+      runId: "turn-1" as never,
+      status: "completed" as const,
+      startedAt: "2026-01-01T00:00:00Z",
+      completedAt: "2026-01-01T00:00:22Z",
+    };
+    const foldLabel = (omitLatestRunDuration: boolean | undefined, run = latestRun) => {
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: run,
+        ...(omitLatestRunDuration === undefined ? {} : { omitLatestRunDuration }),
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      return rows.find(
+        (row): row is Extract<(typeof rows)[number], { kind: "turn-fold" }> =>
+          row.kind === "turn-fold",
+      )?.label;
+    };
+
+    it.each([
+      ["keeps the time by default", undefined, "Worked for 22s"],
+      ["keeps the time when the summary is absent", false, "Worked for 22s"],
+      ["drops the time when the summary shows it", true, "Worked"],
+    ])("%s", (_name, omit, expected) => {
+      expect(foldLabel(omit)).toBe(expected);
+    });
+
+    it("keeps the time on a turn that is not the latest run", () => {
+      expect(foldLabel(true, { ...latestRun, runId: "turn-2" as never })).toBe("Worked for 22s");
+    });
+  });
+
   it.each([1, 2, 3])("folds %i completed activities after the terminal response", (count) => {
     const runId = RunId.make("turn-1");
     const timelineEntries = [

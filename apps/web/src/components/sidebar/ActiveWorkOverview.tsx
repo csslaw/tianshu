@@ -23,10 +23,39 @@ import { Button } from "../ui/button";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../ui/popover";
 import { useQuietThreadProjection, useThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
-import { taskProgressSnapshot } from "../../taskProgress";
+import { taskProgressSnapshot, type TaskProgressSnapshot } from "../../taskProgress";
 
 import { cn } from "~/lib/utils";
+import {
+  SIDEBAR_CAP_CLASS,
+  SIDEBAR_ROW_CLASS,
+  SIDEBAR_ROW_DETAIL_CLASS,
+  SIDEBAR_ROW_TIME_CLASS,
+  SIDEBAR_ROW_TITLE_CLASS,
+  SIDEBAR_ROW_TITLE_TEXT_CLASS,
+  SIDEBAR_STATUS_DOT_CLASS,
+  sidebarCountClass,
+} from "./sectionRows";
 import { progressTone, taskProgressStateLabels } from "../chat/TaskProgressSteps";
+
+// The state word reads on the sidebar surface, so it takes the tone meant for text. The bar keeps
+// the fill tone, which is too faint to read in a light theme.
+function progressLabelTone(progress: TaskProgressSnapshot) {
+  if (progress.stale) return "text-sidebar-muted-foreground";
+  switch (progress.state) {
+    case "approval":
+    case "input":
+      return "text-warning-foreground";
+    case "failed":
+      return "text-destructive-foreground";
+    case "complete":
+      return "text-success-foreground";
+    case "running":
+      return "text-info-foreground";
+    default:
+      return "text-sidebar-muted-foreground";
+  }
+}
 
 /**
  * The open thread's plan as a thin bar and `done/total · state`. Only the open thread: its detail
@@ -50,15 +79,13 @@ function ActiveWorkProgress({
     environment?.connection.phase === "connected",
   );
   if (progress.total === 0) {
-    return (
-      <span className="block truncate pl-3 text-2xs text-sidebar-muted-foreground">{fallback}</span>
-    );
+    return <span className={SIDEBAR_ROW_DETAIL_CLASS}>{fallback}</span>;
   }
   const stateLabel = uiText(
     progress.stale ? "Status may be out of date" : taskProgressStateLabels[progress.state],
   );
   return (
-    <span className="flex min-w-0 items-center gap-1.5 pl-3 text-2xs text-sidebar-muted-foreground">
+    <span className="flex h-4 min-w-0 items-center gap-1.5 text-xs leading-4 text-sidebar-muted-foreground">
       <span
         aria-hidden
         className="block h-0.75 w-11 shrink-0 overflow-hidden rounded-full bg-sidebar-border"
@@ -73,7 +100,7 @@ function ActiveWorkProgress({
       </span>
       <span className="min-w-0 truncate tabular-nums">
         {progress.completed}/{progress.total} ·{" "}
-        <span className={progressTone(progress)}>{stateLabel}</span>
+        <span className={progressLabelTone(progress)}>{stateLabel}</span>
       </span>
     </span>
   );
@@ -143,34 +170,35 @@ export function ActiveWorkOverview({
                 type="button"
                 onClick={() => go(thread)}
                 aria-current={activeKey === key ? "page" : undefined}
-                className="min-w-0 flex-1 rounded-md px-1.5 py-1 text-left outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-accent"
+                className={cn(SIDEBAR_ROW_CLASS, "min-w-0 flex-1")}
               >
                 <span
+                  aria-hidden="true"
+                  className={cn(SIDEBAR_STATUS_DOT_CLASS, attention ? "bg-warning" : "bg-primary")}
+                />
+                <span
                   className={cn(
-                    "flex min-w-0 items-center gap-1.5 text-xs",
+                    SIDEBAR_ROW_TITLE_CLASS,
                     // V14: the hover actions take this space instead of covering the title.
-                    attention
-                      ? "group-hover/inbox-row:pe-18"
-                      : "group-hover/inbox-row:pe-12.5",
+                    attention ? "group-hover/inbox-row:pe-18" : "group-hover/inbox-row:pe-12.5",
                   )}
                 >
-                  <span
-                    aria-hidden="true"
-                    className={`size-1.5 shrink-0 rounded-full ${attention ? "bg-warning" : "bg-primary"}`}
-                  />
-                  <span className="min-w-0 flex-1 truncate text-sm">
+                  <span className={SIDEBAR_ROW_TITLE_TEXT_CLASS}>
                     {thread.title || uiText("Untitled thread")}
                   </span>
-                  <span className="shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground group-hover/inbox-row:hidden">
+                  <span
+                    className={cn(
+                      SIDEBAR_ROW_TIME_CLASS,
+                      "transition-opacity group-hover/inbox-row:hidden",
+                    )}
+                  >
                     {sidebarRelativeTime(thread.runtime?.activityStartedAt ?? thread.updatedAt)}
                   </span>
                 </span>
                 {activeKey === key ? (
                   <ActiveWorkProgress thread={thread} fallback={detail} />
                 ) : (
-                  <span className="block truncate pl-3 text-2xs text-sidebar-muted-foreground">
-                    {detail}
-                  </span>
+                  <span className={SIDEBAR_ROW_DETAIL_CLASS}>{detail}</span>
                 )}
               </button>
             }
@@ -191,10 +219,7 @@ export function ActiveWorkOverview({
     );
   };
   const renderGroups = (all: boolean) => (
-    <ul
-      aria-label={all ? uiText("All active tasks") : uiText("Active tasks")}
-      className="space-y-0.5"
-    >
+    <ul aria-label={all ? uiText("All active tasks") : uiText("Active tasks")}>
       {(all ? groups : preview).map(({ root, children }) => {
         const key = subtaskThreadKey(root);
         const expanded = all || !collapsed.has(key);
@@ -258,26 +283,20 @@ export function ActiveWorkOverview({
       className="pb-1.5"
       data-sidebar-cap-section=""
     >
-      <div
-        className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-2xs tracking-wider text-sidebar-muted-foreground"
-        data-sidebar-cap=""
-      >
+      <div className={SIDEBAR_CAP_CLASS} data-sidebar-cap="">
         <span>{text("Running")}</span>
-        {groups.length === 0 ? (
-          <span className="tracking-normal">
-            <span aria-hidden>· </span>
-            <span>{text("No active tasks")}</span>
-          </span>
-        ) : childCount ? (
-          <span className="tracking-normal">
+        {childCount ? (
+          <span className="font-normal tracking-normal">
             {uiText("· Includes ")}
             {childCount} {uiText(" subtasks")}
           </span>
         ) : null}
-        <span className="ml-auto tracking-normal tabular-nums">{groups.length}</span>
+        {groups.length > 0 ? (
+          <span className={cn("ml-auto", sidebarCountClass("neutral"))}>{groups.length}</span>
+        ) : null}
       </div>
       {incomplete ? (
-        <p role="status" className="px-2 text-3xs text-sidebar-muted-foreground">
+        <p role="status" className="px-2 pb-1 text-xs text-sidebar-muted-foreground">
           {uiText("Connection pending. Some statuses may be out of date.")}
         </p>
       ) : null}

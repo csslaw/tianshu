@@ -276,7 +276,9 @@ export function UsageModelDialog({
           </div>
           <DialogDescription>
             {presentation.label}
-            {costUnknown ? "" : ` · ${formatPercent(model.costShare)} of cost`}
+            {costUnknown
+              ? ""
+              : uiText(" · {share} of cost", { share: formatPercent(model.costShare) })}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

@@ -8,6 +8,7 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -1372,6 +1373,23 @@ function timelineItemsWithinBudget(
     : { items, start: 0 };
 }
 
+const CLIENT_MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Whether the user sent this message from a client. The server also sends as the user what it
+ * composes itself (a room relaying its members, a swarm or workflow report); those carry
+ * namespaced ids, and a client's own message has a UUID for its id.
+ */
+function sentFromClient(
+  message: Pick<OrchestrationV2ConversationMessage, "id" | "createdBy" | "creationSource">,
+): boolean {
+  return (
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile") &&
+    CLIENT_MESSAGE_ID.test(message.id)
+  );
+}
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1780,7 +1798,7 @@ const make = Effect.gen(function* () {
 
   /**
    * With `confirmSubSessionDispatch` on, a sub-session waits for the user, unless the run's own
-   * message is the New sub-session form's request for this very task.
+   * message is the New sub-session form's request for this very task, typed in a client.
    */
   const needsUserConfirmation = Effect.fn("OrchestratorMcpService.needsUserConfirmation")(
     function* (
@@ -1797,10 +1815,11 @@ const make = Effect.gen(function* () {
       const { messages } = yield* loadThreadRecords(threadId, ["messages"], {
         messageIds: [messageId],
       });
-      const text = messages.find((message) => message.id === messageId)?.text;
+      const message = messages.find((message) => message.id === messageId);
       return (
-        text === undefined ||
-        !subSessionPromptApproves(text, {
+        message === undefined ||
+        !sentFromClient(message) ||
+        !subSessionPromptApproves(message.text, {
           providerInstanceId: input.target?.providerInstanceId,
           task: input.task,
         })

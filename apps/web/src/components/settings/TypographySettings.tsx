@@ -626,6 +626,14 @@ function SidebarTypographyRows() {
             description={uiText(
               "Keep the current colors or choose High contrast for stronger titles and secondary text.",
             )}
+            resetAction={
+              settings[key] !== "default" ? (
+                <SettingResetButton
+                  ariaLabel={label}
+                  onClick={() => updateSettings({ [key]: "default" })}
+                />
+              ) : null
+            }
             control={
               <div className="flex items-center gap-2">
                 <Select
@@ -635,7 +643,7 @@ function SidebarTypographyRows() {
                       updateSettings({ [key]: value });
                   }}
                 >
-                  <SelectTrigger aria-label={label}>
+                  <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={label}>
                     <SelectValue>
                       {settings[key] === "default"
                         ? uiText("Default colors")
@@ -647,10 +655,6 @@ function SidebarTypographyRows() {
                     <SelectItem value="high-contrast">{uiText("High contrast")}</SelectItem>
                   </SelectPopup>
                 </Select>
-                <SettingResetButton
-                  ariaLabel={label}
-                  onClick={() => updateSettings({ [key]: "default" })}
-                />
               </div>
             }
           />

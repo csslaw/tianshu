@@ -5,13 +5,15 @@ import type {
   ServerProviderModel,
   ServerSettings,
 } from "@t3tools/contracts";
+import { isRoomMessageId } from "../collab-rooms/roomMachine.ts";
 
 export function providerFallbackCandidates(
   settings: Pick<ServerSettings, "providerFallbackEnabled" | "providerFallbackChains">,
   source: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): ReadonlyArray<ProviderInstanceId> {
-  if (!settings.providerFallbackEnabled) return [];
+  // A room settles its turn on the failure and never sees a fallback's answer.
+  if (!settings.providerFallbackEnabled || isRoomMessageId(source.userMessageId)) return [];
   const attempted = new Set<ProviderInstanceId>();
   const seenRuns = new Set<string>();
   let root = source;

@@ -229,6 +229,7 @@ import { SubSessionButton } from "./SubSessionButton";
 import {
   ComposerOrchestrationToggle,
   isLoopActive,
+  isLoopWorking,
   OrchestrationDialog,
   OrchestrationLoopBar,
   toModelSelection,
@@ -280,6 +281,7 @@ import {
 import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import {
   getComposerPromptLengthValidationMessage,
+  composerSendDisabledReason,
   getComposerSubmissionValidationMessage,
   isComposerSubmissionBlocked,
   submitComposerDraft,
@@ -1031,14 +1033,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     m,
   );
-  const sendDisabledReason =
-    externalSendDisabledReason ??
-    (multipleModelSelections?.length === 0 ? gt("Select at least one model.") : null) ??
-    (activePendingProgress
-      ? attachmentBlockReason
-      : (attachmentBlockReason ??
-        runtimeModeCeilingDenial ??
-        (multipleModelSelections === null ? providerSendBlockReason : null)));
+  const orchestrationLoop = useThreadOrchestrationLoop(environmentId, activeThreadId ?? null);
+  const sendDisabledReason = composerSendDisabledReason({
+    externalReason: externalSendDisabledReason,
+    noModelSelectedReason:
+      multipleModelSelections?.length === 0 ? gt("Select at least one model.") : null,
+    pendingUserInput: Boolean(activePendingProgress),
+    attachmentBlockReason,
+    orchestrationWorkingReason: isLoopWorking(orchestrationLoop)
+      ? uiText("Orchestration is working")
+      : null,
+    runtimeModeCeilingDenial,
+    providerSendBlockReason: multipleModelSelections === null ? providerSendBlockReason : null,
+  });
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
@@ -1086,7 +1093,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const handleTogglePlanMode = () =>
     switchInteractionMode(interactionMode === "plan" ? "default" : "plan");
   // A loop on this thread plans and then runs on its own: its Start takes the place of Implement.
-  const orchestrationLoop = useThreadOrchestrationLoop(environmentId, activeThreadId ?? null);
   const confirmOrchestrationLoop = useLoopConfirm(environmentId, activeThreadId ?? null);
   const startOrchestrationLoop = useAtomCommand(orchestrationLoops.start, { reportFailure: false });
   const orchestrationActive = isLoopActive(orchestrationLoop);

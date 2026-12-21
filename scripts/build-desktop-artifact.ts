@@ -1126,6 +1126,15 @@ export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
 
+/** DesktopUpdates only checks that this file exists in resources: it turns auto-update off with a Chinese notice. */
+export const TIANSHU_BUILD_MARKER_NAME = "tianshu-build.json";
+export const TIANSHU_BUILD_MARKER_EXTRA_RESOURCE = {
+  from: `apps/desktop/prod-resources/${TIANSHU_BUILD_MARKER_NAME}`,
+  to: TIANSHU_BUILD_MARKER_NAME,
+} as const;
+export const renderTianshuBuildMarker = (version: string): string =>
+  `${JSON.stringify({ app: "tianshu", version }, null, 2)}\n`;
+
 export interface MacPasskeySigningConfiguration {
   readonly appId: string;
   readonly teamId: string;
@@ -2844,6 +2853,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      TIANSHU_BUILD_MARKER_EXTRA_RESOURCE,
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -3904,6 +3914,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
+  yield* fs.writeFileString(
+    path.join(stageAppDir, TIANSHU_BUILD_MARKER_EXTRA_RESOURCE.from),
+    renderTianshuBuildMarker(appVersion),
+  );
 
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed

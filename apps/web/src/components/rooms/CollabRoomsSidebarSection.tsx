@@ -36,8 +36,18 @@ import {
 import { collabRooms, useCollabRooms } from "~/state/collabRooms";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
-import { useAtomCommand } from "~/state/use-atom-command";
 
+import {
+  SIDEBAR_CAP_CLASS,
+  SIDEBAR_ROW_CLASS,
+  SIDEBAR_ROW_DETAIL_ACTIVE_CLASS,
+  SIDEBAR_ROW_DETAIL_CLASS,
+  SIDEBAR_ROW_DETAIL_WARNING_CLASS,
+  SIDEBAR_ROW_TIME_CLASS,
+  SIDEBAR_ROW_TITLE_CLASS,
+  SIDEBAR_ROW_TITLE_TEXT_CLASS,
+  sidebarCountClass,
+} from "../sidebar/sectionRows";
 import { activeTurnsOf } from "./collabRoomLive";
 import {
   isRoomPinned,
@@ -46,9 +56,17 @@ import {
   formatRoomRelativeTime,
 } from "./collabRoomManagement";
 import { NewCollabRoomDialog } from "./NewCollabRoomDialog";
+import { projectDisplayTitle } from "./projectDisplayTitle";
+import { useRoomCommand } from "./useRoomCommand";
 
 const SHOWN_ROOMS = 5;
 const SIDEBAR_ROOMS_EXPANDED_KEY = "tianshu.collabRooms.sidebarExpanded.v1";
+
+// Hovering, focusing or opening a row's actions swaps them for the time in place; nothing moves.
+const ROW_ACTIONS_SHOWN_CLASS =
+  "group-hover/room-row:opacity-100 group-has-[:focus-visible]/room-row:opacity-100 group-has-[[aria-expanded=true]]/room-row:opacity-100 focus-visible:opacity-100";
+const ROW_TIME_HIDDEN_CLASS =
+  "group-hover/room-row:opacity-0 group-has-[:focus-visible]/room-row:opacity-0 group-has-[[aria-expanded=true]]/room-row:opacity-0";
 
 /**
  * Prioritized, collapsible list of active collaboration rooms in the sidebar, with quick
@@ -61,8 +79,8 @@ export function CollabRoomsSidebarSection() {
   const rooms = useCollabRooms(environmentId);
   const shells = useQuietThreadShells();
   const projects = useProjects();
-  const update = useAtomCommand(collabRooms.update, { reportFailure: false });
-  const remove = useAtomCommand(collabRooms.remove, { reportFailure: false });
+  const update = useRoomCommand(collabRooms.update);
+  const remove = useRoomCommand(collabRooms.remove);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [expanded, setExpanded] = useLocalStorage(SIDEBAR_ROOMS_EXPANDED_KEY, true, Schema.Boolean);
   const [opening, setOpening] = useState(false);
@@ -86,7 +104,7 @@ export function CollabRoomsSidebarSection() {
   const projectTitlesById = new Map(
     projects
       .filter((project) => project.environmentId === environmentId)
-      .map((project) => [project.id, project.title] as const),
+      .map((project) => [project.id, projectDisplayTitle(project, uiText)] as const),
   );
   const activeRoomId = pathname.startsWith("/rooms/") ? pathname.slice("/rooms/".length) : null;
   const selection = selectSidebarRooms(rooms, {
@@ -108,43 +126,47 @@ export function CollabRoomsSidebarSection() {
           : uiText("{name} working", { name: turns[0]?.member ?? "" });
       return projectTitle ? `${who} · ${projectTitle}` : who;
     }
-    const parts = [
-      projectTitle,
+    return projectTitle ?? "";
+  };
+  // The counts live in the tooltip: on the row they could only truncate.
+  const roomMeta = (room: CollabRoom) =>
+    [
       uiText("{count} members", { count: room.members.length }),
       room.messages.length > 0 ? uiText("{count} messages", { count: room.messages.length }) : null,
-    ].filter((part): part is string => Boolean(part));
-    return parts.join(" · ");
-  };
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join(" · ");
 
   return (
-    <div className="flex flex-col gap-0.5 px-2 pt-1" data-collab-rooms-section="">
-      <div className="text-muted-foreground flex items-center justify-between gap-1 ps-1 pe-0.5 text-xs">
+    <div className="flex flex-col" data-collab-rooms-section="">
+      <div className={SIDEBAR_CAP_CLASS} data-sidebar-cap="">
         <button
           type="button"
-          className="hover:text-foreground flex min-w-0 flex-1 items-center gap-1 rounded py-0.5 text-left"
+          className="hover:text-sidebar-foreground flex min-w-0 flex-1 items-center gap-1.5 rounded outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           aria-expanded={expanded}
           data-collab-rooms-toggle=""
           onClick={() => setExpanded((current) => !current)}
         >
-          <ChevronRightIcon
-            className={cn("size-3 shrink-0 transition-transform", expanded ? "rotate-90" : "")}
-          />
-          <span className="truncate font-medium">{uiText("Rooms")}</span>
-          {selection.totalActiveCount > 0 ? (
-            <span className="bg-muted text-muted-foreground rounded-full px-1.5 text-2xs tabular-nums">
-              {selection.totalActiveCount}
-            </span>
-          ) : null}
-          {selection.attentionCount > 0 ? (
-            <span
-              className="bg-warning-surface text-warning-foreground rounded-full px-1.5 text-2xs font-medium tabular-nums"
-              aria-label={uiText("{count} needs attention", { count: selection.attentionCount })}
-            >
-              {selection.attentionCount}
-            </span>
-          ) : !expanded && selection.runningCount > 0 ? (
-            <span className="bg-primary size-1.5 shrink-0 animate-pulse rounded-full" />
-          ) : null}
+          <span className="truncate">{uiText("Rooms")}</span>
+          <span className="ml-auto flex items-center gap-1">
+            {selection.totalActiveCount > 0 ? (
+              <span className={sidebarCountClass("neutral")}>{selection.totalActiveCount}</span>
+            ) : null}
+            {selection.attentionCount > 0 ? (
+              <span
+                className={sidebarCountClass("warning")}
+                aria-label={uiText("{count} needs attention", { count: selection.attentionCount })}
+              >
+                {selection.attentionCount}
+              </span>
+            ) : !expanded && selection.runningCount > 0 ? (
+              <span className="bg-primary size-1.5 shrink-0 animate-pulse rounded-full" />
+            ) : null}
+            <ChevronRightIcon
+              aria-hidden
+              className={cn("size-3 shrink-0 transition-transform", expanded ? "rotate-90" : "")}
+            />
+          </span>
         </button>
         <div className="flex shrink-0 items-center gap-0.5">
           <Tooltip>
@@ -153,8 +175,8 @@ export function CollabRoomsSidebarSection() {
                 <button
                   type="button"
                   className={cn(
-                    "hover:bg-accent hover:text-foreground rounded p-1",
-                    pathname === "/rooms" ? "bg-accent text-foreground" : "",
+                    "hover:bg-sidebar-row-hover hover:text-sidebar-foreground rounded p-1",
+                    pathname === "/rooms" ? "bg-sidebar-row-active text-sidebar-foreground" : "",
                   )}
                   aria-label={uiText("All collaboration rooms")}
                   data-collab-rooms-manage=""
@@ -171,7 +193,7 @@ export function CollabRoomsSidebarSection() {
               render={
                 <button
                   type="button"
-                  className="hover:bg-accent hover:text-foreground rounded p-1"
+                  className="hover:bg-sidebar-row-hover hover:text-sidebar-foreground rounded p-1"
                   aria-label={uiText("New collaboration room")}
                   data-collab-rooms-new=""
                   onClick={() => setOpening(true)}
@@ -194,116 +216,130 @@ export function CollabRoomsSidebarSection() {
             const isActiveRoute = pathname === `/rooms/${room.id}`;
             const time = formatRoomRelativeTime(roomLastActivityIso(room), uiText);
             return (
-              <div
-                key={room.id}
-                className={cn(
-                  "group/room-row hover:bg-accent relative flex items-center gap-1 rounded-md px-1.5 py-1",
-                  isActiveRoute ? "bg-accent" : "",
-                )}
-              >
-                <button
-                  type="button"
-                  draggable
-                  onDragStart={(event) => {
-                    event.stopPropagation();
-                    const ref = { environmentId, roomId: room.id };
-                    event.dataTransfer.setData(ROOM_MENTION_DRAG_TYPE, encodeRoomMentionId(ref));
-                    event.dataTransfer.setData("text/plain", buildRoomLink(ref));
-                    event.dataTransfer.effectAllowed = "copyMove";
-                  }}
-                  className="flex min-w-0 flex-1 items-start gap-2 text-left"
-                  data-collab-rooms-item={room.id}
-                  data-state={needsAttention ? "attention" : room.status}
-                  onClick={() =>
-                    void navigate({ to: "/rooms/$roomId", params: { roomId: room.id } })
+              <Tooltip key={room.id}>
+                <TooltipTrigger
+                  render={
+                    <div
+                      className={cn(
+                        "group/room-row relative rounded-lg",
+                        isActiveRoute ? "bg-sidebar-row-active" : "",
+                      )}
+                    />
                   }
                 >
-                  <span className="mt-1.5 flex size-2.5 shrink-0 items-center justify-center">
+                  <span
+                    aria-hidden
+                    className="absolute top-2.5 left-1.75 flex size-2.5 items-center justify-center"
+                  >
                     {needsAttention ? (
                       <span className="bg-warning size-1.5 animate-pulse rounded-full" />
                     ) : running ? (
-                      <span className="bg-primary size-1.5 animate-pulse rounded-full" />
+                      <span className="bg-info size-1.5 animate-pulse rounded-full" />
                     ) : pinned ? (
                       <PinIcon className="text-primary/80 size-2.5" />
                     ) : (
                       <span className="bg-muted-foreground/40 size-1.5 rounded-full" />
                     )}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-1.5">
-                      <span className="truncate text-xs font-medium leading-tight">
-                        {room.title}
-                      </span>
+                  <button
+                    type="button"
+                    draggable
+                    onDragStart={(event) => {
+                      event.stopPropagation();
+                      const ref = { environmentId, roomId: room.id };
+                      event.dataTransfer.setData(ROOM_MENTION_DRAG_TYPE, encodeRoomMentionId(ref));
+                      event.dataTransfer.setData("text/plain", buildRoomLink(ref));
+                      event.dataTransfer.effectAllowed = "copyMove";
+                    }}
+                    className={cn(SIDEBAR_ROW_CLASS, "group-hover/room-row:bg-sidebar-row-hover")}
+                    data-collab-rooms-item={room.id}
+                    data-state={needsAttention ? "attention" : room.status}
+                    onClick={() =>
+                      void navigate({ to: "/rooms/$roomId", params: { roomId: room.id } })
+                    }
+                  >
+                    <span className={SIDEBAR_ROW_TITLE_CLASS}>
+                      <span className={SIDEBAR_ROW_TITLE_TEXT_CLASS}>{room.title}</span>
                       {time !== "" ? (
-                        <span className="text-muted-foreground shrink-0 text-2xs tabular-nums group-hover/room-row:hidden">
+                        <span className={cn(SIDEBAR_ROW_TIME_CLASS, ROW_TIME_HIDDEN_CLASS)}>
                           {time}
                         </span>
                       ) : null}
                     </span>
                     <span
-                      className={cn(
-                        "block truncate text-2xs leading-tight",
+                      className={
                         needsAttention
-                          ? "text-warning-foreground font-medium"
+                          ? SIDEBAR_ROW_DETAIL_WARNING_CLASS
                           : running
-                            ? "text-primary"
-                            : "text-muted-foreground",
-                      )}
+                            ? SIDEBAR_ROW_DETAIL_ACTIVE_CLASS
+                            : SIDEBAR_ROW_DETAIL_CLASS
+                      }
                     >
                       {secondaryLine(room, needsAttention)}
                     </span>
-                  </span>
-                </button>
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={uiText("More actions")}
-                        data-collab-room-row-actions={room.id}
-                        className="text-muted-foreground hover:bg-background/80 hover:text-foreground shrink-0 rounded p-0.5 opacity-0 transition-opacity group-hover/room-row:opacity-100 focus-visible:opacity-100"
-                      />
-                    }
-                  >
-                    <MoreHorizontalIcon className="size-3.5" />
-                  </MenuTrigger>
-                  <MenuPopup align="end">
-                    <MenuItem
-                      onClick={() =>
-                        void update({
-                          environmentId,
-                          input: { roomId: room.id, pinned: !pinned },
-                        })
+                  </button>
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={uiText("More actions")}
+                          data-collab-room-row-actions={room.id}
+                          className={cn(
+                            "text-sidebar-muted-foreground hover:bg-sidebar-row-active hover:text-sidebar-foreground absolute top-1/2 right-1.5 z-10 -translate-y-1/2 rounded p-0.5 opacity-0 transition-opacity",
+                            ROW_ACTIONS_SHOWN_CLASS,
+                          )}
+                        />
                       }
                     >
-                      {pinned ? <PinOffIcon /> : <PinIcon />}
-                      {pinned ? uiText("Unpin room") : uiText("Pin room")}
-                    </MenuItem>
-                    <MenuItem
-                      onClick={() =>
-                        void update({
-                          environmentId,
-                          input: { roomId: room.id, archived: true },
-                        })
-                      }
-                    >
-                      <ArchiveIcon />
-                      {uiText("Archive room")}
-                    </MenuItem>
-                    <MenuSeparator />
-                    <MenuItem variant="destructive" onClick={() => setConfirmRemove(room)}>
-                      <Trash2Icon />
-                      {uiText("Remove this room")}
-                    </MenuItem>
-                  </MenuPopup>
-                </Menu>
-              </div>
+                      <MoreHorizontalIcon className="size-3.5" />
+                    </MenuTrigger>
+                    <MenuPopup align="end">
+                      <MenuItem
+                        onClick={() =>
+                          void update({
+                            environmentId,
+                            input: { roomId: room.id, pinned: !pinned },
+                          })
+                        }
+                      >
+                        {pinned ? <PinOffIcon /> : <PinIcon />}
+                        {pinned ? uiText("Unpin room") : uiText("Pin room")}
+                      </MenuItem>
+                      <MenuItem
+                        onClick={() =>
+                          void update({
+                            environmentId,
+                            input: { roomId: room.id, archived: true },
+                          })
+                        }
+                      >
+                        <ArchiveIcon />
+                        {uiText("Archive room")}
+                      </MenuItem>
+                      <MenuSeparator />
+                      <MenuItem variant="destructive" onClick={() => setConfirmRemove(room)}>
+                        <Trash2Icon />
+                        {uiText("Remove this room")}
+                      </MenuItem>
+                    </MenuPopup>
+                  </Menu>
+                </TooltipTrigger>
+                <TooltipPopup side="right">
+                  {room.title}
+                  <br />
+                  {roomMeta(room)}
+                </TooltipPopup>
+              </Tooltip>
             );
           })}
           {selection.hiddenActiveCount > 0 || selection.archivedCount > 0 ? (
             <button
               type="button"
-              className="text-muted-foreground hover:bg-accent hover:text-foreground flex items-center justify-between rounded-md px-2 py-1 text-2xs"
+              className={cn(
+                SIDEBAR_ROW_CLASS,
+                "text-sidebar-muted-foreground hover:text-sidebar-foreground flex h-7.5 items-center justify-between py-0 text-xs",
+              )}
               data-collab-rooms-view-all=""
               onClick={() => void navigate({ to: "/rooms" })}
             >
@@ -312,7 +348,7 @@ export function CollabRoomsSidebarSection() {
                   ? uiText("+{count} more rooms", { count: selection.hiddenActiveCount })
                   : uiText("All rooms ({count} archived)", { count: selection.archivedCount })}
               </span>
-              <span className="text-foreground/70">{uiText("Manage")}</span>
+              <span>{uiText("Manage")}</span>
             </button>
           ) : null}
         </>

@@ -313,4 +313,26 @@ describe("DynamicWorkflows", () => {
       expect(stoppedThreads.length).toBeGreaterThanOrEqual(0);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("keeps a file it cannot read aside instead of saving over it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "tianshu-wf-test-" });
+      const file = path.join(stateDir, "dynamic-workflows.json");
+      yield* fs.writeFileString(file, "{not workflows");
+      yield* fs.writeFileString(`${file}.tmp-stale`, "");
+
+      const store = yield* DynamicWorkflows.fileStore(stateDir);
+      expect(yield* store.load).toEqual({ proposals: [], runs: [], saved: [] });
+      yield* store.save({ proposals: [], runs: [], saved: [] });
+
+      const names = (yield* fs.readDirectory(stateDir)).toSorted();
+      expect(names.length).toBe(2);
+      expect(names[0]).toBe("dynamic-workflows.json");
+      expect(names[1]?.startsWith("dynamic-workflows.json.unreadable-")).toBe(true);
+      expect(yield* fs.readFileString(path.join(stateDir, names[1]!))).toBe("{not workflows");
+      expect(yield* fs.readFileString(file)).not.toContain("not workflows");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

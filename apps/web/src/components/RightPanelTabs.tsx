@@ -1,4 +1,5 @@
 import { msg, T, useGT, useMessages } from "gt-react";
+import { uiText } from "../i18n";
 import { m, type MessageResolver } from "../i18n/messages";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -402,7 +403,7 @@ function RightPanelEmptyState(props: {
       ? [
           {
             label: msg("Living plan"),
-            description: msg(
+            description: uiText(
               "The plan this thread's agent keeps, for you and other agents to align on.",
             ),
             icon: ClipboardList,

@@ -20,6 +20,15 @@ const DAILY_NOTE_SAVE_DEBOUNCE_MS = 600;
 /** A conflict is merged and retried at once; this many in a row means something else is wrong. */
 const MAX_CONFLICT_ROUNDS = 5;
 const PREVIEW_LENGTH = 120;
+/** Consecutive failed save rounds after which the page counts as failed rather than retrying. */
+const FAILED_AFTER_FAILURES = 3;
+
+/**
+ * `saved`: nothing waits. `unsaved`: edits are queued or in flight, no failure yet. `retrying`: a
+ * save failed and the next attempt is scheduled. `failed`: several in a row failed; attempts
+ * go on with backoff, and `flush()` tries again at once.
+ */
+export type TodaySaveState = "saved" | "unsaved" | "retrying" | "failed";
 
 /**
  * One open day: its outline model, undo, and persistence. Viewing a day creates nothing on
@@ -34,11 +43,21 @@ export type TodayPageStore = {
   readonly undo: TodayPageUndo;
   getSnapshot(): TodayPageSnapshot;
   subscribe(listener: () => void): () => void;
-  /** Resolves once every change so far is saved (or the page is empty and never saved). */
-  flush(): Promise<void>;
+  saveState(): TodaySaveState;
+  /** The listener runs when `saveState()` changes. */
+  subscribeSaveState(listener: () => void): () => void;
+  /**
+   * Tries to save every change so far at once. Never rejects: resolves true when nothing is left
+   * unsaved (or the page is empty and never saved), false when a save failed; a failed page keeps
+   * retrying with backoff.
+   */
+  flush(): Promise<boolean>;
   /** Pull the saved version in when another window saved it; a no-op while this page has unsaved changes. */
   syncFromServer(): Promise<void>;
-  /** Stops timers and starts a final save; `flush()` still resolves once it lands. */
+  /**
+   * Stops timers and tries one last save; a failed final save is not retried. The page cache does
+   * not call it while changes are unsaved: it keeps the page and its retries alive until they land.
+   */
   dispose(): void;
 };
 
@@ -61,11 +80,13 @@ export function createTodayPageStore(options: {
   debounceMs?: number;
   onSaved?: (entry: Pick<DailyNoteDateEntry, "date" | "revision" | "empty" | "preview">) => void;
   onBackgroundError?: (error: unknown) => void;
+  onSaveStateChange?: () => void;
 }): TodayPageStore {
   const { doc, date } = options;
   const outline = openTodayOutline(doc);
   const undo = createTodayPageUndo(doc, { setTimer: options.setTimer });
   const listeners = new Set<() => void>();
+  const saveListeners = new Set<() => void>();
   let snapshot = outline.getSnapshot();
   let disposed = false;
   let revision = options.revision;
@@ -74,6 +95,20 @@ export function createTodayPageStore(options: {
   let saving: Promise<void> | undefined;
   let failures = 0;
   let cancelTimer: (() => void) | undefined;
+
+  const computeSaveState = (): TodaySaveState => {
+    if (failures >= FAILED_AFTER_FAILURES) return "failed";
+    if (failures > 0) return "retrying";
+    return dirty || saving ? "unsaved" : "saved";
+  };
+  let lastSaveState = computeSaveState();
+  const publishSaveState = () => {
+    const next = computeSaveState();
+    if (next === lastSaveState) return;
+    lastSaveState = next;
+    for (const listener of saveListeners) listener();
+    options.onSaveStateChange?.();
+  };
 
   const clearTimer = () => {
     cancelTimer?.();
@@ -147,7 +182,9 @@ export function createTodayPageStore(options: {
         saving = undefined;
         if (dirty && !cancelTimer && !disposed)
           schedule(options.debounceMs ?? DAILY_NOTE_SAVE_DEBOUNCE_MS);
+        publishSaveState();
       });
+    publishSaveState();
     return saving;
   }
 
@@ -161,6 +198,7 @@ export function createTodayPageStore(options: {
   const unsubscribeView = outline.onViewChange(refresh);
   const unsubscribeLocal = doc.subscribeLocalUpdates(() => {
     dirty = true;
+    publishSaveState();
     // A failing backend waits out its backoff instead of being hit on every keystroke.
     if (failures > 0 && cancelTimer) return;
     schedule(options.debounceMs ?? DAILY_NOTE_SAVE_DEBOUNCE_MS);
@@ -176,10 +214,16 @@ export function createTodayPageStore(options: {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    saveState: computeSaveState,
+    subscribeSaveState: (listener) => {
+      saveListeners.add(listener);
+      return () => saveListeners.delete(listener);
+    },
     flush: async () => {
       clearTimer();
       await persist();
       if ((dirty || saving) && failures === 0) await persist();
+      return !dirty && !saving;
     },
     syncFromServer: async () => {
       if (disposed || dirty || saving) return;
@@ -196,6 +240,7 @@ export function createTodayPageStore(options: {
       unsubscribeView();
       unsubscribeLocal();
       listeners.clear();
+      saveListeners.clear();
       // The model stays alive until the final save has read it.
       const closeModel = () => {
         outline.dispose();

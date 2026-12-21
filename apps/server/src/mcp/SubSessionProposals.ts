@@ -4,9 +4,6 @@
  * The server keeps them in `<state>/sub-session-proposals.json`, so one still waits after Tianshu
  * restarts: the agent was told it waits, and starting it later wakes its thread as before.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- a unique temporary name for the atomic save.
-import * as NodeCrypto from "node:crypto";
-
 import {
   EnvironmentId,
   OrchestratorMcpDelegateTaskInput,
@@ -18,6 +15,7 @@ import {
   type SubSessionProposalTarget,
   ThreadId,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -31,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
+import { removeStaleTempFiles, setAsideUnreadable } from "../stateFile.ts";
 
 export interface SubSessionChoice {
   readonly target: SubSessionProposalTarget;
@@ -187,29 +186,33 @@ export const makeWith = Effect.fn("SubSessionProposals.make")(function* (
 /** Held in memory only. */
 export const make = makeWith(undefined);
 
-/** Proposals in a JSON file, saved whole and atomically; an unreadable file starts empty. */
+/**
+ * Proposals in a JSON file, saved whole and atomically. An unreadable file is put aside, not
+ * saved over, and the server starts with nothing waiting.
+ */
 export const fileStore = Effect.fn("SubSessionProposals.fileStore")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const none: ReadonlyArray<PendingProposal> = [];
+  yield* removeStaleTempFiles(file);
   const load = fs.readFileString(file).pipe(
     Effect.flatMap((text) => decodePending(text)),
     Effect.catch((error) =>
       PlatformError.isPlatformError(error) && error.reason._tag === "NotFound"
         ? Effect.succeed(none)
         : Effect.logWarning("Could not read the waiting sub-session requests", error).pipe(
+            Effect.andThen(setAsideUnreadable(fs, file)),
             Effect.as(none),
           ),
     ),
   );
   const save = Effect.fn("SubSessionProposals.save")(
-    function* (pending: ReadonlyArray<PendingProposal>) {
-      const text = yield* encodePending(pending);
-      const temporary = `${file}.tmp-${NodeCrypto.randomUUID()}`;
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-      yield* fs.writeFileString(temporary, text);
-      yield* fs.rename(temporary, file);
-    },
+    (pending: ReadonlyArray<PendingProposal>) =>
+      encodePending(pending).pipe(
+        Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      ),
     Effect.catch((error) =>
       Effect.logWarning("Could not save the waiting sub-session requests", error),
     ),

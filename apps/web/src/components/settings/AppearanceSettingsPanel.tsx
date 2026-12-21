@@ -1,4 +1,3 @@
-
 import { uiText } from "~/i18n";
 import type { CSSProperties } from "react";
 import { useState } from "react";
@@ -281,7 +280,7 @@ export function AppearanceSettingsPanel() {
             ) : null
           }
           control={
-            <div className="w-full sm:w-40">
+            <div className="w-full sm:w-48">
               <Select
                 value={settings.chatWidth}
                 onValueChange={(value) => {
@@ -318,7 +317,7 @@ export function AppearanceSettingsPanel() {
             ) : null
           }
           control={
-            <div className="w-full sm:w-40">
+            <div className="w-full sm:w-48">
               <Select
                 value={settings.effortDisplay}
                 onValueChange={(value) => {
@@ -456,7 +455,7 @@ export function AppearanceSettingsPanel() {
               >
                 <SelectTrigger
                   size="sm"
-                  className="w-full sm:w-40"
+                  className="w-full sm:w-48"
                   aria-label={gt("Environment identification")}
                 >
                   <SelectValue>{environmentIdentificationLabel}</SelectValue>

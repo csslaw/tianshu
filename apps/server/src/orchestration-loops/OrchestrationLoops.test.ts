@@ -1,7 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import type { OrchestrationLoop, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import type { LoopAction } from "./loopMachine.ts";
@@ -158,5 +161,29 @@ describe("OrchestrationLoops direct-plan start and mid-run steer", () => {
         assert.strictEqual(steerError.message, "busy right now");
         assert.strictEqual((yield* latest(loops))?.status, "executing");
       }),
+  );
+});
+
+describe("OrchestrationLoops file store", () => {
+  it.effect("keeps a file it cannot read aside instead of saving over it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const file = path.join(dir, "orchestration-loops.json");
+      yield* fs.writeFileString(file, "[{not loops");
+      yield* fs.writeFileString(`${file}.tmp-stale`, "");
+
+      const store = yield* OrchestrationLoops.fileStore(file);
+      assert.deepStrictEqual(yield* store.load, []);
+      yield* store.save([]);
+
+      const names = (yield* fs.readDirectory(dir)).toSorted();
+      assert.strictEqual(names.length, 2);
+      assert.strictEqual(names[0], "orchestration-loops.json");
+      assert.isTrue(names[1]?.startsWith("orchestration-loops.json.unreadable-"));
+      assert.strictEqual(yield* fs.readFileString(path.join(dir, names[1]!)), "[{not loops");
+      assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(file)), []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

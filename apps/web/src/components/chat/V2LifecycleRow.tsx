@@ -66,9 +66,10 @@ import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { subagentResumedSince } from "./V2LifecycleRow.logic";
+import { modelSwitchModelLabels, subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
+import { isRecoveredHandoffTitle, serverCopy } from "~/i18n/serverCopy";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -101,6 +102,9 @@ export function V2LifecycleRow(props: {
         environmentId={props.environmentId}
         endpoints={resolveHandoffEndpoints(item, props.runs)}
         failed={item.status === "failed"}
+        {...(item.title && isRecoveredHandoffTitle(item.title)
+          ? { note: serverCopy(item.title) }
+          : {})}
       />
     );
   }
@@ -635,6 +639,7 @@ function EnvironmentHandoffRow({
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
   readonly failed: boolean;
+  readonly note?: string;
 }) {
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
@@ -657,16 +662,21 @@ export function ModelSwitchRow(props: {
     EMPTY_SERVER_PROVIDERS;
   const change = resolveModelSwitchChange(props.modelSwitch, providers);
   if (change === null) return null;
-  const describe = (selection: ModelSelection, effort: string | undefined) => {
+  const catalogName = (selection: ModelSelection) => {
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     const model = provider?.models.find((candidate) => candidate.slug === selection.model);
-    const modelName = model ? getTriggerDisplayModelName(model, provider?.driver) : selection.model;
-    return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
+    return model ? getTriggerDisplayModelName(model, provider?.driver) : null;
   };
   const { from, to } = props.modelSwitch;
+  const [fromName, toName] = modelSwitchModelLabels(
+    { slug: from.model, name: catalogName(from) },
+    { slug: to.model, name: catalogName(to) },
+  );
+  const describe = (modelName: string, effort: string | undefined) =>
+    [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
   return (
     <TimelineSystemDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
+      label={`${describe(fromName, change.effort?.from)} → ${describe(toName, change.effort?.to)}`}
     />
   );
 }
@@ -677,6 +687,7 @@ export function HandoffRow(props: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly pending?: boolean;
   readonly failed?: boolean;
+  readonly note?: string;
 }) {
   const gt = useGT();
   const { from: fromEndpoints, to } = props.endpoints;
@@ -712,6 +723,11 @@ export function HandoffRow(props: {
             <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
           ) : null}
           <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
+          {props.note ? (
+            <span className="basis-full text-center" data-handoff-note="">
+              {props.note}
+            </span>
+          ) : null}
         </span>
       }
     />

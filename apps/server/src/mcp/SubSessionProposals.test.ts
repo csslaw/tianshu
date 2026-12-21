@@ -144,16 +144,29 @@ describe("SubSessionProposals", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("starts empty from an unreadable file", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const file = path.join(yield* fs.makeTempDirectoryScoped(), "proposals.json");
-      yield* fs.writeFileString(file, "{not json");
-      const service = yield* SubSessionProposals.makeWith(
-        yield* SubSessionProposals.fileStore(file),
-      );
-      expect(yield* current(service)).toEqual([]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  it.effect(
+    "starts empty from an unreadable file, keeping it aside rather than saving over it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const file = path.join(dir, "proposals.json");
+        yield* fs.writeFileString(file, "{not json");
+        yield* fs.writeFileString(`${file}.tmp-stale`, "");
+        const service = yield* SubSessionProposals.makeWith(
+          yield* SubSessionProposals.fileStore(file),
+        );
+        expect(yield* current(service)).toEqual([]);
+
+        yield* service.propose(proposal("p1", "Task one"), request("Task one"));
+
+        const names = (yield* fs.readDirectory(dir)).toSorted();
+        expect(names.length).toBe(2);
+        expect(names[0]).toBe("proposals.json");
+        expect(names[1]?.startsWith("proposals.json.unreadable-")).toBe(true);
+        expect(yield* fs.readFileString(path.join(dir, names[1]!))).toBe("{not json");
+        expect(yield* fs.readFileString(file)).not.toContain("not json");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

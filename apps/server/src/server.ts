@@ -743,7 +743,11 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
-const layerStorageCleanup = StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer));
+// Rooms archive their own member threads, so cleanup asks the same rooms which threads are members.
+const layerStorageCleanup = StorageCleanup.layer.pipe(
+  Layer.provide(ProjectionStoreV2.layer),
+  Layer.provide(CollabRooms.layer),
+);
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,

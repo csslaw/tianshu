@@ -57,7 +57,7 @@ export function InboxStrip({
       : selected;
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const shell = useQuietThreadShell(threadRef);
-  const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
+  const projection = useQuietThreadProjection(shell ? threadRef : null)?.projection ?? null;
   const wall = useWallArtifacts(
     threadRef.environmentId,
     threadRef.threadId,

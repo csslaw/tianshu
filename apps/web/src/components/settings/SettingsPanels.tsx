@@ -415,7 +415,7 @@ function UpstreamAboutVersionSection() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-full sm:w-40"
+                className="w-full sm:w-48"
                 aria-label={gt("Update track")}
                 disabled={switchChannel !== null || updateRun !== null}
               >
@@ -450,7 +450,7 @@ function UpstreamAboutVersionSection() {
                 );
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Update track")}>
+              <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt("Update track")}>
                 <SelectValue>{HOSTED_APP_CHANNEL_LABEL}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -476,6 +476,7 @@ function UpstreamAboutVersionSection() {
 export function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
+  const uiText = useUiText();
   const {
     theme,
     setTheme,
@@ -606,10 +607,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt("Provider update checks")]
       : []),
     ...(settings.autoUpdateProviders !== DEFAULT_UNIFIED_SETTINGS.autoUpdateProviders
-      ? [gt("Update agents automatically")]
+      ? [uiText("Update agents automatically")]
       : []),
     ...(settings.confirmSubSessionDispatch !== DEFAULT_UNIFIED_SETTINGS.confirmSubSessionDispatch
-      ? [gt("Confirm sub-sessions before they start")]
+      ? [uiText("Confirm sub-sessions before they start")]
       : []),
     ...(settings.continueThreadsAfterServerUpdate !==
     DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
@@ -845,6 +846,7 @@ function AutoSettleDaysInput({
 
 export function GeneralSettingsPanel() {
   const gt = useGT();
+  const uiText = useUiText();
   const m = useMessages();
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -939,7 +941,7 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-44" aria-label={gt("Project order")}>
+              <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt("Project order")}>
                 <SelectValue>
                   {m(SIDEBAR_PROJECT_SORT_ORDER_LABELS[settings.sidebarProjectSortOrder])}
                 </SelectValue>
@@ -1041,6 +1043,23 @@ export function GeneralSettingsPanel() {
           }
         />
         <SettingsRow
+          title={uiText("Archive threads with no activity for over 30 days")}
+          description={uiText(
+            "Only archives, never deletes. Restore any thread from Archived threads.",
+          )}
+          serverScoped
+          managedPaths={["storageCleanup.archiveInactiveThreads"]}
+          control={
+            <Switch
+              checked={settings.storageCleanup.archiveInactiveThreads}
+              onCheckedChange={(checked) =>
+                updateSettings({ storageCleanup: { archiveInactiveThreads: Boolean(checked) } })
+              }
+              aria-label={uiText("Archive threads with no activity for over 30 days")}
+            />
+          }
+        />
+        <SettingsRow
           {...setting("delete-confirmation")}
           description={<T>Ask before deleting a thread and its chat history.</T>}
           resetAction={
@@ -1115,7 +1134,7 @@ export function GeneralSettingsPanel() {
               >
                 <SelectTrigger
                   size="sm"
-                  className="w-full sm:w-40"
+                  className="w-full sm:w-48"
                   aria-label={gt("Quit shortcut behavior")}
                 >
                   <SelectValue>
@@ -1160,7 +1179,7 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Language")}>
+              <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt("Language")}>
                 <SelectValue>
                   {languageValue === SYSTEM_LANGUAGE
                     ? m(TIMESTAMP_FORMAT_LABELS.locale)
@@ -1206,7 +1225,7 @@ export function GeneralSettingsPanel() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-full sm:w-40"
+                className="w-full sm:w-48"
                 aria-label={gt("Timestamp format")}
               >
                 <SelectValue>{m(TIMESTAMP_FORMAT_LABELS[settings.timestampFormat])}</SelectValue>
@@ -1233,6 +1252,7 @@ export function GeneralSettingsPanel() {
 export function ChatSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
+  const uiText = useUiText();
   const modifierLabel = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
   const sendShortcutOptions = [
     { value: "enter", label: "Enter" },
@@ -1295,11 +1315,7 @@ export function ChatSettingsPanel() {
                 if (option) updateSettings({ sendShortcut: option.value });
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0 max-w-full"
-                aria-label={gt("Send shortcut")}
-              >
+              <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt("Send shortcut")}>
                 <SelectValue>
                   {
                     sendShortcutOptions.find((option) => option.value === settings.sendShortcut)
@@ -1393,7 +1409,7 @@ export function ChatSettingsPanel() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-auto min-w-0"
+                className="w-full sm:w-48"
                 aria-label={gt("Follow-up behavior")}
               >
                 <SelectValue>
@@ -1415,14 +1431,14 @@ export function ChatSettingsPanel() {
           serverScoped
           settingKeys={["confirmSubSessionDispatch"]}
           {...setting("sub-session-confirmation")}
-          description={gt(
+          description={uiText(
             "Show each sub-session an agent starts before it runs, so you can change its agent, model, thinking level or task, or decline it.",
           )}
           resetAction={
             settings.confirmSubSessionDispatch !==
             DEFAULT_UNIFIED_SETTINGS.confirmSubSessionDispatch ? (
               <SettingResetButton
-                ariaLabel={gt("Reset sub-session confirmation to default")}
+                ariaLabel={uiText("Reset sub-session confirmation to default")}
                 onClick={() =>
                   updateSettings({
                     confirmSubSessionDispatch: DEFAULT_UNIFIED_SETTINGS.confirmSubSessionDispatch,
@@ -1438,7 +1454,7 @@ export function ChatSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ confirmSubSessionDispatch: Boolean(checked) })
               }
-              aria-label={gt("Confirm sub-sessions before they start")}
+              aria-label={uiText("Confirm sub-sessions before they start")}
             />
           }
         />
@@ -1481,7 +1497,7 @@ export function ChatSettingsPanel() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-auto min-w-0"
+                className="w-full sm:w-48"
                 aria-label={gt("Open subagents and side chats in")}
               >
                 <SelectValue>
@@ -1551,7 +1567,7 @@ function ToolCallVisibilityRow() {
             if (isToolCallVisibility(value)) updateSettings({ toolCallVisibility: value });
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Tool calls in chat")}>
+          <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt("Tool calls in chat")}>
             <SelectValue>
               {messages(TOOL_CALL_VISIBILITY_LABELS[settings.toolCallVisibility])}
             </SelectValue>
@@ -1687,7 +1703,7 @@ function DiffColorsSettingsRow() {
         ) : null
       }
       control={
-        <div className="w-full sm:w-40">
+        <div className="w-full sm:w-48">
           <Select
             value={settings.diffColorScheme}
             onValueChange={(value) => {
@@ -1760,7 +1776,7 @@ export function DiffsSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Diff layout")}>
+              <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt("Diff layout")}>
                 <SelectValue>{messages(DIFF_LAYOUT_LABELS[settings.diffLayout])}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1827,7 +1843,7 @@ export function DiffsSettingsPanel() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-full sm:w-40"
+                className="w-full sm:w-48"
                 aria-label={gt("Default diff file state")}
               >
                 <SelectValue>
@@ -1931,7 +1947,7 @@ function ScopedCompactIdleThreadsRow() {
         >
           <SelectTrigger
             size="sm"
-            className="w-full sm:w-56"
+            className="w-full sm:w-48"
             aria-label={gt("Compact idle threads")}
           >
             <SelectValue>
@@ -2069,7 +2085,7 @@ export function ThreadsSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SidebarCategorySettingsSection />
-      <SettingsSection id="new-projects" title="New projects">
+      <SettingsSection id="new-projects" title={uiText("New projects")}>
         <SettingsRow
           serverScoped
           settingKeys={["addProjectBaseDirectory"]}
@@ -2604,7 +2620,7 @@ export function ThreadsSettingsPanel() {
               >
                 <SelectTrigger
                   size="sm"
-                  className="w-full sm:w-56"
+                  className="w-full sm:w-48"
                   aria-label={gt("Response streaming")}
                 >
                   <SelectValue>
@@ -2633,6 +2649,7 @@ export function ThreadsSettingsPanel() {
 export function MaintenanceSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
+  const uiText = useUiText();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const { scope, environment, connectedEnvironments } = useSettingsScope();
@@ -2678,13 +2695,13 @@ export function MaintenanceSettingsPanel() {
           serverScoped
           settingKeys={["autoUpdateProviders"]}
           {...setting("provider-auto-update")}
-          description={gt(
+          description={uiText(
             "Install the updates found above by itself, for agents that support one-click updates, while they have nothing running. Agents that update themselves or need manual steps are left alone.",
           )}
           resetAction={
             settings.autoUpdateProviders !== DEFAULT_UNIFIED_SETTINGS.autoUpdateProviders ? (
               <SettingResetButton
-                ariaLabel={gt("Reset automatic agent updates to default")}
+                ariaLabel={uiText("Reset automatic agent updates to default")}
                 onClick={() =>
                   updateSettings({
                     autoUpdateProviders: DEFAULT_UNIFIED_SETTINGS.autoUpdateProviders,
@@ -2701,7 +2718,7 @@ export function MaintenanceSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ autoUpdateProviders: Boolean(checked) })
               }
-              aria-label={gt("Update agents automatically")}
+              aria-label={uiText("Update agents automatically")}
             />
           }
         />

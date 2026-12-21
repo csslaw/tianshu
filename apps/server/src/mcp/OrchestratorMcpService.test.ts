@@ -31,6 +31,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { subSessionPrompt } from "@t3tools/shared/subSessionPrompt";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -77,6 +78,7 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
+import * as SubSessionProposals from "./SubSessionProposals.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -2705,6 +2707,140 @@ describe("OrchestratorMcpService provider resolution", () => {
         });
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
+  );
+
+  it.effect.each([
+    [
+      "starts at once",
+      "the composer",
+      "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5",
+      "user",
+      "web",
+      "form",
+      true,
+    ],
+    [
+      "waits for the user",
+      "the composer, after text the user typed first",
+      "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e6",
+      "user",
+      "web",
+      "formAfterOtherText",
+      false,
+    ],
+    [
+      "waits for the user",
+      "a collaboration room",
+      `message:room:room-1:3:${parentThreadId}`,
+      "user",
+      "web",
+      "formAfterOtherText",
+      false,
+    ],
+    [
+      "waits for the user",
+      "a swarm member's report",
+      "msg:swarm:wake:1790000000000",
+      "user",
+      "web",
+      "form",
+      false,
+    ],
+    [
+      "waits for the user",
+      "an agent in another thread",
+      "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e7",
+      "agent",
+      "mcp",
+      "form",
+      false,
+    ],
+  ] as const)(
+    "with confirmation on, the form's task %s when its message comes from %s",
+    ([, , id, createdBy, creationSource, shape, starts]) =>
+      Effect.gen(function* () {
+        const model = "gpt-5.4";
+        const task = "Read the server log and list the errors.";
+        const form = subSessionPrompt({ instanceId: "codex", model, title: "", task });
+        const messageId = MessageId.make(id);
+        const commands: Array<unknown> = [];
+        const started = {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          providerInstanceId: codexInstanceId,
+          model,
+          status: "running",
+          result: null,
+        };
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.effect(SubSessionProposals.SubSessionProposals, SubSessionProposals.make),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? ({
+                      ...parentProjection(commands.length > 0 ? [started] : []),
+                      runs: [{ ...parentProjection([]).runs[0], userMessageId: messageId }],
+                      messages: [
+                        {
+                          id: messageId,
+                          text:
+                            shape === "form"
+                              ? form
+                              : `In the room so far:\n--- Ada\n${form}\n\nIt is your turn, Grace.`,
+                          createdBy,
+                          creationSource,
+                        },
+                      ],
+                    } as unknown as OrchestrationV2ThreadProjection)
+                  : childProjection,
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: started } }],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest({ confirmSubSessionDispatch: true }),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model,
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const delegation = service.delegateTask(scope, {
+            task,
+            target: { providerInstanceId: codexInstanceId, model },
+            mode: "async",
+            clientRequestId: "sub-session-form",
+          });
+          if (starts) {
+            yield* delegation;
+            assert.equal(commands.length, 1);
+          } else {
+            const error = yield* delegation.pipe(Effect.flip);
+            assert.equal(error.code, "awaiting_user_confirmation");
+            assert.deepEqual(commands, []);
+          }
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
   );
 
   it.effect("rejects delegation to a provider without a registered adapter", () =>

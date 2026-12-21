@@ -15,6 +15,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import { msg } from "gt-react";
 
+import { uiText } from "../../i18n";
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
   formatShortcutLabel,
@@ -504,7 +505,9 @@ const USAGE_COMMAND_LABELS: Record<
   string
 > = {
   "usage.cost": msg("Usage: Cost"),
-  "usage.disk": msg("Usage: Cleanup"),
+  get "usage.disk"() {
+    return uiText("Usage: Cleanup");
+  },
   "usage.tokens": msg("Usage: Tokens"),
   "usage.limits": msg("Usage: Limits"),
   "usage.period.day": msg("Usage: Period: Past 24h"),

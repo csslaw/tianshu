@@ -94,6 +94,26 @@ describe("searchSettings", () => {
     }
   });
 
+  it("lists the boring sidebar rows in search only while their Labs switch is shown", () => {
+    const availability = {
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    };
+    const offered = (isBoringSidebarRowVisible: boolean) =>
+      filterAvailableSettingsSearchItems({
+        ...availability,
+        isBoringSidebarRowVisible,
+      }).map((item) => item.id);
+    expect(offered(true)).toContain("boring-sidebar");
+    expect(offered(true)).toContain("boring-sidebar-multiline");
+    expect(offered(false)).not.toContain("boring-sidebar");
+    expect(offered(false)).not.toContain("boring-sidebar-multiline");
+  });
+
   it("finds where subagents and side chats open by any of its names", () => {
     for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
       expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");

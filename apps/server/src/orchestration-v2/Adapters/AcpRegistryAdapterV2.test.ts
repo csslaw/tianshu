@@ -670,6 +670,16 @@ describe("AcpRegistryAdapterV2", () => {
     assert.include(rejected.message, "Request rejected.");
     assert.notInclude(rejected.message, "private-key");
     assert.notInclude(rejected.message, "token=secret");
+    // A bridge's own sentence for a failed turn, on the code every JSON-RPC agent fails a request with.
+    const bridgeReason =
+      "DSH App 退出了，这一轮被中断。再发一次，天枢会重新打开它。\n（这条消息没有发到 DSH，可以直接重发。）";
+    const failedTurn = acpRegistryPromptFailure(
+      "any-agent",
+      new EffectAcpErrors.AcpRequestError({ code: -32603, errorMessage: bridgeReason }),
+    );
+    assert.equal(failedTurn.message, bridgeReason);
+    assert.equal(failedTurn.class, "provider_error");
+    assert.equal(failedTurn.code, "-32603");
   });
 
   it("carries the agent's own reason from the error data next to a bare Internal error", () => {

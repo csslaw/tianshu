@@ -7,6 +7,11 @@
  *   frame           send an assistant-stream frame to the followers
  *   refuse          make `/connect` answer 503 (or stop doing so)
  *   busy            a turn is running: a prompt is only queued in the inbox (target next-turn or another)
+ *   rejectPrompt    make `session/prompt` answer an error envelope (or stop doing so)
+ *   queueApi        `on: false`: the App has no `session/updateQueue` (answers 404, as one without it does)
+ *
+ * As the App does, `session/cancel` ends the running turn and keeps the queue, which then opens the next turn;
+ * `session/updateQueue` with `remove` takes one waiting message out of the queue.
  */
 import crypto from "node:crypto";
 import http from "node:http";
@@ -19,6 +24,15 @@ let refuse = false;
 let busy = null; // { target }: a turn is running, so a prompt is only queued in the inbox
 let lastCreate = null; // the request of the last session/create
 let lastPrompt = null; // the content of the last session/prompt
+let rejectPrompt = null; // refuse session/prompt with this error
+let queueApi = true;
+const queue = []; // messages waiting for a turn: { id, source }
+const queueRuns = []; // the waiting messages a cancelled turn handed to the next turn, which then ran them
+const queueCalls = []; // the requests of session/updateQueue
+let cancels = 0; // session/cancel calls
+let runningTurn = null;
+let nextTurn = 8;
+let messages = 0;
 
 const encode = (text) => {
   const p = Buffer.from(text);
@@ -133,10 +147,25 @@ const server = http.createServer(async (req, res) => {
     else if (what === "push") push(arg.type, arg.data);
     else if (what === "frame") toFollowers({ type: "assistant-stream", frame: arg });
     else if (what === "refuse") refuse = arg.on !== false;
-    else if (what === "busy")
+    else if (what === "busy") {
       busy = arg.on === false ? null : { target: arg.target || "next-turn" };
+      if (busy) runningTurn = 7;
+    } else if (what === "rejectPrompt")
+      rejectPrompt = arg.on === false ? null : (arg.error ?? { code: "E_APP", message: "refused" });
+    else if (what === "queueApi") queueApi = arg.on !== false;
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ seq, clients: clients.size, lastCreate, lastPrompt }));
+    res.end(
+      JSON.stringify({
+        seq,
+        clients: clients.size,
+        lastCreate,
+        lastPrompt,
+        queue,
+        queueRuns,
+        queueCalls,
+        cancels,
+      }),
+    );
     return;
   }
   if (!/peer=/.test(req.headers.cookie || "")) {
@@ -146,16 +175,63 @@ const server = http.createServer(async (req, res) => {
   const method = url.pathname.replace(/^\/api\//, "");
   const args = body ? JSON.parse(body)?.payload?.args : {};
   if (method === "session/prompt") lastPrompt = args?.request?.content ?? null;
+  let value = {};
+  const errorBody = (error) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ result: { ok: false, error } }));
+  };
+  if (method === "session/prompt" && rejectPrompt) return errorBody(rejectPrompt);
+  if (method === "session/updateQueue") {
+    queueCalls.push(args?.request ?? {});
+    if (!queueApi) return void res.writeHead(404).end();
+    const at = queue.findIndex((m) => m.id === args?.request?.itemId);
+    if (at < 0)
+      return errorBody({ code: "session/queue-item-not-found", message: "no longer pending" });
+    queue.splice(at, 1);
+    value = { accepted: true };
+  }
+  if (method === "session/cancel") {
+    cancels++;
+    if (runningTurn !== null) {
+      const ended = runningTurn;
+      runningTurn = null;
+      push("turn/end", { turn: ended, reason: { kind: "aborted", reason: { kind: "user" } } });
+      if (queue.length) {
+        busy = null;
+        queueRuns.push(...queue.map((m) => m.id));
+        queue.length = 0;
+        runningTurn = nextTurn++;
+        push("turn/start", { turn: runningTurn });
+        // It streams at once, before answering the cancel.
+        toFollowers({
+          type: "assistant-stream",
+          frame: { type: "start", turn: runningTurn, step: 1, attemptId: "c8" },
+        });
+        toFollowers({
+          type: "assistant-stream",
+          frame: {
+            type: "chunk",
+            attemptId: "c8",
+            chunk: { type: "text-delta", text: "Streamed while the cancel was being answered." },
+          },
+        });
+      }
+    }
+  }
   if (method === "session/prompt") {
-    const inserted = [{ source: { kind: "user", rpcId: args?.request?.requestId } }];
+    const message = {
+      id: `msg-${++messages}`,
+      source: { kind: "user", rpcId: args?.request?.requestId },
+    };
     if (busy) {
-      push("agent/inbox/spliced", { target: busy.target, inserted });
+      queue.push(message);
+      push("agent/inbox/spliced", { target: busy.target, inserted: [message] });
     } else {
-      push("agent/inbox/spliced", { target: "next-turn", inserted });
+      runningTurn = 1;
+      push("agent/inbox/spliced", { target: "next-turn", inserted: [message] });
       push("turn/start", { turn: 1 });
     }
   }
-  let value = {};
   if (method === "agentPresets/list") {
     value = {
       presets: [

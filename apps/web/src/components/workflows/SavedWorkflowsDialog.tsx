@@ -52,6 +52,7 @@ print(summary)
 
 const defaultRolesFor = (
   providers: ReadonlyArray<ServerProvider>,
+  uiText: (source: string) => string,
 ): ReadonlyArray<WorkflowRoleSlot> => {
   const ranked = rankSubSessionAgents(providers, Date.now());
   const first = ranked[0]?.provider ?? providers[0];
@@ -60,8 +61,8 @@ const defaultRolesFor = (
   return [
     {
       id: "scanner",
-      label: "Scanner",
-      purpose: "Parallel inspection across files or items",
+      label: uiText("Scanner"),
+      purpose: uiText("Parallel inspection across files or items"),
       providerInstanceId: instanceId,
       model,
       options: [],
@@ -70,8 +71,8 @@ const defaultRolesFor = (
     },
     {
       id: "synthesizer",
-      label: "Synthesizer",
-      purpose: "Aggregate and verify final results",
+      label: uiText("Synthesizer"),
+      purpose: uiText("Aggregate and verify final results"),
       providerInstanceId: instanceId,
       model,
       options: [],
@@ -353,7 +354,7 @@ export function SavedWorkflowsDialog({
                       title: "",
                       description: "",
                       script: DEFAULT_SAMPLE_SCRIPT,
-                      roles: defaultRolesFor(providers),
+                      roles: defaultRolesFor(providers, uiText),
                       autoApprove: false,
                     }
               }

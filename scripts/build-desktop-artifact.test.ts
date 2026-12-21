@@ -67,6 +67,8 @@ import {
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
+  TIANSHU_BUILD_MARKER_EXTRA_RESOURCE,
+  renderTianshuBuildMarker,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
 import {
@@ -553,6 +555,38 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "ships tianshu-build.json on every platform so the app reports it has no update feed",
+    () =>
+      Effect.gen(function* () {
+        for (const [platform, target] of [
+          ["mac", "dmg"],
+          ["linux", "AppImage"],
+          ["win", "nsis"],
+        ] as const) {
+          const config = yield* createBuildConfig(
+            platform,
+            target,
+            "0.1.0",
+            false,
+            false,
+            undefined,
+            undefined,
+          );
+          assert.deepInclude(
+            config.extraResources as ReadonlyArray<unknown>,
+            TIANSHU_BUILD_MARKER_EXTRA_RESOURCE,
+            platform,
+          );
+        }
+        assert.strictEqual(TIANSHU_BUILD_MARKER_EXTRA_RESOURCE.to, "tianshu-build.json");
+        assert.deepEqual(JSON.parse(renderTianshuBuildMarker("0.1.0")), {
+          app: "tianshu",
+          version: "0.1.0",
+        });
+      }),
   );
 
   it.effect("names the Electron window class in the Linux desktop entry", () =>

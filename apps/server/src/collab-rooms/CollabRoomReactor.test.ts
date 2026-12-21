@@ -17,6 +17,7 @@ const fixture = (
   options?: {
     readonly runs?: ReadonlyArray<Record<string, unknown>>;
     readonly messages?: ReadonlyArray<Record<string, unknown>>;
+    readonly turnItems?: ReadonlyArray<Record<string, unknown>>;
     /** Stands in for the server: the runs it holds now, and a continuation it still has queued. */
     readonly currentRuns?: () => ReadonlyArray<Record<string, unknown>>;
     readonly continuationPending?: (runId: string) => boolean;
@@ -35,6 +36,7 @@ const fixture = (
       Effect.sync(() => ({
         runs: options?.currentRuns?.() ?? options?.runs ?? [],
         messages: options?.messages ?? defaultMessages,
+        turnItems: options?.turnItems ?? [],
       })),
   };
   const engine = {
@@ -71,6 +73,7 @@ const ended = (patch: {
   status?: string;
   userMessageId?: string;
   restartContinuationOfRunId?: string;
+  rootNodeId?: string;
 }) =>
   ({
     type: "run.updated",
@@ -79,6 +82,7 @@ const ended = (patch: {
       id: patch.id ?? "run-1",
       status: patch.status ?? "completed",
       userMessageId: patch.userMessageId ?? "m-turn",
+      ...(patch.rootNodeId === undefined ? {} : { rootNodeId: patch.rootNodeId }),
       ...(patch.restartContinuationOfRunId === undefined
         ? {}
         : { restartContinuationOfRunId: patch.restartContinuationOfRunId }),
@@ -111,7 +115,37 @@ it.effect("gives the room the member's last reply of the run it asked for", () =
 it.effect("reports a run that did not complete, with how it ended", () =>
   Effect.gen(function* () {
     const handled = yield* react(ended({ status: "failed" }));
-    assert.deepInclude(handled[0]!.event, { ok: false, reply: null, detail: "failed" });
+    assert.deepInclude(handled[0]!.event, { ok: false, reply: null, detail: "运行失败" });
+
+    // A status word is not shown as is: the room is told what it means.
+    const stopped = yield* react(ended({ status: "interrupted" }));
+    assert.deepInclude(stopped[0]!.event, { ok: false, detail: "已停止" });
+    const undone = yield* react(ended({ status: "rolled_back" }));
+    assert.deepInclude(undone[0]!.event, { ok: false, detail: "已回滚" });
+
+    // A failure of the run itself is the cause; the room is told that, not just the status.
+    const explained = yield* react(ended({ status: "failed", rootNodeId: "node-1" }), "unused", {
+      turnItems: [
+        {
+          id: "err-1",
+          type: "error",
+          status: "failed",
+          runId: "run-1",
+          nodeId: "node-1",
+          ordinal: 2,
+          failure: {
+            class: "usage_limit",
+            message: "You've hit your usage limit. Try again at 10:00.",
+            code: null,
+            retryable: true,
+          },
+        },
+      ],
+    });
+    assert.deepInclude(explained[0]!.event, {
+      ok: false,
+      detail: "You've hit your usage limit. Try again at 10:00.",
+    });
   }),
 );
 
@@ -182,7 +216,7 @@ it.effect(
         messageId: "m-turn",
         ok: false,
         reply: null,
-        detail: "cancelled",
+        detail: "已取消",
       });
     }),
 );
@@ -327,7 +361,7 @@ it.effect("settles a cut-short run as it ended once no continuation came of it",
       type: "turn_settled",
       messageId: "m-turn",
       ok: false,
-      detail: "cancelled",
+      detail: "已取消",
     });
   }),
 );
@@ -417,4 +451,78 @@ it.effect(
         reply: "Picked it up again",
       });
     }),
+);
+
+it.effect("after a restart, a turn its member's session no longer holds ends as not finished", () =>
+  Effect.gen(function* () {
+    const handled: Array<{ roomId: string; event: Record<string, unknown> }> = [];
+    const room = {
+      id: "room-1",
+      projectId: "project-1",
+      title: "Restarted room",
+      members: [
+        { name: "Planner", strength: "", threadId: "thread-planner", introduced: true, seen: 1 },
+        { name: "Writer", strength: "", threadId: "thread-writer", introduced: true, seen: 1 },
+      ],
+      messages: [],
+      status: "running",
+      active: { member: "Planner", messageId: "m-p" },
+      activeTurns: [
+        { member: "Planner", messageId: "m-p" },
+        { member: "Writer", messageId: "m-w" },
+      ],
+      queue: [],
+      hops: 0,
+      maxHops: 4,
+      lastSpeaker: null,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    };
+    const projections = {
+      getThreadRecords: (threadId: string) =>
+        threadId === "thread-planner"
+          ? Effect.succeed({ runs: [] })
+          : Effect.fail(
+              new ProjectionStore.ProjectionStoreThreadNotFoundError({
+                threadId: "thread-writer" as never,
+              }),
+            ),
+    };
+    const rooms = {
+      turnOf: () => Effect.void,
+      handle: (roomId: string, event: unknown) =>
+        Effect.sync(() => void handled.push({ roomId, event: event as never })),
+      all: Effect.succeed([room]),
+    };
+    const layer = CollabRoomReactor.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(Orchestrator.OrchestratorV2, {
+            streamDomainEvents: Stream.empty,
+            restartContinuationPending: () => Effect.succeed(false),
+            awaitRestartContinuation: () => Effect.void,
+          } as never),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, projections as never),
+          Layer.succeed(CollabRooms.CollabRooms, rooms as never),
+        ),
+      ),
+    );
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const reactor = yield* CollabRoomReactor.CollabRoomReactor;
+        yield* reactor.start();
+        yield* settleDown;
+      }).pipe(Effect.provide(layer)),
+    );
+    const gone = "该回合已不在成员的会话里。";
+    assert.deepStrictEqual(
+      handled
+        .map(({ event }) => ({ messageId: event.messageId, ok: event.ok, detail: event.detail }))
+        .sort((a, b) => String(a.messageId).localeCompare(String(b.messageId))),
+      [
+        { messageId: "m-p", ok: false, detail: gone },
+        { messageId: "m-w", ok: false, detail: gone },
+      ],
+    );
+  }),
 );

@@ -84,7 +84,9 @@ export function InboxQuickActions(props: {
       if (confirmArchive) {
         const api = readLocalApi();
         if (!api) return;
-        const confirmed = await api.dialogs.confirm(`Archive thread "${props.title}"?`);
+        const confirmed = await api.dialogs.confirm(
+          text("Archive thread “{title}”?", { title: props.title }),
+        );
         if (!confirmed) return;
       }
       const result = await archiveThread(threadRef);
@@ -144,7 +146,7 @@ export function InboxQuickActions(props: {
       data-inbox-quick-actions={mode}
       className={cn(
         // V14: sits in the space the title line gives up on hover (see WorkbenchInbox), never over text.
-        "pointer-events-none absolute top-1.5 right-1.5 flex h-5 items-center gap-px opacity-0 transition-opacity motion-reduce:transition-none",
+        "pointer-events-none absolute top-1.25 right-1.5 flex h-5 items-center gap-px opacity-0 transition-opacity motion-reduce:transition-none",
         "group-hover/inbox-row:pointer-events-auto group-hover/inbox-row:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
         menuOpen && "pointer-events-auto opacity-100",
       )}
@@ -303,7 +305,7 @@ export function InboxStatusDot(props: {
             aria-label={text("Change task status")}
             data-inbox-status={current}
             onClick={(event) => event.stopPropagation()}
-            className="group/status-dot absolute top-1.5 left-0.5 z-10 grid size-5 cursor-pointer place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="group/status-dot absolute top-1.25 left-0.5 z-10 grid size-5 cursor-pointer place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
       >

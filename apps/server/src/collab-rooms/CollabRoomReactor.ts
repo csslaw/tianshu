@@ -10,6 +10,7 @@ import type {
   OrchestrationV2Run,
   ThreadId,
 } from "@t3tools/contracts";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,6 +31,15 @@ const TERMINAL_RUN: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "cancelled",
   "rolled_back",
 ]);
+const TURN_GONE = "该回合已不在成员的会话里。";
+
+const RUN_FAILED = "运行失败";
+const RUN_ENDED: Partial<Record<OrchestrationV2Run["status"], string>> = {
+  interrupted: "已停止",
+  cancelled: "已取消",
+  rolled_back: "已回滚",
+  failed: RUN_FAILED,
+};
 
 const latestRestartContinuation = (
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -94,19 +104,54 @@ const make = Effect.gen(function* () {
     return reply?.text ?? null;
   });
 
+  /** Ends the turn as not finished; `detail` is what the room is told. */
+  const endUnfinished = Effect.fn("CollabRoomReactor.endUnfinished")(function* (
+    roomId: string,
+    turnMessageId: CollabRoomTurn["messageId"],
+    detail: string,
+  ) {
+    yield* rooms.handle(roomId, {
+      type: "turn_settled",
+      messageId: turnMessageId,
+      ok: false,
+      reply: null,
+      detail,
+      at: yield* now,
+    });
+  });
+
+  /** Why a run did not finish: the failure of the run itself when it left one, else its status. */
+  const whyEnded = Effect.fn("CollabRoomReactor.whyEnded")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+  ) {
+    if (run.status !== "failed") return RUN_ENDED[run.status] ?? run.status;
+    // Without the cause the turn still ends as before; a failed read must not keep the room waiting.
+    const { turnItems } = yield* projections
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunId: run.id,
+        turnItemTypes: ["error"],
+        turnItemStatuses: ["failed"],
+      })
+      .pipe(Effect.orElseSucceed(() => ({ turnItems: [] })));
+    return latestRootProviderFailure(run, turnItems)?.message ?? RUN_FAILED;
+  });
+
   const settle = Effect.fn("CollabRoomReactor.settle")(function* (
     roomId: string,
     threadId: ThreadId,
     run: OrchestrationV2Run,
     turnMessageId: CollabRoomTurn["messageId"],
   ) {
-    const ok = run.status === "completed";
+    if (run.status !== "completed") {
+      return yield* endUnfinished(roomId, turnMessageId, yield* whyEnded(threadId, run));
+    }
     yield* rooms.handle(roomId, {
       type: "turn_settled",
       messageId: turnMessageId,
-      ok,
-      reply: ok ? yield* replyOf(threadId, run.id) : null,
-      detail: ok ? null : run.status,
+      ok: true,
+      reply: yield* replyOf(threadId, run.id),
+      detail: null,
       at: yield* now,
     });
   });
@@ -193,7 +238,8 @@ const make = Effect.gen(function* () {
 
   /**
    * After a restart: a turn that ended while Tianshu was down has no event to wait for. A turn the
-   * restart itself cut short is only over once its continuation has been decided.
+   * restart itself cut short is only over once its continuation has been decided. Nothing will end
+   * a turn its member's session no longer holds, so the room stops waiting for it.
    */
   const reconcile = Effect.fn("CollabRoomReactor.reconcile")(function* (room: CollabRoom) {
     yield* Effect.forEach(
@@ -201,10 +247,14 @@ const make = Effect.gen(function* () {
       Effect.fnUntraced(function* (turn) {
         const speaker = room.members.find((member) => member.name === turn.member);
         if (speaker === undefined) return;
-        const records = yield* projections.getThreadRecords(speaker.threadId, ["runs"]);
-        const runs = records.runs ?? [];
+        const records = yield* projections
+          .getThreadRecords(speaker.threadId, ["runs"])
+          .pipe(
+            Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+          );
+        const runs = records?.runs ?? [];
         const root = runs.find((candidate) => candidate.userMessageId === turn.messageId);
-        if (root === undefined) return;
+        if (root === undefined) return yield* endUnfinished(room.id, turn.messageId, TURN_GONE);
         const latest = latestRestartContinuation(runs, root);
         if (!TERMINAL_RUN.has(latest.status)) return;
         if (yield* engine.restartContinuationPending(latest)) {

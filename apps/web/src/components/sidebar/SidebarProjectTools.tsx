@@ -5,6 +5,7 @@ import { setProjectToolsInline, useProjectToolsInline } from "../../sidebarProje
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { HistorySyncButton } from "./HistorySyncButton";
 
 interface ProjectToolsProps {
@@ -77,11 +78,20 @@ export function SidebarArchiveMenuItem({ openArchivedHistory, stickyProjects }: 
   return (
     <SidebarMenuItem className="shrink-0">
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={<SidebarMenuButton aria-label={uiText("History and archives")} size="icon" />}
-        >
-          <ArchiveIcon />
-        </PopoverTrigger>
+        <Tooltip disabled={open}>
+          <TooltipTrigger
+            render={
+              <PopoverTrigger
+                render={
+                  <SidebarMenuButton aria-label={uiText("History and archives")} size="icon" />
+                }
+              />
+            }
+          >
+            <ArchiveIcon />
+          </TooltipTrigger>
+          <TooltipPopup side="top">{uiText("History and archives")}</TooltipPopup>
+        </Tooltip>
         <PopoverPopup side="top" align="start" width="sm" padding="compact">
           <div className="flex items-center justify-between gap-2">
             <PopoverTitle>{uiText("History and archives")}</PopoverTitle>

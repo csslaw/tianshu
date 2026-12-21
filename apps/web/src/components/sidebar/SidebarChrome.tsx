@@ -319,11 +319,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
       {legacySidebarEnabled ? (
         <SidebarMenuItem className="shrink-0">
           <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-            <PopoverTrigger
-              render={<SidebarMenuButton aria-label={uiText("More actions")} size="icon" />}
-            >
-              <EllipsisIcon />
-            </PopoverTrigger>
+            <Tooltip disabled={moreOpen}>
+              <TooltipTrigger
+                render={
+                  <PopoverTrigger
+                    render={<SidebarMenuButton aria-label={uiText("More actions")} size="icon" />}
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </TooltipTrigger>
+              <TooltipPopup side="top">{uiText("More actions")}</TooltipPopup>
+            </Tooltip>
             <PopoverPopup side="top" align="start" width="sm" padding="compact">
               <PopoverTitle>{uiText("More actions")}</PopoverTitle>
               <div className="mt-2 flex flex-col items-start gap-1">

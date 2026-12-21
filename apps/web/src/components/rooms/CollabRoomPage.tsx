@@ -100,6 +100,7 @@ import { isChineseLocale } from "~/i18n/customLocale";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "~/rightPanelLayout";
+import { serverCopy } from "~/i18n/serverCopy";
 import { useUiText } from "~/i18n/useUiText";
 import { collabRooms, useCollabRooms } from "~/state/collabRooms";
 import {
@@ -132,6 +133,7 @@ import {
 } from "./collabRoomLive";
 import { defaultTargetForSeat } from "./collabRoomPresets";
 import { isRoomArchived, isRoomPinned } from "./collabRoomManagement";
+import { projectDisplayTitle } from "./projectDisplayTitle";
 import {
   prepareRoomAttachmentFile,
   releaseRoomPendingAttachment,
@@ -147,7 +149,7 @@ const handleOf = (provider: ServerProvider | undefined, fallback: string) =>
 
 const failureText = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
-  return error instanceof Error ? error.message : null;
+  return error instanceof Error ? serverCopy(error.message) : null;
 };
 
 function MemberChip(props: {
@@ -259,7 +261,7 @@ function NoteRow(props: {
   const note = props.message.note;
   if (note === null) return null;
   const who = note.member ?? "";
-  const reason = note.detail ?? "";
+  const reason = serverCopy(note.detail ?? "");
   const text =
     note.code === "hop_limit"
       ? uiText("The chain stopped after {count} turns. Your move.", { count: reason })
@@ -1749,7 +1751,7 @@ function RoomView(props: { room: CollabRoom; environmentId: EnvironmentId }) {
             </Tooltip>
             {project !== undefined ? (
               <span className="hidden @[520px]/quota-header:inline-block bg-muted text-muted-foreground max-w-28 shrink-0 truncate rounded px-1.5 py-0.5 text-2xs">
-                {project.title}
+                {projectDisplayTitle(project, uiText)}
               </span>
             ) : null}
             {editingTitle !== null ? (

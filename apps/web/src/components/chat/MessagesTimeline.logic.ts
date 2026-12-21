@@ -1081,6 +1081,7 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
+  omitLatestRunDuration?: boolean;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -1263,7 +1264,10 @@ function deriveTurnFolds(input: {
               lastEntryEnd,
           );
     const { resolve } = input;
-    const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
+    const durationShownElsewhere =
+      input.omitLatestRunDuration === true && input.latestRun?.runId === runId;
+    const duration =
+      elapsedMs !== null && !durationShownElsewhere ? formatDuration(elapsedMs, resolve) : null;
     const label = isLatestInterruptedTurn
       ? duration
         ? resolve(msg("You stopped after {duration}", { duration }))
@@ -1630,6 +1634,8 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    /** The task summary under the thread already states how long the latest run took. */
+    omitLatestRunDuration?: boolean;
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
@@ -1695,6 +1701,9 @@ export function deriveMessagesTimelineRows(
           runlessWorkActive,
           liveSubagentEntryIds,
           retainedAssistantReplyEntryIds: retainedAssistantReplyIds,
+          ...(input.omitLatestRunDuration === undefined
+            ? {}
+            : { omitLatestRunDuration: input.omitLatestRunDuration }),
           resolve,
         });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));

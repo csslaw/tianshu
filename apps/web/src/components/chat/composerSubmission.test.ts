@@ -11,7 +11,11 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { isComposerSubmissionBlocked, submitComposerDraft } from "./composerSubmission";
+import {
+  composerSendDisabledReason,
+  isComposerSubmissionBlocked,
+  submitComposerDraft,
+} from "./composerSubmission";
 
 const assistantCitation = {
   version: 1 as const,
@@ -233,5 +237,57 @@ describe("isComposerSubmissionBlocked", () => {
       isComposerSubmissionBlocked({ ...answer, attachmentBlockReason: "Attach the file again" }),
     ).toBe(true);
     expect(isComposerSubmissionBlocked({ ...answer, environmentUnavailable: true })).toBe(true);
+  });
+});
+
+describe("composerSendDisabledReason", () => {
+  const clear = {
+    externalReason: null,
+    noModelSelectedReason: null,
+    pendingUserInput: false,
+    attachmentBlockReason: null,
+    orchestrationWorkingReason: null,
+    runtimeModeCeilingDenial: null,
+    providerSendBlockReason: null,
+  };
+
+  it("is null when nothing blocks the send", () => {
+    expect(composerSendDisabledReason(clear)).toBeNull();
+  });
+
+  it("disables the send while the orchestration loop is working", () => {
+    expect(
+      composerSendDisabledReason({
+        ...clear,
+        orchestrationWorkingReason: "Orchestration is working",
+      }),
+    ).toBe("Orchestration is working");
+  });
+
+  it("keeps an earlier blocker ahead of the orchestration one", () => {
+    expect(
+      composerSendDisabledReason({
+        ...clear,
+        externalReason: "Messages loading",
+        orchestrationWorkingReason: "Orchestration is working",
+      }),
+    ).toBe("Messages loading");
+  });
+
+  it("does not stop an answer to a pending question", () => {
+    expect(
+      composerSendDisabledReason({
+        ...clear,
+        pendingUserInput: true,
+        orchestrationWorkingReason: "Orchestration is working",
+        providerSendBlockReason: "Provider unavailable",
+      }),
+    ).toBeNull();
+  });
+
+  it("still reports the other turn blockers", () => {
+    expect(
+      composerSendDisabledReason({ ...clear, providerSendBlockReason: "Provider unavailable" }),
+    ).toBe("Provider unavailable");
   });
 });

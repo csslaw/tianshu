@@ -18,6 +18,13 @@ import {
 /** Messages kept in a room; older ones are dropped, and numbers are not reused. */
 export const KEPT_MESSAGES = 300;
 
+const ROOM_MESSAGE_ID_PREFIX = "message:room:";
+
+/** Whether a member thread's message was sent by a room. */
+export function isRoomMessageId(messageId: string): boolean {
+  return messageId.startsWith(ROOM_MESSAGE_ID_PREFIX);
+}
+
 /** Returns every active turn in the room (single or parallel fan-out), preserving legacy `active`. */
 export function activeTurnsOf(
   room: Pick<CollabRoom, "active" | "activeTurns">,
@@ -279,7 +286,8 @@ function startNext(room: CollabRoom, at: string): RoomStep {
     };
   }
   if (member === undefined) return startNext({ ...room, queue: rest }, at);
-  const messageId = `message:room:${room.id}:${lastSeq(room)}:${member.threadId}` as MessageId;
+  const messageId =
+    `${ROOM_MESSAGE_ID_PREFIX}${room.id}:${lastSeq(room)}:${member.threadId}` as MessageId;
   const text = relayText(room, member);
   const attachments = relayAttachments(room, member);
   const asked: CollabRoomMember = { ...member, introduced: true, seen: lastSeq(room) };
@@ -323,7 +331,8 @@ function startParallel(room: CollabRoom, targets: ReadonlyArray<string>, at: str
   const actions: Array<RoomAction> = [];
   const askedByName = new Map<string, CollabRoomMember>();
   for (const member of resolved) {
-    const messageId = `message:room:${room.id}:${baseSeq}:${member.threadId}` as MessageId;
+    const messageId =
+      `${ROOM_MESSAGE_ID_PREFIX}${room.id}:${baseSeq}:${member.threadId}` as MessageId;
     const text = relayText(room, member, { parallel: true });
     const attachments = relayAttachments(room, member);
     const asked: CollabRoomMember = { ...member, introduced: true, seen: baseSeq };
@@ -409,7 +418,8 @@ export function step(room: CollabRoom, event: RoomEvent): RoomStep {
         const member = memberNamed(posted, name);
         if (member === undefined) continue;
         const previousSeen = member.seen;
-        const messageId = `message:room:${posted.id}:${seq}:steer:${member.threadId}` as MessageId;
+        const messageId =
+          `${ROOM_MESSAGE_ID_PREFIX}${posted.id}:${seq}:steer:${member.threadId}` as MessageId;
         const text = relayText(posted, member, { steer: true });
         const attachments = relayAttachments(posted, member);
         const updatedMember: CollabRoomMember = { ...member, seen: seq };
@@ -443,7 +453,7 @@ export function step(room: CollabRoom, event: RoomEvent): RoomStep {
       const remaining = currentTurns.filter((candidate) => candidate.messageId !== event.messageId);
       const reply = (event.reply ?? "").trim();
       if (!event.ok || reply === "") {
-        const detail = event.ok ? "The member finished without a reply." : event.detail;
+        const detail = event.ok ? "成员没有给出回复。" : event.detail;
         const base =
           remaining.length > 0
             ? {
@@ -582,14 +592,14 @@ export function memberProblem(
   members: ReadonlyArray<{ readonly name: string }>,
   limits: { readonly min: number; readonly max: number },
 ): string | null {
-  if (members.length < limits.min) return `A room needs at least ${limits.min} members.`;
-  if (members.length > limits.max) return `A room holds at most ${limits.max} members.`;
+  if (members.length < limits.min) return `一个协作室至少需要 ${limits.min} 位成员。`;
+  if (members.length > limits.max) return `一个协作室最多容纳 ${limits.max} 位成员。`;
   const seen = new Set<string>();
   for (const { name } of members) {
-    if (/[\s@]/.test(name)) return `A member's name cannot hold spaces or @: "${name}".`;
-    if (name.length > 24) return `A member's name is at most 24 characters: "${name}".`;
+    if (/[\s@]/.test(name)) return `成员名字不能含空格或 @：「${name}」。`;
+    if (name.length > 24) return `成员名字最长 24 个字：「${name}」。`;
     const key = name.toLowerCase();
-    if (seen.has(key)) return `Two members are called "${name}".`;
+    if (seen.has(key)) return `有两位成员重名：「${name}」。`;
     seen.add(key);
   }
   return null;

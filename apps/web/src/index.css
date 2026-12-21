@@ -2931,6 +2931,9 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-3xs {
 html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   font-size: calc(var(--font-size-sidebar) * 0.6875);
 }
+html[data-sidebar-font-size] [data-app-sidebar] .text-ui-body {
+  font-size: calc(var(--font-size-sidebar) * 0.8125);
+}
 
 .messages-timeline-scroll:focus-visible {
   outline: none;

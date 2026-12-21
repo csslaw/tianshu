@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ThreadId, RunId } from "@t3tools/contracts";
 import {
+  inboxBadge,
   inboxReason,
   inboxThreadKey,
   resumableThreads,
   resumeVisits,
-  shouldShowInboxRow,
   type InboxThread,
 } from "./workbenchInbox";
 const thread = (patch: Partial<InboxThread> = {}): InboxThread => ({
@@ -30,6 +30,8 @@ const run = (status: "completed" | "failed", id = "run") => ({
   completedAt: "2026-10-06T10:00:00Z",
   assistantMessageId: null,
 });
+const request = { needsAnswer: true };
+const result = { needsAnswer: false };
 describe("workbench attention and resume", () => {
   it("keeps background reviews and monitors out of new results", () => {
     const completed = thread({
@@ -127,10 +129,12 @@ describe("workbench attention and resume", () => {
     expect(resumableThreads([child], visits, {})).toEqual([]);
     expect(resumableThreads([child], visits, visits)).toEqual([child]);
   });
-  it("hides the inbox row only when nothing is counted and nothing is listed", () => {
-    expect(shouldShowInboxRow(0, 0)).toBe(false);
-    expect(shouldShowInboxRow(2, 2)).toBe(true);
-    // "New result" entries are listed but do not add to the count.
-    expect(shouldShowInboxRow(0, 1)).toBe(true);
+  it.each([
+    ["nothing listed", [], 0, "neutral"],
+    ["only new results", [result, result], 2, "neutral"],
+    ["one request among new results", [result, request, result], 3, "warning"],
+    ["only requests", [request, request], 2, "warning"],
+  ])("badge over %s counts %i rows with tone %s", (_case, rows, count, tone) => {
+    expect(inboxBadge(rows)).toEqual({ count, tone });
   });
 });

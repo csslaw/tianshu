@@ -87,8 +87,8 @@ describe("ArtifactWall video filter", () => {
     const older = {
       ...ARTIFACTS[3]!,
       id: "a0",
-      name: "old.md",
-      path: "/work/old.md",
+      name: "quarterly_review_summary_final_v2.md",
+      path: "/work/quarterly_review_summary_final_v2.md",
       createdAt: "2026-10-25T07:00:00.000Z",
     };
     vi.mocked(loadWallArtifacts).mockResolvedValueOnce([...ARTIFACTS, older]);
@@ -107,7 +107,15 @@ describe("ArtifactWall video filter", () => {
       screen.container.querySelector<HTMLElement>(`li[data-artifact-id="${id}"]`)!;
     expect(row("a1").querySelector("img")).not.toBeNull();
     expect(row("a4").querySelector("img")).toBeNull();
-    expect(row("a4").textContent).toContain("MD");
+    expect(row("a4").textContent).toContain("notes.md");
+    expect(row("a4").querySelector("[data-artifact-type]")).toBeNull();
+    expect(row("a5").querySelector("[data-artifact-type]")).toBeNull();
+    expect(row("a2").querySelector("[data-artifact-type]")).not.toBeNull();
+    const longTail = row("a0").querySelector<HTMLElement>("span.shrink-0.whitespace-pre")!;
+    expect(longTail.textContent!.endsWith(".md")).toBe(true);
+    expect(row("a0").querySelector("button")!.getAttribute("aria-label")).toContain(
+      "quarterly_review_summary_final_v2.md",
+    );
     expect(row("a4").textContent).toContain("新");
     expect(row("a0").textContent).not.toContain("新");
     // The preview card shows the newest image with its two actions and the check note.

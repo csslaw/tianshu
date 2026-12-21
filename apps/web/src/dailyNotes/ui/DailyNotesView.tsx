@@ -36,6 +36,7 @@ import { TodayDaySection } from "./DayOutline";
 import { TodayLiveThreadPicker } from "./MentionPicker";
 import { TodayMentionStatusMenuHost } from "./MentionStatusMenu";
 import { TodayNodeActions } from "./NodeActions";
+import { DailyNotesSaveStatus } from "./SaveStatus";
 import { TodayOutlineSurface } from "./OutlineSurface";
 import {
   readRoomMentionTitle,
@@ -294,6 +295,7 @@ export function TodayView(props: {
           interactiveTitle={!!focusDate}
         >
           <TooltipProvider delay={400}>
+            <DailyNotesSaveStatus cache={cache} />
             <TodayCalendar
               today={today}
               selected={anchor ?? today}

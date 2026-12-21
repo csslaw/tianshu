@@ -1,5 +1,5 @@
 /**
- * dsh-acp against a fake App (test/fake-dsh-app.mjs): a link that drops under a running turn.
+ * dsh-acp against a fake App (test/fake-dsh-app.mjs): dropped links, failed turns, and stopped queued messages.
  * Run with: node --test bridges/dsh-acp.test.mjs
  *
  * The fake runs as a process whose executable lies in `<App>/Contents/MacOS/` (a link to Node), which is how the
@@ -125,6 +125,8 @@ function startBridge(env = {}) {
         waiting.set(id, ok);
         proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
       }),
+    notify: (method, params) =>
+      proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`),
   };
 }
 
@@ -225,18 +227,23 @@ describe("a turn whose link to the App drops", { timeout: 60_000 }, () => {
     },
   );
 
-  it("with the App gone says so, and does not wait", { timeout: 15_000 }, async () => {
+  it("with the App gone fails the turn and says so, and does not wait", { timeout: 15_000 }, async () => {
     const app = await startApp();
     const bridge = startBridge();
     const { result } = await startTurn(app, bridge);
     await app.kill();
     const done = await result;
-    assert.equal(done.result.stopReason, "end_turn");
-    assert.match(bridge.text(), /DSH App 退出了/);
+    assert.equal(done.result, undefined, JSON.stringify(done));
+    assert.match(done.error.message, /DSH App 退出了/);
+    assert.equal(
+      bridge.text(),
+      "Hel",
+      "the words that went out before are kept, and the reason is not written as the agent's own",
+    );
   });
 
   it(
-    "with the App restarted says so: the turn it took is not coming back",
+    "with the App restarted fails the turn and says so: the turn it took is not coming back",
     { timeout: 15_000 },
     async () => {
       const app = await startApp();
@@ -245,14 +252,14 @@ describe("a turn whose link to the App drops", { timeout: 60_000 }, () => {
       const second = await startApp(); // another process under the same App path
       await app.kill();
       const done = await result;
-      assert.equal(done.result.stopReason, "end_turn");
-      assert.match(bridge.text(), /中途重启了/);
+      assert.equal(done.result, undefined, JSON.stringify(done));
+      assert.match(done.error.message, /中途重启了/);
       await second.kill();
     },
   );
 
   it(
-    "with the App alive but not taking connections gives up after the tries, and says what happened",
+    "with the App alive but not taking connections gives up after the tries, and fails the turn saying what happened",
     { timeout: 15_000 },
     async () => {
       const app = await startApp();
@@ -261,11 +268,62 @@ describe("a turn whose link to the App drops", { timeout: 60_000 }, () => {
       await app.admin("refuse");
       await app.admin("drop");
       const done = await result;
-      assert.equal(done.result.stopReason, "end_turn");
-      assert.match(bridge.text(), /重连 6 次没接上/);
-      assert.doesNotMatch(bridge.text(), /App 退出或重启了/);
+      assert.equal(done.result, undefined, JSON.stringify(done));
+      assert.match(done.error.message, /重连 6 次没接上/);
+      assert.doesNotMatch(done.error.message, /App 退出或重启了/);
     },
   );
+});
+
+describe("a turn that fails in the App", { timeout: 60_000 }, () => {
+  it(
+    "a message the App refuses fails the prompt with the App's reason; nothing is written as the agent's",
+    { timeout: 15_000 },
+    async () => {
+      const app = await startApp();
+      await app.admin("rejectPrompt", {
+        on: true,
+        error: { code: "E_SESSION_LOCKED", message: "the session is locked by another client" },
+      });
+      const bridge = startBridge();
+      const done = await bridge.request("session/prompt", {
+        sessionId: "acp-1",
+        prompt: [{ type: "text", text: "hi" }],
+      });
+      assert.equal(done.result, undefined, JSON.stringify(done));
+      assert.match(done.error.message, /locked by another client/);
+      assert.match(done.error.message, /没有发到 DSH/);
+      assert.equal(bridge.text(), "");
+    },
+  );
+
+  it(
+    "a turn the App ends with an error fails the prompt with the reason; what went out before is kept",
+    { timeout: 15_000 },
+    async () => {
+      const app = await startApp();
+      const bridge = startBridge();
+      const { result } = await startTurn(app, bridge);
+      await app.push("turn/end", {
+        turn: 1,
+        reason: { kind: "error", error: { message: "model quota exhausted", code: "RATE_LIMITED" } },
+      });
+      const done = await result;
+      assert.equal(done.result, undefined, JSON.stringify(done));
+      assert.match(done.error.message, /model quota exhausted/);
+      assert.equal(bridge.text(), "Hel");
+    },
+  );
+
+  it("a turn the App closed after a crash, as interrupted, fails the prompt too", { timeout: 15_000 }, async () => {
+    const app = await startApp();
+    const bridge = startBridge();
+    const { result } = await startTurn(app, bridge);
+    await app.push("turn/end", { turn: 1, reason: { kind: "interrupted" } });
+    const done = await result;
+    assert.equal(done.result, undefined, JSON.stringify(done));
+    assert.match(done.error.message, /这一轮没有做完/);
+  });
 });
 
 describe("a message sent while DSH is busy with another turn", { timeout: 60_000 }, () => {
@@ -352,6 +410,107 @@ describe("a message sent while DSH is busy with another turn", { timeout: 60_000
     assert.equal((await result).result.stopReason, "end_turn");
     assert.match(bridge.text(), /noted your message\.$/);
   });
+
+  /** Stop the waiting message; resolves once the App has taken the cancel, and gives the prompt a moment to answer. */
+  async function stopWhileWaiting(app, bridge, result) {
+    let settled = false;
+    let response = null;
+    result.then((r) => {
+      settled = true;
+      response = r;
+    });
+    bridge.notify("session/cancel", { sessionId: "acp-1" });
+    await until(async () => (await app.admin("noop")).cancels === 1, "the cancel to reach the App");
+    await new Promise((r) => setTimeout(r, 300));
+    return {
+      settled: () => settled,
+      response: () => response,
+    };
+  }
+
+  it(
+    "and stopped while it waits is taken out of the App's queue, and ends at once as cancelled",
+    { timeout: 15_000 },
+    async () => {
+      const app = await startApp();
+      const bridge = startBridge();
+      const { result } = await sendWhileBusy(app, bridge, "next-turn");
+      await until(
+        () => bridge.text().includes("Reading the subagent's report."),
+        "the running turn's words",
+      );
+      const stop = await stopWhileWaiting(app, bridge, result);
+      assert.equal(stop.settled(), true, "the prompt is answered once the message is out of the queue");
+      assert.equal(stop.response().result.stopReason, "cancelled");
+      const after = await app.admin("noop");
+      assert.deepEqual(after.queueRuns, [], "the App never ran the message");
+      assert.deepEqual(
+        after.queueCalls.map((c) => [c.itemId, c.action.kind]),
+        [["msg-1", "remove"]],
+      );
+      // Had the message stayed, the App would have run it as a turn: nothing of it is passed on.
+      await app.push("assistant/message", answer8("Ran anyway."));
+      await app.push("turn/end", { turn: 8, reason: { kind: "completed" } });
+      await new Promise((r) => setTimeout(r, 300));
+      assert.doesNotMatch(bridge.text(), /Ran anyway|轮到你这条消息了/);
+    },
+  );
+
+  it(
+    "and stopped while it waits, with an App that cannot take it out of the queue, says it is still waiting there",
+    { timeout: 15_000 },
+    async () => {
+      const app = await startApp();
+      await app.admin("queueApi", { on: false });
+      const bridge = startBridge();
+      const { result } = await sendWhileBusy(app, bridge, "next-turn");
+      await until(
+        () => bridge.text().includes("Reading the subagent's report."),
+        "the running turn's words",
+      );
+      const stop = await stopWhileWaiting(app, bridge, result);
+      assert.equal(stop.settled(), true, "the prompt is answered once the App has taken the cancel");
+      const done = stop.response();
+      assert.equal(done.result, undefined, `answered as if it had stopped: ${JSON.stringify(done.result)}`);
+      assert.match(done.error.message, /仍在 DSH App 里排队/);
+      // Tianshu stops a turn the user stopped without showing why the agent failed, so the answer says it too.
+      assert.match(bridge.text(), /仍在 DSH App 里排队/);
+      assert.deepEqual((await app.admin("noop")).queueRuns, ["msg-1"], "which is true: the App ran it");
+      // The App ran the message as a turn, streaming before it answered the cancel: nothing of it is passed on.
+      await app.push("assistant/message", answer8("Ran anyway."));
+      await app.push("turn/end", { turn: 8, reason: { kind: "completed" } });
+      await new Promise((r) => setTimeout(r, 300));
+      assert.doesNotMatch(bridge.text(), /Ran anyway|Streamed|轮到你这条消息了/);
+    },
+  );
+
+  it(
+    "put into the running turn and stopped before that turn takes it is taken out as well",
+    { timeout: 15_000 },
+    async () => {
+      const app = await startApp();
+      const bridge = startBridge();
+      const { result } = await sendWhileBusy(app, bridge, "next-step");
+      await until(
+        () => bridge.text().includes("Reading the subagent's report."),
+        "the running turn's words",
+      );
+      const stop = await stopWhileWaiting(app, bridge, result);
+      assert.equal(stop.settled(), true, "the prompt is answered once the App has taken the cancel");
+      assert.equal(stop.response().result.stopReason, "cancelled");
+      const after = await app.admin("noop");
+      // A cancel hands a message the running turn had not taken back to the queue, where the next turn runs it.
+      assert.deepEqual(after.queueRuns, [], "taken out before that: the App never ran the message");
+      assert.deepEqual(
+        after.queueCalls.map((c) => [c.itemId, c.action.kind]),
+        [["msg-1", "remove"]],
+      );
+      await app.push("assistant/message", answer8("Ran anyway."));
+      await app.push("turn/end", { turn: 8, reason: { kind: "completed" } });
+      await new Promise((r) => setTimeout(r, 300));
+      assert.doesNotMatch(bridge.text(), /Ran anyway|轮到你这条消息了/);
+    },
+  );
 });
 
 const answer8 = (text) => ({ turn: 8, step: 1, message: { content: [{ type: "text", text }] } });

@@ -271,13 +271,20 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
+  const freshContext = item?.type === "user_message" && item.freshContext;
   return (
     <>
-      {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
+      {freshContext ? <FreshSessionRow /> : null}
       {modelSwitch ? (
         <ModelSwitchRow environmentId={ctx.activeThreadEnvironmentId} modelSwitch={modelSwitch} />
       ) : null}
-      <UserMessageContent row={row} />
+      <div
+        className={
+          row.groupedWithPrevious === true || modelSwitch || freshContext ? undefined : "pt-1.5"
+        }
+      >
+        <UserMessageContent row={row} />
+      </div>
     </>
   );
 }
@@ -1127,7 +1134,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <div
           className={cn(
             "flex w-full max-w-[80%] justify-end pe-1",
-            floatActions && "@min-[37rem]:hidden",
+            floatActions ? "@min-[37rem]:hidden" : "-mb-5",
             ACTIONS_REVEAL_CLASS_NAME,
           )}
         >

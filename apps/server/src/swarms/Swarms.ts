@@ -31,6 +31,7 @@ import {
   type ThreadId,
   type WorkflowRoleSlot,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -45,6 +46,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
+import { removeStaleTempFiles, setAsideUnreadable } from "../stateFile.ts";
 import {
   formatSwarmKickoffPrompt,
   formatSwarmReport,
@@ -868,10 +870,15 @@ export const makeWith = Effect.fn("Swarms.makeWith")(function* (store: SwarmStor
 
 export const make = makeWith(undefined);
 
+/**
+ * Swarms in a JSON file, saved whole and atomically. An unreadable file is put aside, not saved
+ * over, and the server starts with nothing recorded.
+ */
 export const fileStore = Effect.fn("Swarms.fileStore")(function* (stateDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(stateDir, "swarms.json");
+  yield* removeStaleTempFiles(file);
 
   const load = fs.readFileString(file).pipe(
     Effect.flatMap((text) => decodeSnapshot(text)),
@@ -879,18 +886,19 @@ export const fileStore = Effect.fn("Swarms.fileStore")(function* (stateDir: stri
     Effect.catch((error) =>
       PlatformError.isPlatformError(error) && error.reason._tag === "NotFound"
         ? Effect.succeed(EMPTY_SNAPSHOT)
-        : Effect.logWarning("Could not read swarms state", error).pipe(Effect.as(EMPTY_SNAPSHOT)),
+        : Effect.logWarning("Could not read swarms state", error).pipe(
+            Effect.andThen(setAsideUnreadable(fs, file)),
+            Effect.as(EMPTY_SNAPSHOT),
+          ),
     ),
   );
 
   const save = Effect.fn("Swarms.save")(
-    function* (snapshot: SwarmSnapshot) {
-      const text = encodeJson(snapshot, 2);
-      const temp = `${file}.tmp-${NodeCrypto.randomUUID()}`;
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-      yield* fs.writeFileString(temp, text);
-      yield* fs.rename(temp, file);
-    },
+    (snapshot: SwarmSnapshot) =>
+      writeFileStringAtomically({ filePath: file, contents: encodeJson(snapshot, 2) }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      ),
     Effect.catch((error) => Effect.logWarning("Could not save swarms state", error)),
   );
 
