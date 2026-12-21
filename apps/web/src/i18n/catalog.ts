@@ -9780,6 +9780,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Don't start": "不派",
   "Change before starting": "修改",
   "Start sub-session": "派发",
+  "Could not start sub-session": "无法派发子会话",
   "The agent asked for this sub-session. Change anything before it starts.":
     "Agent 想派发这个子会话。派发前可以修改其中任意一项。",
   "Thinking level": "思考等级",

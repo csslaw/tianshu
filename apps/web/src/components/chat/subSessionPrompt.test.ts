@@ -5,6 +5,7 @@ import {
   defaultSubSessionModel,
   rankSubSessionAgents,
   subSessionAgents,
+  subSessionOptions,
   subSessionPrompt,
 } from "./subSessionPrompt";
 
@@ -95,5 +96,143 @@ describe("rankSubSessionAgents", () => {
   it("treats a window whose reset has passed as full", () => {
     const [entry] = rankSubSessionAgents([provider("reset", { usageLimits: week(99, -1) })], now);
     expect(entry?.remaining).toBe(100);
+  });
+});
+
+describe("subSessionOptions", () => {
+  const claude = provider("claudeAgent", {
+    models: [
+      {
+        slug: "claude-opus-4-6",
+        name: "Claude Opus",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "effort",
+              label: "Thinking level",
+              type: "select",
+              options: [
+                { id: "medium", label: "Medium" },
+                { id: "high", label: "High" },
+              ],
+            },
+            {
+              id: "fast",
+              label: "Fast mode",
+              type: "boolean",
+            },
+          ],
+        },
+      },
+      {
+        slug: "claude-haiku-4-5",
+        name: "Claude Haiku",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "effort",
+              label: "Thinking level",
+              type: "select",
+              options: [{ id: "low", label: "Low" }],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const antigravity = provider("antigravity", {
+    models: [
+      {
+        slug: "gemini-helium",
+        name: "Gemini Helium",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "mode",
+              label: "Mode",
+              type: "select",
+              options: [{ id: "agent", label: "Agent" }],
+            },
+            {
+              id: "thought_level",
+              label: "Thought level",
+              type: "select",
+              role: "reasoning",
+              options: [
+                { id: "low", label: "Low" },
+                { id: "high", label: "High" },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const plain = provider("plain", {
+    models: [{ slug: "default", name: "Default", isCustom: false, capabilities: null }],
+  });
+
+  it("drops the original agent's options when switching to another agent", () => {
+    const initial = {
+      instanceId: "claudeAgent",
+      model: "claude-opus-4-6",
+      options: [
+        { id: "effort", value: "high" },
+        { id: "fast", value: true },
+      ],
+      title: "",
+      task: "Check logs",
+    };
+    expect(
+      subSessionOptions({
+        initial,
+        provider: antigravity,
+        model: "gemini-helium",
+        effort: "high",
+      }),
+    ).toEqual([{ id: "thought_level", value: "high" }]);
+    expect(
+      subSessionOptions({
+        initial,
+        provider: plain,
+        model: "default",
+        effort: null,
+      }),
+    ).toEqual([]);
+  });
+
+  it("preserves supported non-reasoning options on the same agent and model, and drops unsupported ones on model change", () => {
+    const initial = {
+      instanceId: "claudeAgent",
+      model: "claude-opus-4-6",
+      options: [
+        { id: "effort", value: "medium" },
+        { id: "fast", value: true },
+      ],
+      title: "",
+      task: "Check logs",
+    };
+    expect(
+      subSessionOptions({
+        initial,
+        provider: claude,
+        model: "claude-opus-4-6",
+        effort: "high",
+      }),
+    ).toEqual([
+      { id: "fast", value: true },
+      { id: "effort", value: "high" },
+    ]);
+    expect(
+      subSessionOptions({
+        initial,
+        provider: claude,
+        model: "claude-haiku-4-5",
+        effort: "low",
+      }),
+    ).toEqual([{ id: "effort", value: "low" }]);
   });
 });

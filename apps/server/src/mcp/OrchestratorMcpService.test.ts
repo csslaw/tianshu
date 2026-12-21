@@ -2843,6 +2843,177 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
+  it.effect(
+    "strips the proposal's original driverKind and model when the user switches agent on confirmation",
+    () =>
+      Effect.gen(function* () {
+        const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+        const proposals = yield* SubSessionProposals.make;
+        const commands: Array<{
+          readonly type: string;
+          readonly modelSelection?: {
+            readonly instanceId: string;
+            readonly model: string;
+            readonly options?: ReadonlyArray<{
+              readonly id: string;
+              readonly value: string | boolean;
+            }>;
+          };
+        }> = [];
+        const started = {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          providerInstanceId: antigravityInstanceId,
+          model: "gemini-helium",
+          status: "running",
+          result: null,
+        };
+        const antigravityProvider: ServerProvider = {
+          ...providerSnapshot({
+            instanceId: antigravityInstanceId,
+            driver: ProviderDriverKind.make("acpRegistry"),
+            model: "gemini-helium",
+          }),
+          models: [
+            {
+              slug: "gemini-helium",
+              name: "Gemini Helium",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "thought_level",
+                    label: "Thought level",
+                    type: "select",
+                    role: "reasoning",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        };
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(SubSessionProposals.SubSessionProposals, proposals),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? ({
+                      ...parentProjection(commands.length > 0 ? [started] : []),
+                      messages: [],
+                    } as unknown as OrchestrationV2ThreadProjection)
+                  : childProjection,
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command as (typeof commands)[number]);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: started } }],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest({ confirmSubSessionDispatch: true }),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+            antigravityProvider,
+          ]),
+          adapterRegistryLayer([codexInstanceId, antigravityInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const firstError = yield* service
+            .delegateTask(scope, {
+              task: "Check the logs on Antigravity.",
+              target: {
+                driverKind: ProviderDriverKind.make("codex"),
+                providerInstanceId: codexInstanceId,
+                model: "gpt-5.4",
+              },
+              mode: "async",
+              clientRequestId: "confirm-switch-driver-1",
+            })
+            .pipe(Effect.flip);
+          assert.equal(firstError.code, "awaiting_user_confirmation");
+
+          const waitingFirst = yield* proposals.changes.pipe(
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.map((all) => [...all][0] ?? []),
+          );
+          assert.equal(waitingFirst.length, 1);
+
+          yield* proposals.respond({
+            proposalId: waitingFirst[0]!.id,
+            decision: "dispatch",
+            target: {
+              providerInstanceId: antigravityInstanceId,
+              model: "gemini-helium",
+              options: [{ id: "thought_level", value: "high" }],
+            },
+          });
+          assert.deepEqual(commands[0]?.modelSelection, {
+            instanceId: antigravityInstanceId,
+            model: "gemini-helium",
+            options: [{ id: "thought_level", value: "high" }],
+          });
+
+          const secondError = yield* service
+            .delegateTask(scope, {
+              task: "Check the logs with default model.",
+              target: {
+                driverKind: ProviderDriverKind.make("codex"),
+                providerInstanceId: codexInstanceId,
+                model: "gpt-5.4",
+              },
+              mode: "async",
+              clientRequestId: "confirm-switch-driver-2",
+            })
+            .pipe(Effect.flip);
+          assert.equal(secondError.code, "awaiting_user_confirmation");
+
+          const waitingSecond = yield* proposals.changes.pipe(
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.map((all) => [...all][0] ?? []),
+          );
+          assert.equal(waitingSecond.length, 1);
+
+          yield* proposals.respond({
+            proposalId: waitingSecond[0]!.id,
+            decision: "dispatch",
+            target: {
+              providerInstanceId: antigravityInstanceId,
+              model: null,
+              options: [],
+            },
+          });
+          assert.deepEqual(commands[1]?.modelSelection, {
+            instanceId: antigravityInstanceId,
+            model: "gemini-helium",
+            options: [],
+          });
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
   it.effect("rejects delegation to a provider without a registered adapter", () =>
     Effect.gen(function* () {
       const forkOnlyInstanceId = ProviderInstanceId.make("forkOnly");

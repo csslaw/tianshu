@@ -1925,6 +1925,13 @@ const make = Effect.gen(function* () {
         );
       }
       const { title: _title, ...rest } = input;
+      const {
+        driverKind: _driverKind,
+        model: _model,
+        providerInstanceId: _providerInstanceId,
+        options: _options,
+        ...restTarget
+      } = input.target ?? {};
       const result = yield* startDelegation(
         scope,
         parent,
@@ -1935,7 +1942,7 @@ const make = Effect.gen(function* () {
           task: choice.task,
           mode: "async",
           target: {
-            ...input.target,
+            ...restTarget,
             providerInstanceId: choice.target.providerInstanceId,
             ...(choice.target.model === null ? {} : { model: choice.target.model }),
             options: choice.target.options,

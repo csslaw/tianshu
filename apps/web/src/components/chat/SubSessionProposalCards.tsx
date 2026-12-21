@@ -1,3 +1,8 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   ProviderInstanceId,
@@ -15,6 +20,7 @@ import { subSessionProposals } from "~/state/subSessionProposals";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup } from "../ui/dialog";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SubSessionForm } from "./SubSessionButton";
 
 const NONE: ReadonlyArray<SubSessionProposal> = [];
@@ -50,10 +56,24 @@ export function SubSessionProposalCards({
   const answer = async (
     proposal: SubSessionProposal,
     input: Omit<RespondSubSessionProposalInput, "proposalId">,
-  ) => {
+  ): Promise<boolean> => {
     setBusy(proposal.id);
-    await respond({ environmentId, input: { proposalId: proposal.id, ...input } });
+    const result = await respond({ environmentId, input: { proposalId: proposal.id, ...input } });
     setBusy(null);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: uiText("Could not start sub-session"),
+            description: thrownErrorMessage(error) ?? uiText("An error occurred."),
+          }),
+        );
+      }
+      return false;
+    }
+    return true;
   };
 
   return (
@@ -110,12 +130,13 @@ export function SubSessionProposalCards({
       <Dialog
         open={editing !== null}
         onOpenChange={(open) => {
-          if (!open) setEditing(null);
+          if (!open && busy !== editing?.id) setEditing(null);
         }}
       >
         <DialogPopup>
           {editing ? (
             <SubSessionForm
+              key={editing.id}
               providers={providers}
               initial={{
                 instanceId: editing.target.providerInstanceId,
@@ -128,10 +149,10 @@ export function SubSessionProposalCards({
                 "The agent asked for this sub-session. Change anything before it starts.",
               )}
               submitLabel={uiText("Start sub-session")}
+              submitting={busy === editing.id}
               onCancel={() => setEditing(null)}
               onSubmit={(request) => {
                 const proposal = editing;
-                setEditing(null);
                 void answer(proposal, {
                   decision: "dispatch",
                   target: {
@@ -141,6 +162,8 @@ export function SubSessionProposalCards({
                   },
                   title: request.title.trim() || null,
                   task: request.task.trim(),
+                }).then((ok) => {
+                  if (ok) setEditing(null);
                 });
               }}
             />

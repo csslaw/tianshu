@@ -23,6 +23,7 @@ import {
   defaultSubSessionModel,
   rankSubSessionAgents,
   type SubSessionAgentRank,
+  subSessionOptions,
   subSessionPrompt,
   type SubSessionRequest,
 } from "./subSessionPrompt";
@@ -108,6 +109,7 @@ export function SubSessionForm({
   initial,
   description,
   submitLabel,
+  submitting = false,
   onCancel,
   onSubmit,
 }: {
@@ -116,6 +118,7 @@ export function SubSessionForm({
   readonly initial?: SubSessionRequest;
   readonly description: string;
   readonly submitLabel: string;
+  readonly submitting?: boolean;
   readonly onCancel: () => void;
   readonly onSubmit: (request: SubSessionRequest) => void;
 }) {
@@ -125,18 +128,25 @@ export function SubSessionForm({
   const agents = ranked.map((entry) => entry.provider);
   const first =
     agents.find((candidate) => candidate.instanceId === initial?.instanceId) ?? agents[0];
+  const sameInitialAgent = initial !== undefined && first?.instanceId === initial.instanceId;
+  const initialModel =
+    sameInitialAgent && initial.model && first?.models.some((item) => item.slug === initial.model)
+      ? initial.model
+      : defaultSubSessionModel(first);
+  const initialControl = subSessionEffortControl(first, initialModel);
+  const proposedEffort = sameInitialAgent
+    ? initial.options?.find((option) => option.id === initialControl?.id)?.value
+    : undefined;
   const [instanceId, setInstanceId] = useState<string>(first?.instanceId ?? "");
   const agent = agents.find((candidate) => candidate.instanceId === instanceId);
   const rank = ranked.find((entry) => entry.provider.instanceId === instanceId);
-  const [model, setModel] = useState<string | null>(
-    initial?.model && first?.models.some((item) => item.slug === initial.model)
-      ? initial.model
-      : defaultSubSessionModel(first),
-  );
+  const [model, setModel] = useState<string | null>(initialModel);
   const control = subSessionEffortControl(agent, model);
-  const proposedEffort = initial?.options?.find((option) => option.id === control?.id)?.value;
   const [effort, setEffort] = useState<string | null>(
-    typeof proposedEffort === "string" ? proposedEffort : defaultEffort(control),
+    typeof proposedEffort === "string" &&
+      initialControl?.options.some((choice) => choice.id === proposedEffort)
+      ? proposedEffort
+      : defaultEffort(initialControl),
   );
   const [title, setTitle] = useState(initial?.title ?? "");
   const [task, setTask] = useState(initial?.task ?? "");
@@ -148,10 +158,7 @@ export function SubSessionForm({
       next?.options.some((choice) => choice.id === current) ? current : defaultEffort(next),
     );
   };
-  const options = [
-    ...(initial?.options ?? []).filter((option) => option.id !== control?.id),
-    ...(control !== undefined && effort !== null ? [{ id: control.id, value: effort }] : []),
-  ];
+  const options = subSessionOptions({ initial, provider: agent, model, effort });
   return (
     <>
       <DialogHeader>
@@ -266,11 +273,11 @@ export function SubSessionForm({
         </div>
       </DialogPanel>
       <DialogFooter>
-        <Button variant="outline" onClick={onCancel}>
+        <Button variant="outline" disabled={submitting} onClick={onCancel}>
           {uiText("Cancel")}
         </Button>
         <Button
-          disabled={!ready}
+          disabled={!ready || submitting}
           onClick={() => {
             if (!agent) return;
             onSubmit({ instanceId: agent.instanceId, model, options, title, task });

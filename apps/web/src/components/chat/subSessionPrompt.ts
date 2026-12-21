@@ -1,6 +1,47 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ProviderOptionSelection, ServerProvider } from "@t3tools/contracts";
+import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
 
+import { type SubSessionRequest } from "@t3tools/shared/subSessionPrompt";
 export { subSessionPrompt, type SubSessionRequest } from "@t3tools/shared/subSessionPrompt";
+
+/**
+ * Computes the option selections to send for the currently selected agent/model.
+ * Only preserves non-reasoning options from `initial` when staying on the same agent
+ * and the target model supports them, preventing stale options like `effort` from
+ * leaking across providers (e.g. to Antigravity which expects `thought_level`).
+ */
+export function subSessionOptions({
+  initial,
+  provider,
+  model,
+  effort,
+}: {
+  readonly initial: SubSessionRequest | undefined;
+  readonly provider: ServerProvider | undefined;
+  readonly model: string | null;
+  readonly effort: string | null;
+}): ReadonlyArray<ProviderOptionSelection> {
+  const entry = provider?.models.find((candidate) => candidate.slug === model);
+  const descriptors = entry?.capabilities?.optionDescriptors;
+  const control = descriptors?.find(isReasoningSelect);
+  const preserved =
+    initial?.options !== undefined &&
+    provider !== undefined &&
+    provider.instanceId === initial.instanceId
+      ? initial.options.filter((option) => {
+          if (option.id === control?.id) return false;
+          if (descriptors === undefined) return initial.model === model;
+          const descriptor = descriptors.find((candidate) => candidate.id === option.id);
+          if (descriptor === undefined) return false;
+          if (descriptor.type === "boolean") return typeof option.value === "boolean";
+          return descriptor.options.some((choice) => choice.id === option.value);
+        })
+      : [];
+  return [
+    ...preserved,
+    ...(control !== undefined && effort !== null ? [{ id: control.id, value: effort }] : []),
+  ];
+}
 
 /** Agents a sub-session can run on: enabled, installed, and not reporting an error. */
 export function subSessionAgents(providers: ReadonlyArray<ServerProvider>) {
