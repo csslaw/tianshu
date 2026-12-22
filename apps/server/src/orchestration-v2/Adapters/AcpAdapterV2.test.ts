@@ -1527,6 +1527,171 @@ describe("AcpAdapterV2", () => {
       );
     }).pipe(Effect.provide(layerTest)),
   );
+  it.live("rejects session start without a model catalog when required by the flavor", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-require-catalog");
+      const threadId = ThreadId.make("thread-acp-require-catalog");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          requiresModelCatalogOnSessionStart: true,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              getConfigOptions: Effect.succeed([]),
+              start: () =>
+                runtime.start().pipe(
+                  Effect.map((started) => ({
+                    ...started,
+                    sessionSetupResult: {
+                      sessionId: started.sessionId,
+                    },
+                  })),
+                ),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const opened = yield* Effect.result(
+        adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-require-catalog"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy,
+        }),
+      );
+      assert.equal(opened._tag, "Failure");
+      assert.include(
+        opened._tag === "Failure" ? String(opened.failure.cause) : "",
+        "did not return available models",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.live("passes streamed assistant text to watchPromptOutcome and restarts after failure", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-watch-text");
+      const threadId = ThreadId.make("thread-acp-watch-text");
+      const seenTexts: Array<string> = [];
+      const promptRuntimes: Array<number> = [];
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          watchPromptOutcome: () =>
+            Effect.succeed((_result, turn) => {
+              const text = turn?.assistantText ?? "";
+              seenTexts.push(text);
+              return text.includes("MODEL_PLACEHOLDER_M537")
+                ? Effect.succeed({
+                    failure: {
+                      class: "provider_error" as const,
+                      message: "unknown model key MODEL_PLACEHOLDER_M537: model not found",
+                      code: "MODEL_NOT_FOUND",
+                      retryable: true,
+                    },
+                    threadDisposition: "reusable" as const,
+                  })
+                : Effect.undefined;
+            }),
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            wrapRuntime: (runtime, runtimeOrdinal) => {
+              let onUpdate:
+                | ((
+                    notification: EffectAcpSchema.SessionNotification,
+                  ) => Effect.Effect<void, never>)
+                | undefined;
+              return {
+                ...runtime,
+                handleSessionUpdate: (next) =>
+                  Effect.sync(() => {
+                    onUpdate = next as typeof onUpdate;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
+                prompt: () =>
+                  Effect.gen(function* () {
+                    promptRuntimes.push(runtimeOrdinal);
+                    if (runtimeOrdinal === 1 && onUpdate !== undefined) {
+                      yield* onUpdate({
+                        sessionId: "mock-session-1",
+                        update: {
+                          sessionUpdate: "agent_message_chunk",
+                          content: {
+                            type: "text",
+                            text: "\n⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M537: model not found\n",
+                          },
+                        },
+                      });
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+              };
+            },
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-watch-text"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const runTurn = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal,
+            }),
+          );
+          return Array.from(
+            yield* runtime.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runCollect,
+            ),
+          );
+        });
+      const firstEvents = yield* runTurn(1);
+      const firstTerminal = firstEvents.at(-1);
+      assert.equal(firstTerminal?.type === "turn.terminal" ? firstTerminal.status : null, "failed");
+      assert.include(seenTexts[0] ?? "", "MODEL_PLACEHOLDER_M537");
+
+      const secondEvents = yield* runTurn(2);
+      const secondTerminal = secondEvents.at(-1);
+      assert.equal(
+        secondTerminal?.type === "turn.terminal" ? secondTerminal.status : null,
+        "completed",
+      );
+      assert.deepEqual(promptRuntimes, [1, 2]);
+    }).pipe(Effect.provide(layerTest)),
+  );
   it.live("resends a resumable outcome failure's prompt once before failing the turn", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-prompt-resume");

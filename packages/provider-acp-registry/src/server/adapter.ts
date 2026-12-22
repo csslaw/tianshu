@@ -15,7 +15,13 @@ import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import { isZcodeAcpCommand, makeZcodeConfiguredMcpServers } from "./zcodeAcp.ts";
 import { isAgyAcpCommand } from "@t3tools/shared/agyCommand";
-import { agyLaunchArgs, agyRunsTurbo } from "./agyAcp.ts";
+import {
+  agyLaunchArgs,
+  agyRunsTurbo,
+  classifyAgyPromptFailure,
+  classifyAgyWarningMessage,
+  isAgyRuntimeRestartError,
+} from "./agyAcp.ts";
 import {
   copilotClientCapabilitiesMeta,
   extractCopilotSubagentUpdate,
@@ -341,8 +347,16 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       return [...configuredCustomModels, ...acceptedModels.current];
     },
     compactViaAdvertisedCommand: true,
-    ...(isAntigravityCli ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true } : {}),
+    ...(isAntigravityCli
+      ? {
+          wakeOnDetachedRequest: true,
+          replyEndsWithUsageUpdate: true,
+          requiresModelCatalogOnSessionStart: true,
+          restartRuntimeAfterPromptError: isAgyRuntimeRestartError,
+        }
+      : {}),
     promptFailure: (cause) =>
+      (isAntigravityCli ? classifyAgyPromptFailure(cause) : undefined) ??
       acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),
     ...(isDroid
       ? { extractElicitationForm: extractDroidElicitationForm }
@@ -353,9 +367,8 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           : {}),
     // glm-acp-agent is the one agent whose per-turn usage a live probe has verified.
     ...(isGlm ? { reportsPerTurnPromptUsage: true } : {}),
-    ...(watchKimiPromptOutcome === undefined
-      ? {}
-      : {
+    ...(watchKimiPromptOutcome !== undefined
+      ? {
           watchPromptOutcome: (sessionId: string) =>
             Effect.map(
               watchKimiPromptOutcome(sessionId),
@@ -366,7 +379,25 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
                     : { failure, threadDisposition: "reusable" as const },
                 ),
             ),
-        }),
+        }
+      : isAntigravityCli
+        ? {
+            watchPromptOutcome: () =>
+              Effect.succeed(
+                (
+                  _result: EffectAcpSchema.PromptResponse,
+                  turn?: { readonly assistantText: string },
+                ) => {
+                  const failure = classifyAgyWarningMessage(turn?.assistantText ?? "");
+                  return Effect.succeed(
+                    failure === undefined
+                      ? undefined
+                      : { failure, threadDisposition: "reusable" as const },
+                  );
+                },
+              ),
+          }
+        : {}),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
     ...(isClaude
       ? {

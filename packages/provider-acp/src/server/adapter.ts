@@ -398,8 +398,13 @@ export interface AcpAdapterV2Flavor {
   readonly watchPromptOutcome?: (
     sessionId: string,
   ) => Effect.Effect<
-    (result: EffectAcpSchema.PromptResponse) => Effect.Effect<AcpPromptOutcomeFailure | undefined>
+    (
+      result: EffectAcpSchema.PromptResponse,
+      turn?: { readonly assistantText: string },
+    ) => Effect.Effect<AcpPromptOutcomeFailure | undefined>
   >;
+  /** Reject session starts that return neither configOptions nor models (degraded cold boot). */
+  readonly requiresModelCatalogOnSessionStart?: boolean;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -1738,6 +1743,7 @@ interface ActiveAcpTurn {
   readonly user: ActiveTextStream;
   readonly assistant: ActiveTextStream;
   readonly reasoning: ActiveTextStream;
+  lastAssistantText: string;
   providerRetry?:
     | {
         readonly failure: OrchestrationV2ProviderFailure;
@@ -3278,6 +3284,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (kind !== "reasoning") {
             const messageId = providerMessageId(segment.nativeItemId);
             const messageNodeId = kind === "user" ? context.input.rootNodeId : nodeId;
+            if (kind === "assistant") {
+              context.lastAssistantText = text;
+            }
             const message: OrchestrationV2ConversationMessage = {
               createdBy: kind === "user" ? "user" : "agent",
               creationSource: "provider",
@@ -8184,6 +8193,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           modelSelection: ModelSelection,
         ) {
           const model = flavor.resolveModelId?.(modelSelection) ?? modelSelection.model;
+          const option = findModelConfigOption(yield* runtime.getConfigOptions);
+          const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+          if (
+            flavor.requiresModelCatalogOnSessionStart === true &&
+            flavor.applyModelSelection === undefined &&
+            option === undefined &&
+            models == null
+          ) {
+            yield* Ref.set(runtimeRestartRequired, true);
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver,
+              detail:
+                "ACP agent did not return available models (network or proxy timeout while loading models).",
+            });
+          }
           if (
             flavor.applyModelSelection !== undefined ||
             model.length === 0 ||
@@ -8192,8 +8216,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.customModels?.includes(model) === true
           )
             return;
-          const option = findModelConfigOption(yield* runtime.getConfigOptions);
-          const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
           const available =
             option?.type === "select"
               ? flattenSelectChoices(option.options).some((choice) => choice.value === model)
@@ -9241,7 +9263,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     result.stopReason === "error" ||
                     result.stopReason === "cancelled"
                       ? undefined
-                      : yield* settle.checkPromptOutcome(result);
+                      : yield* settle.checkPromptOutcome(result, {
+                          assistantText: context.lastAssistantText,
+                        });
                   const resumeWith = hiddenFailure?.resumeWith;
                   if (
                     hiddenFailure !== undefined &&
@@ -9566,6 +9590,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               user: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
+              lastAssistantText: "",
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
@@ -9852,6 +9877,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
+                  context.lastAssistantText = "";
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   context.lastProgressAt = context.promptSentAt;

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,51 @@ SKILL_ROOTS = [
     HOME / ".gemini" / "antigravity-cli" / "skills",
     HOME / ".agents" / "skills",
 ]
+
+AGY_WARNING_ERROR_PATTERNS = (
+    re.compile(r"failed to construct executor:", re.IGNORECASE),
+    re.compile(r"agent executor error:", re.IGNORECASE),
+    re.compile(r"unknown model key MODEL_PLACEHOLDER_", re.IGNORECASE),
+    re.compile(r"Individual quota reached", re.IGNORECASE),
+    re.compile(r"Third-party quota reached", re.IGNORECASE),
+    re.compile(r"There was a network issue connecting to the server", re.IGNORECASE),
+    re.compile(r"Verification Required", re.IGNORECASE),
+    re.compile(r"^[A-Z][A-Z0-9_]+ \(code \d{3}\):"),
+)
+
+
+def has_model_catalog(result: object) -> bool:
+    if not isinstance(result, dict):
+        return False
+    config_options = result.get("configOptions")
+    if isinstance(config_options, list) and len(config_options) > 0:
+        for opt in config_options:
+            if not isinstance(opt, dict):
+                continue
+            if opt.get("id") == "model" or opt.get("category") == "model":
+                return True
+            opts = opt.get("options")
+            if isinstance(opts, list) and len(opts) > 0:
+                return True
+    models = result.get("models")
+    if isinstance(models, dict):
+        available = models.get("availableModels")
+        if isinstance(available, list) and len(available) > 0:
+            return True
+    return False
+
+
+def extract_agy_warning_error(text: str) -> str | None:
+    stripped = text.strip()
+    if not stripped.startswith("⚠"):
+        return None
+    body = stripped.lstrip("⚠").strip()
+    if not body:
+        return None
+    for pat in AGY_WARNING_ERROR_PATTERNS:
+        if pat.search(body):
+            return body
+    return None
 
 
 def log(*a):
@@ -164,13 +210,91 @@ def main() -> int:
         return 1
     assert proc.stdin and proc.stdout
 
+    lock = threading.Lock()
+    pending_requests: dict[object, tuple[str, str | None]] = {}
+    turn_assistant_text: dict[str, list[str]] = {}
+
+    def transform_in(msg: dict) -> dict:
+        method = msg.get("method")
+        req_id = msg.get("id")
+        params = msg.get("params")
+        session_id = params.get("sessionId") if isinstance(params, dict) else None
+        if not isinstance(session_id, str):
+            session_id = None
+        with lock:
+            if method in ("session/load", "session/new", "session/prompt") and req_id is not None:
+                pending_requests[req_id] = (method, session_id)
+            if method == "session/prompt" and session_id is not None:
+                turn_assistant_text[session_id] = []
+            elif method == "session/close" and session_id is not None:
+                turn_assistant_text.pop(session_id, None)
+        return msg
+
     def transform_out(msg: dict) -> dict:
-        return maybe_rewrite(msg, skills)
+        msg = maybe_rewrite(msg, skills)
+        if msg.get("method") == "session/update":
+            params = msg.get("params")
+            if isinstance(params, dict):
+                session_id = params.get("sessionId")
+                upd = params.get("update")
+                if (
+                    isinstance(session_id, str)
+                    and isinstance(upd, dict)
+                    and upd.get("sessionUpdate") == "agent_message_chunk"
+                ):
+                    content = upd.get("content")
+                    text = content.get("text") if isinstance(content, dict) and content.get("type") == "text" else None
+                    if isinstance(text, str):
+                        with lock:
+                            turn_assistant_text.setdefault(session_id, []).append(text)
+            return msg
+
+        if "id" in msg and "result" in msg and "error" not in msg:
+            req_id = msg["id"]
+            with lock:
+                pending = pending_requests.pop(req_id, None)
+                if pending is not None and pending[0] == "session/prompt" and pending[1] is not None:
+                    joined = "".join(turn_assistant_text.pop(pending[1], []))
+                else:
+                    joined = ""
+            if pending is not None:
+                method, _session_id = pending
+                result = msg.get("result")
+                if method in ("session/load", "session/new") and not has_model_catalog(result):
+                    log(f"rejecting degraded {method} without model catalog")
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {
+                            "code": -32000,
+                            "message": "Antigravity failed to load available models from Google (network or proxy timeout); check proxy and retry.",
+                        },
+                    }
+                if (
+                    method == "session/prompt"
+                    and isinstance(result, dict)
+                    and result.get("stopReason") not in ("cancelled", "error")
+                ):
+                    err = extract_agy_warning_error(joined)
+                    if err is not None:
+                        log(f"converting hidden warning reply into error: {err[:120]}")
+                        return {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32000, "message": err},
+                        }
+        elif "id" in msg and "error" in msg:
+            req_id = msg["id"]
+            with lock:
+                pending = pending_requests.pop(req_id, None)
+                if pending is not None and pending[0] == "session/prompt" and pending[1] is not None:
+                    turn_assistant_text.pop(pending[1], None)
+        return msg
 
     t_out = threading.Thread(target=pump, args=(proc.stdout, sys.stdout, transform_out), daemon=True)
     t_out.start()
     try:
-        pump(sys.stdin, proc.stdin, None)
+        pump(sys.stdin, proc.stdin, transform_in)
     finally:
         try:
             proc.stdin.close()
