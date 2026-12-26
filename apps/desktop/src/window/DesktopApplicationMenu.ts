@@ -1,3 +1,4 @@
+import { openPocketPanel } from "../app/DesktopPocket.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -239,6 +240,13 @@ export const make = Effect.gen(function* () {
             label: m(msg("Settings...")),
             accelerator: "CmdOrCtrl+,",
             click: settingsClick,
+          },
+          { type: "separator" },
+          {
+            label: "手机连接…",
+            click: () => {
+              void openPocketPanel();
+            },
           },
           { type: "separator" },
           { role: "services", label: m(msg("Services", { $context: "macOS app menu item" })) },

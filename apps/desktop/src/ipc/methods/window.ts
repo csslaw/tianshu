@@ -1,3 +1,4 @@
+import { openPocketPanel } from "../../app/DesktopPocket.ts";
 import {
   ContextMenuItemSchema,
   ContextMenuSource,
@@ -356,6 +357,25 @@ export const showContextMenu = DesktopIpc.makeIpcMethod({
       source: Option.fromNullishOr(input.source),
     });
     return Option.getOrNull(selectedItemId);
+  }),
+});
+
+export const openPocket = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.POCKET_PANEL_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.openPocket")(function* (_input, event) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (environment.platform !== "darwin") return false;
+    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+    if (
+      !event ||
+      Option.isNone(window) ||
+      window.value.webContents.id !== event.sender.id ||
+      event.senderFrame !== window.value.webContents.mainFrame
+    )
+      return false;
+    return yield* Effect.promise(openPocketPanel);
   }),
 });
 

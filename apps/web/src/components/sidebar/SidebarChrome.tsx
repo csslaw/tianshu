@@ -7,6 +7,7 @@ import {
   ChartNoAxesColumnIcon,
   GraduationCapIcon,
   SettingsIcon,
+  SmartphoneIcon,
   EllipsisIcon,
   ArrowRightIcon,
 } from "lucide-react";
@@ -359,6 +360,36 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   );
 });
 
+function PocketButton() {
+  const uiText = useUiText();
+  const [opening, setOpening] = useState(false);
+  const bridge = (window as Window & { tianshuPocket?: { open: () => Promise<boolean> } })
+    .tianshuPocket;
+  if (!bridge || !window.desktopBridge) return null;
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          disabled={opening}
+          title={uiText("Connect phone")}
+          onClick={() => {
+            setOpening(true);
+            void bridge
+              .open()
+              .catch(() =>
+                window.alert(uiText("Unable to open the phone connection page. Please try again.")),
+              )
+              .finally(() => setOpening(false));
+          }}
+        >
+          <SmartphoneIcon aria-hidden="true" />
+          <span>{opening ? uiText("Opening connection page…") : uiText("Connect phone")}</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   archiveSlot,
 }: {
@@ -368,6 +399,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     <SidebarFooter>
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
+      <PocketButton />
       <SidebarUtilityMenu archiveSlot={archiveSlot} />
     </SidebarFooter>
   );

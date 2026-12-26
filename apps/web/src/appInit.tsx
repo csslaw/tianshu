@@ -1,3 +1,4 @@
+import { installPocketNavigation } from "./pocketNavigation";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -322,5 +323,6 @@ export function startAppServices(): AppRouter {
   startGuideRunNotifications(appAtomRegistry, router);
   if (isElectron) startDesktopUpdateLaunchNotice();
 
+  if (!isElectron) installPocketNavigation(router);
   return router;
 }

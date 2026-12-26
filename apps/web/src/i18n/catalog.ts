@@ -10126,6 +10126,9 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Vibe Learning model not saved": "未能保存 Vibe Learning 模型",
   "Use a dedicated Vibe Learning model": "为 Vibe Learning 指定独立模型",
   "Follows the current conversation model": "跟随当前对话模型",
+  "Connect phone": "手机连接",
+  "Opening connection page…": "正在打开连接页…",
+  "Unable to open the phone connection page. Please try again.": "手机连接暂时无法打开，请重试。",
   "Knowledge Graph": "知识图谱",
   "Open Knowledge Graph": "打开知识图谱",
   "{nodes} concepts · {edges} links · {mastered} Feynman mastered":

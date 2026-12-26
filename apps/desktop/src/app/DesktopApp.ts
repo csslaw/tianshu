@@ -1,3 +1,4 @@
+import { autoStartPocket } from "./DesktopPocket.ts";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -440,6 +441,9 @@ const startup = Effect.gen(function* () {
   yield* bootstrap(backendStarted).pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
+  if (backendStarted && environment.platform === "darwin" && environment.isPackaged) {
+    autoStartPocket();
+  }
 }).pipe(Effect.withSpan("desktop.startup"));
 
 const scopedProgram = Effect.scoped(
