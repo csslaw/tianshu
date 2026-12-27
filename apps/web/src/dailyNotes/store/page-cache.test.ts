@@ -146,6 +146,25 @@ describe("Daily note pages released while a save is failing", () => {
     expect(cache.saveState()).toBe("saved");
   });
 
+  it("releases a new page after the writer erases its only offline draft", async () => {
+    const { cache, timers, attempts } = openCache(1);
+    const draft = await cache.acquire(DATE);
+    draft.outline.paste({ kind: "page-start" }, parseTodayPasteText("temporary"));
+    expect(await cache.flushAll()).toBe(false);
+    expect(cache.saveState()).toBe("retrying");
+
+    draft.outline.deleteNodes(draft.getSnapshot().visible.map((node) => node.id));
+    expect(await cache.flushAll()).toBe(true);
+    expect(cache.saveState()).toBe("saved");
+    expect(attempts()).toBe(1);
+    expect(timers.count()).toBe(0);
+
+    cache.releaseRef(DATE);
+    await cache.releaseIdle();
+    expect(await cache.acquire(DATE)).not.toBe(draft);
+    await cache.disposeAll();
+  });
+
   it("releases a saved page without leaving anything behind", async () => {
     const { cache, timers, saves } = openCache(0);
     const first = await typeThenRelease(cache, "done");

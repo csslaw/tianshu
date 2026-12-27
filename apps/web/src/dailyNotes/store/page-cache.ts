@@ -48,7 +48,7 @@ export function createTodayPageStoreCache(options: {
   const dateListeners = new Set<(entries: readonly DailyNoteDateEntry[]) => void>();
   let indexLoaded: Promise<void> | undefined;
   // First save attempt of a released page, awaited before the same day is opened again.
-  const closing = new Map<string, Promise<unknown>>();
+  const closing = new Map<string, Promise<void>>();
   const open = new Map<string, TodayPageStore>();
   // Released pages whose changes are not saved yet. The page store owns its own retry timer, so it
   // keeps retrying; the model is destroyed only once it is saved. Opening the day again takes the
@@ -161,13 +161,13 @@ export function createTodayPageStoreCache(options: {
         }
         unsaved.set(docId, { store, destroy });
         publishSaveState();
-        const attempt = store.flush().then(() => settleUnsaved(docId));
-        closing.set(
-          docId,
-          attempt.finally(() => {
+        const attempt = store
+          .flush()
+          .then(() => settleUnsaved(docId))
+          .finally(() => {
             if (closing.get(docId) === attempt) closing.delete(docId);
-          }),
-        );
+          });
+        closing.set(docId, attempt);
       };
       return store;
     },

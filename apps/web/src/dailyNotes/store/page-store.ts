@@ -131,6 +131,7 @@ export function createTodayPageStore(options: {
       // Viewing or clicking an empty day writes nothing.
       if (empty && !everSaved) {
         dirty = false;
+        failures = 0;
         return;
       }
       dirty = false;
