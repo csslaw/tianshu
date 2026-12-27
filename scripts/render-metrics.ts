@@ -23,11 +23,12 @@ fibers React worked on. Every scenario waits for the tree to go quiet before and
 its counted window, so layout follow-ups are included.
 
 Comparing two refs needs both checkouts, since the scenarios run each tree's code:
-  node scripts/render-metrics.ts run --out ../main-renders.json        # on main
-  node scripts/render-metrics.ts run --out ../branch-renders.json      # on the branch
-  node scripts/render-metrics.ts compare ../main-renders.json ../branch-renders.json
-A second checkout comes from \`git worktree add ../<name> main\`; copy the harness files
-in if that tree predates them.`;
+  reports=$(mktemp -d)
+  node scripts/render-metrics.ts run --out "$reports/main.json"        # on main
+  node scripts/render-metrics.ts run --out "$reports/branch.json"      # on the branch
+  node scripts/render-metrics.ts compare "$reports/main.json" "$reports/branch.json"
+From the primary checkout, run \`git worktree add --detach .worktrees/baseline <base-ref>\`.
+Copy the harness files into that checkout if it predates them.`;
 
 export interface ScenarioReport {
   /** null where a scenario's commit count depends on frame timing. */

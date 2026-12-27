@@ -161,6 +161,7 @@ export default defineConfig({
                 name: "root",
                 exclude: [
                   ...TEST_EXCLUDE,
+                  ".worktrees/**",
                   ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
                   "native/kde-snap-shot/**",
                 ],
@@ -180,6 +181,7 @@ export default defineConfig({
   fmt: {
     ignorePatterns: [
       ".repos/**",
+      ".worktrees/**",
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
@@ -216,6 +218,7 @@ export default defineConfig({
     ignorePatterns: [
       ".repos",
       ".repos/**",
+      ".worktrees/**",
       "infra/task-cache/vendor/**",
       "dist",
       "dist-electron",
