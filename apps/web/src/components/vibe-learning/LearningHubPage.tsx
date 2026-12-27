@@ -512,7 +512,9 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
             className={cn(
               "grid h-full min-h-0 gap-2 has-data-[graph-expanded]:block has-data-[graph-expanded]:[&>:not(:first-child)]:hidden",
               selectedNode
-                ? "grid-cols-1 grid-rows-2 @min-[49rem]/learning:grid-cols-[minmax(0,1fr)_380px] @min-[49rem]/learning:grid-rows-1"
+                ? tab === "graph"
+                  ? "grid-cols-1 grid-rows-[3fr_2fr] @min-[42rem]/learning:grid-cols-[minmax(0,1fr)_clamp(19rem,40%,380px)] @min-[42rem]/learning:grid-rows-1"
+                  : "grid-cols-1 grid-rows-2 @min-[49rem]/learning:grid-cols-[minmax(0,1fr)_380px] @min-[49rem]/learning:grid-rows-1"
                 : "grid-cols-1",
             )}
           >

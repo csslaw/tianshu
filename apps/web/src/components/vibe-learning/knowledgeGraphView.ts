@@ -117,14 +117,16 @@ export function graphScene(
       (small ? Math.min(50, size.height * 0.16) : Math.min(30, size.height * 0.08)),
   );
   const points: GraphPoint[] = [];
+  const sparse = visibleCount < 30;
+  const base = sparse ? 5.1 : 2.5;
   const density = Math.min(
     1,
+    sparse ? Math.max(0.6, Math.min(size.width, size.height) / 600) : 1,
     Math.max(0.3, Math.sqrt((size.width * size.height) / visibleCount) / 32),
   );
   function place(id: string, u: number, v: number) {
     const degree = graph.degree(id);
     const weight = (degree + graph.getNodeAttribute(id, "incoming")) / 2;
-    const base = visibleCount < 30 ? 5.1 : 2.5;
     const r = (base + Math.min(7, Math.sqrt(weight) * 1.38)) * nodeSize * density;
     points.push({ id, x: width * u, y: height * v, r, degree });
   }
