@@ -2,6 +2,8 @@ import { GTProvider } from "gt-react";
 import { memo, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { render } from "../../test/render";
+import { conversationLabel } from "./conversationLabel";
+import { readCustomLocale, syncCustomLocale } from "./customLocale";
 import { useUiText } from "./useUiText";
 import zh from "./translations/zh.json";
 
@@ -75,10 +77,10 @@ function ConversationCopy() {
   const text = useUiText();
   return (
     <>
-      <WorkLogRow label="Ran 3 commands" />
-      <WorkLogRow label="Ran 10 commands and used browser 12 times" />
-      <WorkLogRow label="Tasks 0/4 · 核对文件" />
-      <WorkLogRow label="Worked for 4m 35s" />
+      <WorkLogRow label={conversationLabel("Ran 3 commands", text)} />
+      <WorkLogRow label={conversationLabel("Ran 10 commands and used browser 12 times", text)} />
+      <WorkLogRow label={conversationLabel("Tasks 0/4 · 核对文件", text)} />
+      <WorkLogRow label={conversationLabel("Worked for 4m 35s", text)} />
       <ThreadErrorBanner error="The libtv MCP server requires OAuth reauthentication. Run `codex mcp login libtv`." />
       <ThreadErrorBanner error="Cancelled because the server restarted before the provider work completed." />
       <span>{text("Waiting")}</span>
@@ -100,10 +102,19 @@ function ConversationCopy() {
   );
 }
 it("renders Chinese conversation, task, sidebar, composer and plugin system copy while retaining command originals", async () => {
+  // The app also synchronizes the locale for legacy status and error formatters.
+  const previous = readCustomLocale();
+  syncCustomLocale("zh");
+  using _locale = {
+    [Symbol.dispose]() {
+      syncCustomLocale(previous);
+    },
+  };
   await using screen = await render(
     <GTProvider locale="zh" translations={{ zh, en: {} } as never}>
       <ConversationCopy />
     </GTProvider>,
+    // The copy fixture only needs its own locale provider.
     { router: false },
   );
   for (const label of [
@@ -119,6 +130,8 @@ it("renders Chinese conversation, task, sidebar, composer and plugin system copy
   await expect
     .element(screen.getByRole("textbox", { name: "输入" }))
     .toHaveAttribute("placeholder", "问点什么… @ 文件、$ 技能、/ 命令");
+  await screen.getByRole("button", { name: "查看命令（1 条）" }).click();
+  await expect.element(screen.getByText("cat /tmp/说明.md", { exact: true })).toBeVisible();
   const visible = screen.container.innerText;
   expect(visible).not.toMatch(
     /Ran \d|Tasks \d|Waiting|Ask anything|\d+m \d+s|requires OAuth|Cancelled because/,
