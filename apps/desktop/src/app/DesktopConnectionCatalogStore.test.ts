@@ -28,9 +28,12 @@ const encodeLegacySavedEnvironments = Schema.encodeEffect(
     Schema.Struct({ version: Schema.Literal(1), records: Schema.Array(Schema.Unknown) }),
   ),
 );
-function layerSafeStorageFor(available: boolean, failDecrypt: Ref.Ref<boolean> | null = null) {
+function layerSafeStorageFor(
+  isEncryptionAvailable: Effect.Effect<boolean>,
+  failDecrypt: Ref.Ref<boolean> | null = null,
+) {
   return Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
-    isEncryptionAvailable: Effect.succeed(available),
+    isEncryptionAvailable,
     encryptString: (value) => Effect.succeed(textEncoder.encode(`encrypted:${value}`)),
     decryptString: (value) => {
       return Effect.gen(function* () {
@@ -52,7 +55,7 @@ function layerSafeStorageFor(available: boolean, failDecrypt: Ref.Ref<boolean> |
 
 function layerFor(
   baseDir: string,
-  encryptionAvailable = true,
+  encryptionAvailable: Effect.Effect<boolean> = Effect.succeed(true),
   failDecrypt: Ref.Ref<boolean> | null = null,
   fileSystemLayer: Layer.Layer<FileSystem.FileSystem> = NodeServices.layer,
 ) {
@@ -91,7 +94,7 @@ function layerFor(
 
 const withStore = <A, E, R>(
   effect: Effect.Effect<A, E, R | DesktopConnectionCatalogStore.DesktopConnectionCatalogStore>,
-  encryptionAvailable = true,
+  encryptionAvailable: Effect.Effect<boolean> = Effect.succeed(true),
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -102,6 +105,24 @@ const withStore = <A, E, R>(
   }).pipe(Effect.provide(NodeServices.layer));
 
 describe("DesktopConnectionCatalogStore", () => {
+  it.effect("loads a local-only desktop without consulting the system keychain", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        assert.deepStrictEqual(yield* store.get, Option.none());
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          environment.savedEnvironmentRegistryPath,
+          yield* encodeLegacySavedEnvironments({ version: 1, records: [] }),
+        );
+        assert.deepStrictEqual(yield* store.get, Option.none());
+      }),
+      Effect.die("Unexpected keychain access for an empty connection catalog"),
+    ),
+  );
+
   it.effect("persists and reads an encrypted connection catalog", () =>
     withStore(
       Effect.gen(function* () {
@@ -121,7 +142,7 @@ describe("DesktopConnectionCatalogStore", () => {
         assert.isFalse(yield* store.set("{}"));
         assert.deepStrictEqual(yield* store.get, Option.none());
       }),
-      false,
+      Effect.succeed(false),
     ),
   );
 
@@ -181,6 +202,11 @@ describe("DesktopConnectionCatalogStore", () => {
             ),
           }),
         );
+
+        const locked = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+          Effect.provide(Layer.fresh(layerFor(environment.baseDir, Effect.succeed(false)))),
+        );
+        assert.deepStrictEqual(yield* locked.get, Option.none());
 
         const migrated = yield* store.get;
         assert.isTrue(Option.isSome(migrated));
@@ -273,7 +299,7 @@ describe("DesktopConnectionCatalogStore", () => {
         prefix: "t3-desktop-connection-catalog-test-",
       });
       const failDecrypt = yield* Ref.make(false);
-      const layer = layerFor(baseDir, true, failDecrypt);
+      const layer = layerFor(baseDir, Effect.succeed(true), failDecrypt);
       const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
         Effect.provide(layer),
       );
@@ -347,7 +373,7 @@ describe("DesktopConnectionCatalogStore", () => {
       });
       const failDecrypt = yield* Ref.make(false);
       const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
-        Effect.provide(layerFor(baseDir, true, failDecrypt)),
+        Effect.provide(layerFor(baseDir, Effect.succeed(true), failDecrypt)),
       );
       const stateDir = path.join(baseDir, "userdata");
       assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
