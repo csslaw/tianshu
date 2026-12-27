@@ -1,3 +1,5 @@
+import { testUiLocale } from "../../test/uiLocale";
+import { INSPECTOR_TAB_STORAGE_KEY } from "../inspectorTabs";
 import * as Schema from "effect/Schema";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -122,6 +124,14 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("opens a linked Linear issue from an inactive thread's sidebar badge", async () => {
+  using _locale = testUiLocale("en");
+  const previousTab = localStorage.getItem(INSPECTOR_TAB_STORAGE_KEY);
+  using _tab = {
+    [Symbol.dispose]() {
+      if (previousTab === null) localStorage.removeItem(INSPECTOR_TAB_STORAGE_KEY);
+      else localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, previousTab);
+    },
+  };
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
@@ -205,6 +215,8 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    // Linked issue badges belong to the standard sidebar.
+    legacySidebarEnabled: false,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);
@@ -245,14 +257,9 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
   await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
   await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
-  await expect
-    .element(
-      page.getByRole("region", { name: "Thread details" }).getByRole("link", {
-        name: issueName,
-        exact: true,
-      }),
-    )
-    .toBeVisible();
+  const details = page.getByRole("region", { name: "Thread details" });
+  await details.getByRole("button", { name: "Project", exact: true }).click();
+  await expect.element(details.getByRole("link", { name: issueName, exact: true })).toBeVisible();
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {

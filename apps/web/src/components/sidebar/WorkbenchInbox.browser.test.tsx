@@ -1,4 +1,5 @@
 import { testUiLocale } from "../../../test/uiLocale";
+import { minuteTick } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ThreadResumeCard } from "../chat/ThreadResumeCard";
 import { useResumeCardStore } from "../../resumeCardStore";
@@ -374,7 +375,7 @@ it("V12 shows finish / archive / more on a result row and a handle button on a w
     hasPendingUserInput: true,
   };
   const navigate = vi.fn();
-  await using screen = await render(
+  await using _screen = await render(
     <div data-slot="sidebar" style={{ width: 300, padding: 8, background: "var(--sidebar)" }}>
       <WorkbenchInbox
         threads={[waiting, finished(1)]}
@@ -408,10 +409,12 @@ it("V14 keeps titles clear of the hover actions, lists today's done threads, and
   using _locale = testUiLocale("zh-CN");
   applyThemePalette("apple", "light");
   await page.viewport(360, 520);
+  const today = "2026-06-12T12:00";
+  using _clock = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue(today);
   const doneToday = {
     ...makeThreadFixture({ id: ThreadId.make("settled-today"), title: "Settled today" }),
     settledOverride: "settled" as const,
-    settledAt: new Date().toISOString(),
+    settledAt: `${today}:00Z`,
   };
   await using screen = await render(
     <div data-slot="sidebar" style={{ width: 300, padding: 8, background: "var(--sidebar)" }}>
