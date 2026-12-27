@@ -12456,5 +12456,17 @@
   "b7df38b7d8792d78": "Abrir guía",
   "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión",
   "d8aaf932f90429c4": "Mover este comando al principio de la cola ({shortcut})",
-  "425ab15036aec8a4": "Mover este comando al principio de la cola"
+  "425ab15036aec8a4": "Mover este comando al principio de la cola",
+  "8a0a3d1d7a9a2e43": "Añadir hechos",
+  "a0ac8608b65376cb": "Corregir un hecho",
+  "0211fbc9bdc67996": "Guardado. Revisa los avisos antes de volver a intentarlo.",
+  "aa7833558d4ef23a": "Hay varias secciones vigentes. Revisa el original.",
+  "7cd0c683abde7c3b": "Selecciona el hecho que quieres sustituir",
+  "4a5513aa09133fc9": "Hecho corregido",
+  "8d818235b15db337": "Sin cambios",
+  "0f57dafc0245be48": "Vista previa de cambios",
+  "681122b866895dd0": "Posible conflicto",
+  "900b7a69fc535f3d": "Revisar cambios del original",
+  "c2eb18a46fa08993": "No hay intervalos de revisión configurados.",
+  "f662f293a264dda1": "Mostrando {shown} de {total}"
 }

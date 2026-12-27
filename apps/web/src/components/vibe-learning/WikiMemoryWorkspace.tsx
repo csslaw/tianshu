@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
+  GetWikiMemoryOverviewInput,
   VibeLearningKnowledgeEdge,
   VibeLearningKnowledgeNode,
   WikiMemoryVault,
@@ -8,13 +9,11 @@ import type {
 import {
   ActivityIcon,
   AlertTriangleIcon,
-  CheckCircle2Icon,
   DatabaseIcon,
   FileWarningIcon,
   GitBranchIcon,
   Link2Icon,
   NetworkIcon,
-  PencilLineIcon,
   RefreshCwIcon,
   SearchIcon,
   ShieldAlertIcon,
@@ -26,14 +25,16 @@ import ChatMarkdown from "~/components/ChatMarkdown";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
-import { toastManager } from "~/components/ui/toast";
 import { useUiText } from "~/i18n/useUiText";
 import { cn } from "~/lib/utils";
+import { useDebouncedValue } from "~/state/queries";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useWikiMemoryNote, useWikiMemoryOverview, vibeLearning } from "~/state/vibeLearning";
 
+import { WikiNoteEditor } from "./WikiNoteEditor";
 import { KnowledgeGraphCanvas } from "./KnowledgeGraphCanvas";
 
+type GraphFilter = NonNullable<GetWikiMemoryOverviewInput["graphFilter"]>;
 type MemorySubTab = "graph" | "conflicts" | "health";
 
 function keyedValues(prefix: string, items: ReadonlyArray<string>) {
@@ -55,15 +56,9 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
   const [vault, setVault] = useState<WikiMemoryVault>("memory");
   const [subTab, setSubTab] = useState<MemorySubTab>("graph");
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("active");
-  const [typeFilter, setTypeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<GraphFilter["status"]>("active");
+  const [typeFilter, setTypeFilter] = useState<GraphFilter["docType"]>("all");
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
-
-  const [editMode, setEditMode] = useState<"none" | "update" | "supersede">("none");
-  const [commitSummary, setCommitSummary] = useState("");
-  const [claimsInput, setClaimsInput] = useState("");
-  const [supersededByInput, setSupersededByInput] = useState("");
-  const [committing, setCommitting] = useState(false);
 
   const overviewQuery = useWikiMemoryOverview(props.environmentId, vault);
   const noteQuery = useWikiMemoryNote(props.environmentId, selectedSlug, vault);
@@ -71,26 +66,26 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
   const canCommit = useAtomValue(vibeLearning.wikiCommit.permissionAtom(props.environmentId));
 
   const overview = overviewQuery.data;
-  const note = noteQuery.data;
+  const note =
+    noteQuery.data?.vault === vault && noteQuery.data.slug === selectedSlug ? noteQuery.data : null;
   const health = overview?.health ?? null;
 
-  const normalizedQuery = query.trim().toLowerCase();
-  const filteredNodes = (overview?.nodes ?? []).filter((node) => {
-    if (statusFilter !== "all" && node.status !== statusFilter) return false;
-    if (typeFilter !== "all" && node.docType !== typeFilter) return false;
-    if (!normalizedQuery) return true;
-    const haystack = [
-      node.slug,
-      node.title,
-      node.description,
-      node.currentExcerpt,
-      ...node.aliases,
-      ...node.entities,
-    ]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(normalizedQuery);
+  const searchTerm = useDebouncedValue(query.trim(), 220);
+  const searchAll = !!searchTerm || (overview?.totalCount ?? 0) > (overview?.nodes.length ?? 0);
+  const search = useWikiMemoryOverview(searchAll ? props.environmentId : null, vault, {
+    query: searchTerm,
+    status: statusFilter,
+    docType: typeFilter,
   });
+  const graph = searchAll ? search.data : overview;
+  const filteredNodes = (graph?.nodes ?? []).filter(
+    (node) =>
+      (statusFilter === "all" || node.status === statusFilter) &&
+      (typeFilter === "all" || node.docType === typeFilter),
+  );
+  const resultCount = searchAll
+    ? (graph?.totalCount ?? filteredNodes.length)
+    : filteredNodes.length;
 
   const filteredSlugs = new Set(filteredNodes.map((n) => n.slug));
   const graphNodes: ReadonlyArray<VibeLearningKnowledgeNode> = filteredNodes.map((node) => ({
@@ -113,7 +108,7 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
     updatedAt: node.updatedAt,
   }));
 
-  const graphEdges: ReadonlyArray<VibeLearningKnowledgeEdge> = (overview?.edges ?? [])
+  const graphEdges: ReadonlyArray<VibeLearningKnowledgeEdge> = (graph?.edges ?? [])
     .filter((edge) => filteredSlugs.has(edge.fromSlug) && filteredSlugs.has(edge.toSlug))
     .map((edge) => ({
       id: `${edge.fromSlug}:${edge.toSlug}:${edge.kind}`,
@@ -126,72 +121,14 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
 
   const selectNote = (slug: string | null) => {
     setSelectedSlug(slug);
-    setEditMode("none");
-    setCommitSummary("");
-    setClaimsInput("");
-    setSupersededByInput("");
   };
 
   const refreshAll = () => {
     overviewQuery.refresh();
+    if (searchAll) search.refresh();
     if (selectedSlug) {
       noteQuery.refresh();
     }
-  };
-
-  const runCommit = (input: {
-    readonly action: "verify" | "update_current" | "supersede";
-    readonly summary: string;
-    readonly newClaims?: ReadonlyArray<string>;
-    readonly supersededBy?: string;
-  }) => {
-    if (!note || committing) return;
-    setCommitting(true);
-    void commitCmd({
-      environmentId: props.environmentId,
-      input: {
-        action: input.action,
-        slug: note.slug,
-        vault,
-        expectedHash: note.contentHash,
-        summary: input.summary,
-        ...(input.newClaims ? { newClaims: input.newClaims } : {}),
-        ...(input.supersededBy ? { supersededBy: input.supersededBy } : {}),
-      },
-    })
-      .then((res) => {
-        if (res._tag !== "Success") {
-          toastManager.add({
-            type: "error",
-            title: uiText("Wiki commit failed"),
-          });
-          return;
-        }
-        if (!res.value.ok) {
-          toastManager.add({
-            type: "warning",
-            title: res.value.conflict
-              ? uiText("Note changed externally; reloaded latest version")
-              : uiText("Wiki commit rejected"),
-            ...(res.value.detail ? { description: res.value.detail } : {}),
-          });
-          refreshAll();
-          return;
-        }
-        toastManager.add({
-          type: "success",
-          title: uiText("Wiki memory updated"),
-          description: note.slug,
-        });
-        setEditMode("none");
-        setCommitSummary("");
-        setClaimsInput("");
-        setSupersededByInput("");
-        refreshAll();
-      })
-      .finally(() => {
-        setCommitting(false);
-      });
   };
 
   if (overviewQuery.isPending && !overview) {
@@ -241,7 +178,15 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
   const fatFiles = health?.fatFiles ?? [];
   const danglingLinks = health?.danglingSupersededLinks ?? [];
   const staleDocs = health?.staleVolatileDocs ?? [];
-  const healthIssueCount = fatFiles.length + danglingLinks.length + staleDocs.length;
+  const checkSlugs = Array.from(
+    new Set([...(health?.ambiguousNotes ?? []), ...(health?.untrackedChanges ?? [])]),
+  );
+  const healthIssueCount =
+    (health?.fatFileCount ?? fatFiles.length) +
+    danglingLinks.length +
+    staleDocs.length +
+    checkSlugs.length;
+  const candidates = overview?.candidates ?? [];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -312,7 +257,7 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
             <NetworkIcon className="size-3.5" />
             {uiText("Wiki Graph")}
             <span className="rounded-full bg-muted px-1.5 text-2xs tabular-nums">
-              {filteredNodes.length}
+              {filteredNodes.length} / {resultCount}
             </span>
           </Button>
           <Button
@@ -325,7 +270,7 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
             {uiText("Entity Conflicts")}
             {clusters.length > 0 ? (
               <span className="rounded-full bg-muted px-1.5 text-2xs tabular-nums">
-                {clusters.length}
+                {clusters.length} / {overview?.clusterCount ?? clusters.length}
               </span>
             ) : null}
           </Button>
@@ -356,7 +301,7 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
           <select
             aria-label={uiText("Filter status")}
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.currentTarget.value)}
+            onChange={(e) => setStatusFilter(e.currentTarget.value as GraphFilter["status"])}
             className="rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
           >
             <option value="active">{uiText("Active")}</option>
@@ -367,7 +312,7 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
           <select
             aria-label={uiText("Filter note type")}
             value={typeFilter}
-            onChange={(e) => setTypeFilter(e.currentTarget.value)}
+            onChange={(e) => setTypeFilter(e.currentTarget.value as GraphFilter["docType"])}
             className="rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
           >
             <option value="all">{uiText("All types")}</option>
@@ -387,7 +332,13 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
         >
           <div className="min-h-0 overflow-y-auto scrollbar-gutter-both">
             {subTab === "graph" ? (
-              graphNodes.length === 0 ? (
+              searchAll && search.error ? (
+                <p role="alert" className="p-4 text-sm text-destructive">
+                  {search.error}
+                </p>
+              ) : searchAll && search.isPending && !graph ? (
+                <Spinner className="size-4" />
+              ) : graphNodes.length === 0 ? (
                 <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-border/70 text-sm text-muted-foreground">
                   {uiText("No matching wiki entries.")}
                 </div>
@@ -402,12 +353,35 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
                 </div>
               )
             ) : subTab === "conflicts" ? (
-              clusters.length === 0 ? (
+              clusters.length === 0 && !candidates.length ? (
                 <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-border/70 text-sm text-muted-foreground">
                   {uiText("No multi-document entity clusters detected.")}
                 </div>
               ) : (
                 <div className="space-y-4 pb-6">
+                  {candidates.map((candidate) => (
+                    <section
+                      key={candidate.key}
+                      className="space-y-2 rounded-xl border border-warning/40 p-4"
+                    >
+                      <h2 className="text-sm font-semibold">
+                        {uiText("Possible conflict")} · {candidate.key}
+                      </h2>
+                      {candidate.evidence.map((row) => (
+                        <button
+                          type="button"
+                          key={`${row.slug}-${row.line}`}
+                          onClick={() => selectNote(row.slug)}
+                          className="block w-full rounded-md bg-muted/60 p-2 text-left text-xs hover:bg-muted"
+                        >
+                          <span className="mb-1 block text-muted-foreground">
+                            {row.slug} · {row.line} · {row.date ?? uiText("Unverified")}
+                          </span>
+                          {row.text}
+                        </button>
+                      ))}
+                    </section>
+                  ))}
                   {clusters.map((cluster) => (
                     <section
                       key={cluster.entity}
@@ -464,6 +438,23 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
               )
             ) : (
               <div className="space-y-5 pb-6 text-xs">
+                {checkSlugs.length ? (
+                  <section className="space-y-2 rounded-xl border border-warning/40 p-4">
+                    <h3 className="text-sm font-semibold">{uiText("Review source changes")}</h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      {checkSlugs.map((slug) => (
+                        <Button
+                          key={slug}
+                          size="xs"
+                          variant="outline"
+                          onClick={() => selectNote(slug)}
+                        >
+                          {slug}
+                        </Button>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
                 <section className="space-y-2 rounded-xl border border-border/75 bg-card/35 p-4">
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
                     <Link2Icon className="size-4 text-warning" />
@@ -522,7 +513,9 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
                   </h3>
                   {staleDocs.length === 0 ? (
                     <p className="text-muted-foreground">
-                      {uiText("All volatile entries are within TTL.")}
+                      {health?.volatileCount
+                        ? uiText("All volatile entries are within TTL.")
+                        : uiText("No review intervals configured.")}
                     </p>
                   ) : (
                     <div className="space-y-1.5">
@@ -549,8 +542,18 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
                 <section className="space-y-2 rounded-xl border border-border/75 bg-card/35 p-4">
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
                     <FileWarningIcon className="size-4 text-muted-foreground" />
-                    {uiText("Large entries above 15 KB ({count})", { count: fatFiles.length })}
+                    {uiText("Large entries above 15 KB ({count})", {
+                      count: health?.fatFileCount ?? fatFiles.length,
+                    })}
                   </h3>
+                  {(health?.fatFileCount ?? 0) > fatFiles.length ? (
+                    <p>
+                      {uiText("Showing {shown} of {total}", {
+                        shown: fatFiles.length,
+                        total: health?.fatFileCount,
+                      })}
+                    </p>
+                  ) : null}
                   {fatFiles.length === 0 ? (
                     <p className="text-muted-foreground">{uiText("No entries exceed 15 KB.")}</p>
                   ) : (
@@ -661,131 +664,16 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
                     </div>
                   ) : null}
 
-                  <div className="mb-3 flex flex-wrap items-center gap-1.5 border-y border-border/70 py-2.5">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={!canCommit || committing}
-                      onClick={() =>
-                        void runCommit({
-                          action: "verify",
-                          summary: uiText("Verified via Wiki Memory Hub"),
-                        })
-                      }
-                    >
-                      <CheckCircle2Icon className="size-3.5" />
-                      {uiText("Mark verified")}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={editMode === "update" ? "secondary" : "outline"}
-                      disabled={!canCommit || committing}
-                      onClick={() => setEditMode(editMode === "update" ? "none" : "update")}
-                    >
-                      <PencilLineIcon className="size-3.5" />
-                      {uiText("Update Current State")}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={editMode === "supersede" ? "secondary" : "outline"}
-                      disabled={!canCommit || committing || note.status === "superseded"}
-                      onClick={() => setEditMode(editMode === "supersede" ? "none" : "supersede")}
-                    >
-                      <ShieldAlertIcon className="size-3.5" />
-                      {uiText("Mark superseded")}
-                    </Button>
-                  </div>
-
-                  {editMode === "update" ? (
-                    <div className="mb-3 space-y-2 rounded-lg border border-border/75 bg-background/75 p-3">
-                      <Input
-                        size="sm"
-                        value={commitSummary}
-                        placeholder={uiText("Short changelog summary (log.md)")}
-                        onChange={(e) => setCommitSummary(e.currentTarget.value)}
-                      />
-                      <textarea
-                        rows={3}
-                        value={claimsInput}
-                        placeholder={uiText("New Current State bullet claims (one per line)")}
-                        onChange={(e) => setClaimsInput(e.currentTarget.value)}
-                        className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
-                      />
-                      <div className="flex justify-end gap-1.5">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => setEditMode("none")}
-                        >
-                          {uiText("Cancel")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={committing || !commitSummary.trim() || !claimsInput.trim()}
-                          onClick={() =>
-                            void runCommit({
-                              action: "update_current",
-                              summary: commitSummary.trim(),
-                              newClaims: claimsInput
-                                .split("\n")
-                                .map((line) => line.trim())
-                                .filter((line) => line.length > 0),
-                            })
-                          }
-                        >
-                          {uiText("Commit update")}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {editMode === "supersede" ? (
-                    <div className="mb-3 space-y-2 rounded-lg border border-warning/40 bg-warning-surface/25 p-3">
-                      <Input
-                        size="sm"
-                        value={supersededByInput}
-                        placeholder={uiText("Replacement note slug (e.g. new_service_guide)")}
-                        onChange={(e) => setSupersededByInput(e.currentTarget.value)}
-                      />
-                      <Input
-                        size="sm"
-                        value={commitSummary}
-                        placeholder={uiText("Why this entry is superseded")}
-                        onChange={(e) => setCommitSummary(e.currentTarget.value)}
-                      />
-                      <div className="flex justify-end gap-1.5">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => setEditMode("none")}
-                        >
-                          {uiText("Cancel")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          disabled={
-                            committing || !supersededByInput.trim() || !commitSummary.trim()
-                          }
-                          onClick={() =>
-                            void runCommit({
-                              action: "supersede",
-                              summary: commitSummary.trim(),
-                              supersededBy: supersededByInput.trim(),
-                            })
-                          }
-                        >
-                          {uiText("Confirm supersede")}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
+                  <WikiNoteEditor
+                    key={JSON.stringify([props.environmentId, vault, note.slug])}
+                    note={note}
+                    canCommit={canCommit}
+                    onRefresh={refreshAll}
+                    onSubmit={async (input) => {
+                      const result = await commitCmd({ environmentId: props.environmentId, input });
+                      return result._tag === "Success" ? result.value : null;
+                    }}
+                  />
 
                   {note.backlinks.length > 0 ? (
                     <div className="mb-3 space-y-1">

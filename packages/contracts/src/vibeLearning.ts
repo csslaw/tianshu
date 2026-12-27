@@ -492,6 +492,10 @@ export const WikiMemoryHealthSummary = Schema.Struct({
   memoryMdEntries: NonNegativeInt,
   memoryMdFeedbackEntries: NonNegativeInt,
   fatFiles: Schema.Array(WikiMemoryFatFile),
+  fatFileCount: Schema.optional(NonNegativeInt),
+  volatileCount: Schema.optional(NonNegativeInt),
+  untrackedChanges: Schema.optional(Schema.Array(Schema.String)),
+  ambiguousNotes: Schema.optional(Schema.Array(Schema.String)),
   danglingSupersededLinks: Schema.Array(WikiMemoryDanglingLink),
   staleVolatileDocs: Schema.Array(WikiMemoryStaleDoc),
 });
@@ -502,6 +506,13 @@ export const GetWikiMemoryOverviewInput = Schema.Struct({
   limit: Schema.optional(NonNegativeInt),
   minConflictDocs: Schema.optional(NonNegativeInt),
   conflictLimit: Schema.optional(NonNegativeInt),
+  graphFilter: Schema.optional(
+    Schema.Struct({
+      query: Schema.String,
+      status: Schema.Literals(["all", "active", "superseded", "archived"]),
+      docType: Schema.Literals(["all", "project", "feedback", "reference", "user"]),
+    }),
+  ),
 });
 export type GetWikiMemoryOverviewInput = typeof GetWikiMemoryOverviewInput.Type;
 
@@ -512,6 +523,23 @@ export const WikiMemoryOverviewResult = Schema.Struct({
   nodes: Schema.Array(WikiMemoryGraphNode),
   edges: Schema.Array(WikiMemoryGraphEdge),
   clusters: Schema.Array(WikiMemoryEntityCluster),
+  totalCount: Schema.optional(NonNegativeInt),
+  clusterCount: Schema.optional(NonNegativeInt),
+  candidates: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        key: Schema.String,
+        evidence: Schema.Array(
+          Schema.Struct({
+            slug: Schema.String,
+            text: Schema.String,
+            line: NonNegativeInt,
+            date: Schema.NullOr(Schema.String),
+          }),
+        ),
+      }),
+    ),
+  ),
   errorDetail: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type WikiMemoryOverviewResult = typeof WikiMemoryOverviewResult.Type;
@@ -559,11 +587,30 @@ export const ReadWikiMemoryNoteResult = Schema.Struct({
   entities: Schema.Array(Schema.String),
   outgoing: Schema.Array(WikiMemoryOutgoingLink),
   backlinks: Schema.Array(WikiMemoryBacklink),
+  writable: Schema.optional(Schema.Boolean),
+  ambiguousCurrent: Schema.optional(Schema.Boolean),
+  facts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        line: NonNegativeInt,
+        text: Schema.String,
+        key: Schema.String,
+        date: Schema.NullOr(Schema.String),
+        source: Schema.String,
+      }),
+    ),
+  ),
   content: Schema.String,
 });
 export type ReadWikiMemoryNoteResult = typeof ReadWikiMemoryNoteResult.Type;
 
-export const CommitWikiMemoryAction = Schema.Literals(["verify", "update_current", "supersede"]);
+export const CommitWikiMemoryAction = Schema.Literals([
+  "verify",
+  "append",
+  "update_current",
+  "supersede",
+]);
 export type CommitWikiMemoryAction = typeof CommitWikiMemoryAction.Type;
 
 export const CommitWikiMemoryInput = Schema.Struct({
@@ -574,6 +621,8 @@ export const CommitWikiMemoryInput = Schema.Struct({
   summary: TrimmedNonEmptyString,
   newClaims: Schema.optional(Schema.Array(Schema.String)),
   replacedClaims: Schema.optional(Schema.Array(Schema.String)),
+  preview: Schema.optional(Schema.Boolean),
+  successorHash: Schema.optional(Schema.String),
   supersededBy: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type CommitWikiMemoryInput = typeof CommitWikiMemoryInput.Type;
@@ -587,5 +636,10 @@ export const CommitWikiMemoryResult = Schema.Struct({
   conflict: Schema.optional(Schema.Boolean),
   detail: Schema.optional(Schema.NullOr(Schema.String)),
   backlinksToReview: Schema.optional(Schema.Array(Schema.String)),
+  preview: Schema.optional(Schema.Boolean),
+  diff: Schema.optional(Schema.String),
+  successorHash: Schema.optional(Schema.String),
+  partial: Schema.optional(Schema.Boolean),
+  warnings: Schema.optional(Schema.Array(Schema.String)),
 });
 export type CommitWikiMemoryResult = typeof CommitWikiMemoryResult.Type;

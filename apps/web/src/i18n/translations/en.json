@@ -12982,5 +12982,17 @@
   "ae817397daabe217": "Team members",
   "a29fb869e5702cb9": "Swarm launched",
   "5971317bf3c542fb": "Swarm",
-  "76dbe50e41217058": "Swarm ({count})"
+  "76dbe50e41217058": "Swarm ({count})",
+  "8a0a3d1d7a9a2e43": "Append facts",
+  "a0ac8608b65376cb": "Correct a fact",
+  "0211fbc9bdc67996": "Saved. Check the warnings before retrying.",
+  "aa7833558d4ef23a": "Multiple current sections. Review the source first.",
+  "7cd0c683abde7c3b": "Select the fact to replace",
+  "4a5513aa09133fc9": "Replacement fact",
+  "8d818235b15db337": "No changes",
+  "0f57dafc0245be48": "Preview changes",
+  "681122b866895dd0": "Possible conflict",
+  "900b7a69fc535f3d": "Review source changes",
+  "c2eb18a46fa08993": "No review intervals configured.",
+  "f662f293a264dda1": "Showing {shown} of {total}"
 }

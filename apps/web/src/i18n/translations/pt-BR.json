@@ -12461,5 +12461,17 @@
   "b7df38b7d8792d78": "Abrir guia",
   "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
   "d8aaf932f90429c4": "Mover este comando para o início da fila ({shortcut})",
-  "425ab15036aec8a4": "Mover este comando para o início da fila"
+  "425ab15036aec8a4": "Mover este comando para o início da fila",
+  "8a0a3d1d7a9a2e43": "Adicionar fatos",
+  "a0ac8608b65376cb": "Corrigir um fato",
+  "0211fbc9bdc67996": "Salvo. Verifique os avisos antes de tentar novamente.",
+  "aa7833558d4ef23a": "Várias seções atuais. Confira a fonte primeiro.",
+  "7cd0c683abde7c3b": "Selecione o fato a substituir",
+  "4a5513aa09133fc9": "Fato corrigido",
+  "8d818235b15db337": "Sem alterações",
+  "0f57dafc0245be48": "Visualizar alterações",
+  "681122b866895dd0": "Possível conflito",
+  "900b7a69fc535f3d": "Revisar alterações da fonte",
+  "c2eb18a46fa08993": "Nenhum intervalo de revisão configurado.",
+  "f662f293a264dda1": "Mostrando {shown} de {total}"
 }

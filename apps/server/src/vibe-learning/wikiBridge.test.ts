@@ -145,10 +145,11 @@ describe("wikiBridge", () => {
 
   it.effect("reads note detail and handles optimistic lock conflict exit status cleanly", () =>
     Effect.gen(function* () {
+      let capturedPayload = "";
       let capturedCommitArgs: ReadonlyArray<string> = [];
       const deps: WikiBridgeDeps = {
         resolveBin: () => "/mock/wiki-engine",
-        runCli: (_bin, args) => {
+        runCli: (_bin, args, stdin) => {
           if (args[0] === "read") {
             return Effect.succeed({
               code: 0,
@@ -179,12 +180,27 @@ describe("wikiBridge", () => {
                 backlinks: [
                   { slug: "hub_note", kind: "wikilink", title: "Hub Note", status: "active" },
                 ],
+                writable: true,
+                facts: [
+                  { id: "f1", text: "Port 8080", line: 4, key: "gateway.port", source: "runbook" },
+                ],
                 content: "# Gateway Note\n\n## Current State\n- Port 8080\n",
               }),
             });
           }
           capturedCommitArgs = args;
-          const payload = JSON.parse(args[2] ?? "{}") as { expected_hash?: string };
+          capturedPayload = stdin ?? "";
+          const payload = JSON.parse(stdin ?? "{}") as {
+            expected_hash?: string;
+            preview?: boolean;
+          };
+          if (payload.preview) {
+            return Effect.succeed({
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({ ok: true, preview: true, diff: "-8080\n+9090" }),
+            });
+          }
           if (payload.expected_hash === "stale-hash") {
             return Effect.succeed({
               code: 1,
@@ -207,6 +223,8 @@ describe("wikiBridge", () => {
               slug: "gateway_note",
               vault: "memory",
               content_hash: "hash-v3",
+              partial: true,
+              warnings: ["SNAPSHOT_FAILED"],
               backlinks_to_review: [],
             }),
           });
@@ -214,6 +232,13 @@ describe("wikiBridge", () => {
       };
 
       const note = yield* readWikiMemoryNote({ slug: "gateway_note" }, deps);
+      expect(note.writable).toBe(true);
+      expect(note.facts?.[0]).toMatchObject({
+        id: "f1",
+        text: "Port 8080",
+        line: 4,
+        key: "gateway.port",
+      });
       expect(note.contentHash).toBe("hash-v1");
       expect(note.backlinks[0]?.slug).toBe("hub_note");
 
@@ -230,6 +255,27 @@ describe("wikiBridge", () => {
       expect(conflictRes.conflict).toBe(true);
       expect(conflictRes.contentHash).toBe("hash-v2");
 
+      const intent = {
+        action: "update_current",
+        slug: "gateway_note",
+        summary: "Update port",
+        expectedHash: "hash-v2",
+        newClaims: ["Port 9090"],
+      } as const;
+      expect((yield* commitWikiMemory(intent, deps)).ok).toBe(false);
+      expect(
+        (yield* commitWikiMemory({ ...intent, action: "append", vault: "learning" }, deps)).ok,
+      ).toBe(false);
+      const preview = yield* commitWikiMemory(
+        { ...intent, replacedClaims: ["f1"], preview: true },
+        deps,
+      );
+      expect(preview.diff).toContain("+9090");
+      expect(JSON.parse(capturedPayload)).toMatchObject({
+        preview: true,
+        expected_hash: "hash-v2",
+        replaced_claims: ["f1"],
+      });
       const okRes = yield* commitWikiMemory(
         {
           action: "update_current",
@@ -237,13 +283,38 @@ describe("wikiBridge", () => {
           expectedHash: "hash-v2",
           summary: "Update gateway port",
           newClaims: ["Port changed to 9090"],
+          replacedClaims: ["f1"],
         },
         deps,
       );
       expect(okRes.ok).toBe(true);
       expect(okRes.contentHash).toBe("hash-v3");
+      expect(okRes.partial).toBe(true);
+      expect(okRes.warnings).toEqual(["SNAPSHOT_FAILED"]);
+      expect(capturedCommitArgs).toEqual(["commit", "--json", "-"]);
       expect(capturedCommitArgs[0]).toBe("commit");
       expect(capturedCommitArgs[1]).toBe("--json");
+    }),
+  );
+  it.effect("searches the complete vault without sending private queries in argv", () =>
+    Effect.gen(function* () {
+      const result = yield* getWikiMemoryOverview(
+        { vault: "learning", graphFilter: { query: "细节", status: "active", docType: "all" } },
+        {
+          runCli: (_bin, args, stdin) => {
+            expect(args).toContain("--query");
+            expect(args).toContain("learning");
+            expect(args.join(" ")).not.toContain("细节");
+            expect(stdin).toBe("细节");
+            return Effect.succeed({
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({ total_count: 504, nodes: [], edges: [] }),
+            });
+          },
+        },
+      );
+      expect(result.totalCount).toBe(504);
     }),
   );
 });

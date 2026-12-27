@@ -12461,5 +12461,17 @@
   "b7df38b7d8792d78": "Ouvrir le guide",
   "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
   "d8aaf932f90429c4": "Placer cette commande en tête de la file d’attente ({shortcut})",
-  "425ab15036aec8a4": "Placer cette commande en tête de la file d’attente"
+  "425ab15036aec8a4": "Placer cette commande en tête de la file d’attente",
+  "8a0a3d1d7a9a2e43": "Ajouter des faits",
+  "a0ac8608b65376cb": "Corriger un fait",
+  "0211fbc9bdc67996": "Enregistré. Consultez les avertissements avant de réessayer.",
+  "aa7833558d4ef23a": "Plusieurs sections en vigueur. Vérifiez d’abord la source.",
+  "7cd0c683abde7c3b": "Choisir le fait à remplacer",
+  "4a5513aa09133fc9": "Fait corrigé",
+  "8d818235b15db337": "Aucune modification",
+  "0f57dafc0245be48": "Aperçu des modifications",
+  "681122b866895dd0": "Conflit possible",
+  "900b7a69fc535f3d": "Vérifier les modifications de la source",
+  "c2eb18a46fa08993": "Aucun intervalle de révision défini.",
+  "f662f293a264dda1": "{shown} sur {total} affichés"
 }

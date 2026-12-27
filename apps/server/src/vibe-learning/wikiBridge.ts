@@ -30,6 +30,7 @@ export interface WikiBridgeDeps {
   readonly runCli?: (
     bin: string,
     args: ReadonlyArray<string>,
+    stdin?: string,
   ) => Effect.Effect<WikiCliExecOutput, VibeLearningError>;
   readonly resolveBin?: () => string;
 }
@@ -42,7 +43,7 @@ function resolveWikiEngineBin(): string {
   return NodePath.join(NodeOS.homedir(), ".local", "bin", "wiki-engine");
 }
 
-const execWikiCli: NonNullable<WikiBridgeDeps["runCli"]> = (bin, args) =>
+const execWikiCli: NonNullable<WikiBridgeDeps["runCli"]> = (bin, args, stdin) =>
   Effect.callback<WikiCliExecOutput, VibeLearningError>((resume) => {
     const child = NodeChildProcess.execFile(
       bin,
@@ -83,6 +84,9 @@ const execWikiCli: NonNullable<WikiBridgeDeps["runCli"]> = (bin, args) =>
         );
       },
     );
+    // The process can exit before consuming stdin, for example when the installed CLI is older.
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(stdin);
     return Effect.sync(() => {
       child.kill("SIGTERM");
     });
@@ -166,6 +170,12 @@ function parseHealthOutput(raw: string): WikiMemoryHealthSummary {
     memoryMdBytes: asNonNegInt(memoryMd.bytes),
     memoryMdEntries: asNonNegInt(memoryMd.total_entries),
     memoryMdFeedbackEntries: asNonNegInt(memoryMd.feedback_entries),
+    fatFileCount: asNonNegInt(counts.fat_files, fatFilesRaw.length),
+    volatileCount: asNonNegInt(counts.active_volatile),
+    untrackedChanges: asStringArray(asRecord(data.changes).unexplained),
+    ambiguousNotes: (Array.isArray(data.ambiguous_current) ? data.ambiguous_current : []).map((x) =>
+      asString(asRecord(x).slug),
+    ),
     fatFiles: fatFilesRaw.map((entry) => {
       const rec = asRecord(entry);
       return {
@@ -198,6 +208,7 @@ function parseHealthOutput(raw: string): WikiMemoryHealthSummary {
 }
 
 function parseGraphOutput(raw: string): {
+  readonly totalCount: number;
   readonly nodes: ReadonlyArray<WikiMemoryGraphNode>;
   readonly edges: ReadonlyArray<WikiMemoryGraphEdge>;
 } {
@@ -238,13 +249,13 @@ function parseGraphOutput(raw: string): {
     };
   });
 
-  return { nodes, edges };
+  return { nodes, edges, totalCount: asNonNegInt(data.total_count, nodes.length) };
 }
 
-function parseConflictsOutput(raw: string): ReadonlyArray<WikiMemoryEntityCluster> {
+function parseConflictsOutput(raw: string) {
   const data = parseJsonRecord(raw, "wiki-engine conflicts");
   const clustersRaw = Array.isArray(data.clusters) ? data.clusters : [];
-  return clustersRaw.map((entry) => {
+  const clusters: ReadonlyArray<WikiMemoryEntityCluster> = clustersRaw.map((entry) => {
     const rec = asRecord(entry);
     const docsRaw = Array.isArray(rec.docs) ? rec.docs : [];
     return {
@@ -262,6 +273,22 @@ function parseConflictsOutput(raw: string): ReadonlyArray<WikiMemoryEntityCluste
       }),
     };
   });
+  const candidates = (Array.isArray(data.candidates) ? data.candidates : []).map((entry) => {
+    const rec = asRecord(entry);
+    return {
+      key: asString(rec.key),
+      evidence: (Array.isArray(rec.evidence) ? rec.evidence : []).map((item) => {
+        const line = asRecord(item);
+        return {
+          slug: asString(line.slug),
+          text: asString(line.text),
+          line: asNonNegInt(line.line),
+          date: asNullableString(line.date),
+        };
+      }),
+    };
+  });
+  return { clusters, candidates, clusterCount: asNonNegInt(data.cluster_total, clusters.length) };
 }
 
 function parseReadNoteOutput(
@@ -314,6 +341,19 @@ function parseReadNoteOutput(
       };
     }),
     content: asString(rec.content),
+    writable: rec.writable === true && vault === "memory" && rec.status === "active",
+    ambiguousCurrent: rec.ambiguous_current === true,
+    facts: (Array.isArray(rec.facts) ? rec.facts : []).map((item) => {
+      const fact = asRecord(item);
+      return {
+        id: asString(fact.id),
+        text: asString(fact.text),
+        line: asNonNegInt(fact.line),
+        key: asString(fact.key),
+        source: asString(fact.source),
+        date: asNullableString(fact.date),
+      };
+    }),
   };
 }
 
@@ -341,6 +381,11 @@ function parseCommitOutput(
       vault: asString(rec.vault, vault),
       contentHash: asNullableString(rec.content_hash),
       conflict: false,
+      preview: rec.preview === true,
+      successorHash: asString(rec.successor_hash),
+      diff: asString(rec.diff),
+      partial: rec.partial === true,
+      warnings: asStringArray(rec.warnings),
       backlinksToReview: asStringArray(rec.backlinks_to_review),
     };
   }
@@ -351,7 +396,7 @@ function parseCommitOutput(
     slug: asString(rec.slug, input.slug),
     vault,
     contentHash: asNullableString(rec.current_hash),
-    conflict: errorText === "CONFLICT_STALE_HASH",
+    conflict: errorText.startsWith("CONFLICT_STALE_"),
     detail: errorText,
   };
 }
@@ -368,7 +413,43 @@ export function getWikiMemoryOverview(
   const bin = (deps.resolveBin ?? resolveWikiEngineBin)();
 
   return Effect.gen(function* () {
-    const healthRes = yield* runCli(bin, ["health"]);
+    const filter = input.graphFilter;
+    if (filter) {
+      const output = yield* runCli(
+        bin,
+        [
+          "graph",
+          "--vault",
+          vault,
+          "--limit",
+          String(limit),
+          "--status",
+          filter.status,
+          "--doc-type",
+          filter.docType,
+          "--query",
+          "-",
+        ],
+        filter.query,
+      );
+      if (output.code !== 0) {
+        return yield* new VibeLearningError({
+          detail: output.stderr.trim() || "wiki-engine graph failed",
+        });
+      }
+      return yield* Effect.try({
+        try: () => ({
+          available: true,
+          vault,
+          health: null,
+          clusters: [],
+          ...parseGraphOutput(output.stdout),
+        }),
+        catch: (error) =>
+          new VibeLearningError({ detail: error instanceof Error ? error.message : String(error) }),
+      });
+    }
+    const healthRes = yield* runCli(bin, ["health", "--vault", vault]);
     if (healthRes.notFound) {
       return {
         available: false,
@@ -423,14 +504,13 @@ export function getWikiMemoryOverview(
       try: () => {
         const health = parseHealthOutput(healthRes.stdout);
         const graph = parseGraphOutput(graphRes.stdout);
-        const clusters = parseConflictsOutput(conflictsRes.stdout);
+        const conflicts = parseConflictsOutput(conflictsRes.stdout);
         return {
           available: true,
           vault,
           health,
-          nodes: graph.nodes,
-          edges: graph.edges,
-          clusters,
+          ...graph,
+          ...conflicts,
         } satisfies WikiMemoryOverviewResult;
       },
       catch: (error) =>
@@ -478,6 +558,8 @@ function serializeCommitPayload(input: CommitWikiMemoryInput, vault: WikiMemoryV
     host: "tianshu",
     summary: input.summary,
     expected_hash: input.expectedHash ?? undefined,
+    preview: input.preview ?? false,
+    successor_hash: input.successorHash,
     new_claims: input.newClaims,
     replaced_claims: input.replacedClaims,
     superseded_by: input.supersededBy ?? undefined,
@@ -495,7 +577,21 @@ export function commitWikiMemory(
   const payloadJson = serializeCommitPayload(input, vault);
 
   return Effect.gen(function* () {
-    const res = yield* runCli(bin, ["commit", "--json", payloadJson]);
+    if (
+      vault !== "memory" ||
+      !input.expectedHash ||
+      (input.action === "update_current" &&
+        (!input.replacedClaims?.length || input.replacedClaims.length !== input.newClaims?.length))
+    ) {
+      return {
+        ok: false,
+        action: input.action,
+        slug: input.slug,
+        vault,
+        detail: vault !== "memory" ? "READ_ONLY_VAULT" : "MISSING_WRITE_TARGET",
+      };
+    }
+    const res = yield* runCli(bin, ["commit", "--json", "-"], payloadJson);
     if (res.notFound) {
       return yield* new VibeLearningError({
         detail: "wiki-engine CLI not installed at ~/.local/bin/wiki-engine",

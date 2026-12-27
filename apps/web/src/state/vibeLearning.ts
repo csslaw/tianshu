@@ -1,6 +1,7 @@
 import { createVibeLearningAtoms } from "@t3tools/client-runtime/state/vibe-learning";
 import type {
   EnvironmentId,
+  GetWikiMemoryOverviewInput,
   VibeLearningDomainSynthesis,
   VibeLearningKnowledgeEdge,
   VibeLearningKnowledgeNode,
@@ -54,13 +55,20 @@ export function useVibeLearningKnowledge(environmentId: EnvironmentId | null): {
 export function useWikiMemoryOverview(
   environmentId: EnvironmentId | null,
   vault: WikiMemoryVault = "memory",
+  graphFilter?: GetWikiMemoryOverviewInput["graphFilter"],
 ) {
   return useEnvironmentQuery(
     environmentId === null
       ? null
       : vibeLearning.wikiOverview({
           environmentId,
-          input: { vault, limit: 500, minConflictDocs: 2, conflictLimit: 25 },
+          input: {
+            vault,
+            limit: 500,
+            minConflictDocs: 2,
+            conflictLimit: 25,
+            ...(graphFilter ? { graphFilter } : {}),
+          },
         }),
   );
 }

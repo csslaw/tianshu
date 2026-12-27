@@ -12468,5 +12468,17 @@
   "b7df38b7d8792d78": "Öppna guiden",
   "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
   "d8aaf932f90429c4": "Flytta det här kommandot först i kön ({shortcut})",
-  "425ab15036aec8a4": "Flytta det här kommandot först i kön"
+  "425ab15036aec8a4": "Flytta det här kommandot först i kön",
+  "8a0a3d1d7a9a2e43": "Lägg till fakta",
+  "a0ac8608b65376cb": "Rätta ett faktum",
+  "0211fbc9bdc67996": "Sparat. Kontrollera varningarna innan du försöker igen.",
+  "aa7833558d4ef23a": "Flera aktuella avsnitt. Granska källan först.",
+  "7cd0c683abde7c3b": "Välj vilket faktum som ska ersättas",
+  "4a5513aa09133fc9": "Korrigerat faktum",
+  "8d818235b15db337": "Inga ändringar",
+  "0f57dafc0245be48": "Förhandsgranska ändringar",
+  "681122b866895dd0": "Möjlig konflikt",
+  "900b7a69fc535f3d": "Granska ändringar i källan",
+  "c2eb18a46fa08993": "Inga granskningsintervall har angetts.",
+  "f662f293a264dda1": "Visar {shown} av {total}"
 }
