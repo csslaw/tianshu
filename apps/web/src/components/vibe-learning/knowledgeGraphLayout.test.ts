@@ -95,6 +95,16 @@ describe("buildKnowledgeGraphAnalysis", () => {
       createdAt: "",
     }));
     const { graph } = buildKnowledgeGraphAnalysis({ nodes, edges });
+    const positions = (g: typeof graph) =>
+      g.mapNodes((id, { x, y, clusterId, domainIndex }) => [id, x, y, clusterId, domainIndex]);
+    const reordered = buildKnowledgeGraphAnalysis({
+      nodes: nodes.toReversed(),
+      edges: edges.toReversed(),
+    });
+    expect(positions(reordered.graph)).toEqual(positions(graph));
+    expect(
+      positions(buildKnowledgeGraphAnalysis({ nodes, edges, layoutSeed: 1 }).graph),
+    ).not.toEqual(positions(graph));
     expect(localLayers(graph, "a", 1)).toEqual([["a"], ["b"]]);
     const layers = localLayers(graph, "a", 3);
     expect(layers.map((ids) => ids.toSorted())).toEqual([["a"], ["b"], ["c", "d"], ["e"]]);

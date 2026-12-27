@@ -146,15 +146,26 @@ export function connectedNodeIds(
   return connected;
 }
 
+function compareKeys(a: string, b: string) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function buildKnowledgeGraphAnalysis(input: {
   readonly nodes: ReadonlyArray<VibeLearningKnowledgeNode>;
   readonly edges: ReadonlyArray<VibeLearningKnowledgeEdge>;
   readonly layoutSeed?: number;
 }) {
   const graph: KnowledgeGraph = new UndirectedGraph({ allowSelfLoops: false });
-  const domains = [...new Set(input.nodes.map((n) => n.domain || "General knowledge"))];
+  // Wiki results are ranked by recent reads. Keep that changing order out of the simulation.
+  const nodes = input.nodes.toSorted(
+    (a, b) => compareKeys(a.domain, b.domain) || compareKeys(a.id, b.id),
+  );
+  const edges = input.edges.toSorted(
+    (a, b) => compareKeys(a.fromId, b.fromId) || compareKeys(a.toId, b.toId),
+  );
+  const domains = [...new Set(nodes.map((n) => n.domain || "General knowledge"))];
   const domainIds = new Map(domains.map((d, i) => [d, i]));
-  const connected = connectedNodeIds(input.nodes, input.edges);
+  const connected = connectedNodeIds(nodes, edges);
   const orphanNodeIds: string[] = [];
   const seed = input.layoutSeed ?? 0;
   const add = (node: VibeLearningKnowledgeNode) => {
@@ -172,11 +183,11 @@ export function buildKnowledgeGraphAnalysis(input: {
     });
   };
   const isolated: VibeLearningKnowledgeNode[] = [];
-  for (const node of input.nodes) {
+  for (const node of nodes) {
     if (connected.has(node.id)) add(node);
     else isolated.push(node);
   }
-  for (const { fromId: from, toId: to } of input.edges) {
+  for (const { fromId: from, toId: to } of edges) {
     if (from === to || !graph.hasNode(from) || !graph.hasNode(to)) continue;
     // A backlink adds a direction, not another spring or stroke.
     if (graph.hasEdge(from, to)) {
