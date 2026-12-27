@@ -9,6 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
 import * as SubSessionProposals from "./SubSessionProposals.ts";
@@ -167,6 +168,26 @@ describe("SubSessionProposals", () => {
         expect(names[1]?.startsWith("proposals.json.unreadable-")).toBe(true);
         expect(yield* fs.readFileString(path.join(dir, names[1]!))).toBe("{not json");
         expect(yield* fs.readFileString(file)).not.toContain("not json");
+
+        // The backup can fail even though a later atomic save would succeed.
+        const blocked = path.join(dir, "blocked.json");
+        yield* fs.writeFileString(blocked, "{not json");
+        const denied = PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: "rename",
+          description: "Cannot set the original aside",
+        });
+        const failing = FileSystem.FileSystem.of({
+          ...fs,
+          rename: (from, to) => (from === blocked ? Effect.fail(denied) : fs.rename(from, to)),
+        });
+        const store = yield* SubSessionProposals.fileStore(blocked).pipe(
+          Effect.provideService(FileSystem.FileSystem, failing),
+        );
+        const recovered = yield* SubSessionProposals.makeWith(store);
+        yield* recovered.propose(proposal("p2", "Task two"), request("Task two"));
+        expect(yield* fs.readFileString(blocked)).toBe("{not json");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

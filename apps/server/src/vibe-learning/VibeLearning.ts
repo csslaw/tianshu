@@ -45,7 +45,6 @@ import {
   VibeLearningSnapshot,
   type WikiMemoryOverviewResult,
 } from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -65,7 +64,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { setAsideUnreadable } from "../stateFile.ts";
+import { openStateFile } from "../stateFile.ts";
 import { parseVibeLearningOutput } from "./jsonlParser.ts";
 import {
   buildDeterministicDraftFromQa,
@@ -1492,9 +1491,8 @@ const makeWith = Effect.fn("VibeLearning.make")(function* (options: {
 export const make = makeWith({});
 
 export const fileStore = Effect.fn("VibeLearning.fileStore")(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const load = fs.readFileString(file).pipe(
+  const state = yield* openStateFile(file);
+  const load = state.read.pipe(
     Effect.flatMap((text) => decodeSnapshot(text)),
     Effect.catch((error) =>
       PlatformError.isPlatformError(error) && error.reason._tag === "NotFound"
@@ -1504,18 +1502,13 @@ export const fileStore = Effect.fn("VibeLearning.fileStore")(function* (file: st
               "Could not read Vibe Learning history; moving corrupt file aside",
               error,
             );
-            yield* setAsideUnreadable(fs, file);
+            yield* state.setAsideUnreadable;
             return EMPTY_SNAPSHOT;
           }),
     ),
   );
   const save = Effect.fn("VibeLearning.save")(
-    (snapshot: VibeLearningSnapshot) =>
-      encodeSnapshot(snapshot).pipe(
-        Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-      ),
+    (snapshot: VibeLearningSnapshot) => encodeSnapshot(snapshot).pipe(Effect.flatMap(state.write)),
     Effect.catch((error) => Effect.logWarning("Could not save Vibe Learning history", error)),
   );
   return { load, save } satisfies VibeLearningStore;

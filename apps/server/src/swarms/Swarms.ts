@@ -31,11 +31,9 @@ import {
   type ThreadId,
   type WorkflowRoleSlot,
 } from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -46,7 +44,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
-import { removeStaleTempFiles, setAsideUnreadable } from "../stateFile.ts";
+import { openStateFile, removeStaleTempFiles } from "../stateFile.ts";
 import {
   formatSwarmKickoffPrompt,
   formatSwarmReport,
@@ -875,30 +873,26 @@ export const make = makeWith(undefined);
  * over, and the server starts with nothing recorded.
  */
 export const fileStore = Effect.fn("Swarms.fileStore")(function* (stateDir: string) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(stateDir, "swarms.json");
   yield* removeStaleTempFiles(file);
 
-  const load = fs.readFileString(file).pipe(
+  const state = yield* openStateFile(file);
+  const load = state.read.pipe(
     Effect.flatMap((text) => decodeSnapshot(text)),
     Effect.map((raw) => raw as unknown as SwarmSnapshot),
     Effect.catch((error) =>
       PlatformError.isPlatformError(error) && error.reason._tag === "NotFound"
         ? Effect.succeed(EMPTY_SNAPSHOT)
         : Effect.logWarning("Could not read swarms state", error).pipe(
-            Effect.andThen(setAsideUnreadable(fs, file)),
+            Effect.andThen(state.setAsideUnreadable),
             Effect.as(EMPTY_SNAPSHOT),
           ),
     ),
   );
 
   const save = Effect.fn("Swarms.save")(
-    (snapshot: SwarmSnapshot) =>
-      writeFileStringAtomically({ filePath: file, contents: encodeJson(snapshot, 2) }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-      ),
+    (snapshot: SwarmSnapshot) => state.write(encodeJson(snapshot, 2)),
     Effect.catch((error) => Effect.logWarning("Could not save swarms state", error)),
   );
 

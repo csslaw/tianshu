@@ -15,12 +15,10 @@ import {
   type StartOrchestrationLoopResult,
   type ThreadId,
 } from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -31,7 +29,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
-import { removeStaleTempFiles, setAsideUnreadable } from "../stateFile.ts";
+import { openStateFile, removeStaleTempFiles } from "../stateFile.ts";
 import {
   type LoopAction,
   type LoopEvent,
@@ -369,28 +367,23 @@ export const make = makeWith(undefined);
  * over, and the server starts with no loops.
  */
 export const fileStore = Effect.fn("OrchestrationLoops.fileStore")(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const none: ReadonlyArray<OrchestrationLoop> = [];
   yield* removeStaleTempFiles(file);
-  const load = fs.readFileString(file).pipe(
+  const state = yield* openStateFile(file);
+  const load = state.read.pipe(
     Effect.flatMap((text) => decodeLoops(text)),
     Effect.catch((error) =>
       PlatformError.isPlatformError(error) && error.reason._tag === "NotFound"
         ? Effect.succeed(none)
         : Effect.logWarning("Could not read the orchestration loops", error).pipe(
-            Effect.andThen(setAsideUnreadable(fs, file)),
+            Effect.andThen(state.setAsideUnreadable),
             Effect.as(none),
           ),
     ),
   );
   const save = Effect.fn("OrchestrationLoops.save")(
     (loops: ReadonlyArray<OrchestrationLoop>) =>
-      encodeLoops(loops).pipe(
-        Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-      ),
+      encodeLoops(loops).pipe(Effect.flatMap(state.write)),
     Effect.catch((error) => Effect.logWarning("Could not save the orchestration loops", error)),
   );
   return { load, save } satisfies OrchestrationLoopStore;
