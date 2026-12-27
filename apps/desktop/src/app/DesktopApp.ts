@@ -1,3 +1,4 @@
+import { autoStartPocket, configurePocketBackend } from "./DesktopPocket.ts";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -291,6 +292,12 @@ const startLocalBackend = Effect.gen(function* () {
   }
   yield* desktopWindow.showConnectingSplash;
   yield* primaryBackend.start;
+  if (
+    environment.platform === "darwin" &&
+    environment.stateDir === environment.path.join(environment.baseDir, "userdata")
+  ) {
+    configurePocketBackend(environment.baseDir, backendPort);
+  }
   yield* logBootstrapInfo("bootstrap backend start requested");
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));
   // The renderer asks for this token first; minting it at readiness saves a round trip.
@@ -440,6 +447,9 @@ const startup = Effect.gen(function* () {
   yield* bootstrap(backendStarted).pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
+  if (backendStarted && environment.platform === "darwin" && environment.isPackaged) {
+    autoStartPocket();
+  }
 }).pipe(Effect.withSpan("desktop.startup"));
 
 const scopedProgram = Effect.scoped(

@@ -123,5 +123,10 @@
   "8af79268f2349f4c": "Copy Email Address",
   "a9f9254d458e49fe": "Copy Image",
   "9c1b20fbc881de5d": "Desktop config",
-  "1b14230874f19eb9": "Images"
+  "1b14230874f19eb9": "Images",
+  "1e3166f62a4bb685": "Connect phone…",
+  "56726f41fdc21f67": "Connect phone · Tianshu Pocket",
+  "ff7b1b337eb36bda": "Could not open phone pairing",
+  "29bee23c0ab560f0": "Stop Tianshu Pocket in the other desktop instance before switching.",
+  "3b0f636651556fbe": "Start the local Tianshu service and install Tianshu Pocket in ~/dev/tianshu-pocket."
 }

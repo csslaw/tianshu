@@ -123,5 +123,10 @@
   "8af79268f2349f4c": "Kopiera e-postadress",
   "a9f9254d458e49fe": "Kopiera bild",
   "9c1b20fbc881de5d": "Skrivbordskonfiguration",
-  "1b14230874f19eb9": "Bilder"
+  "1b14230874f19eb9": "Bilder",
+  "1e3166f62a4bb685": "Anslut telefon…",
+  "56726f41fdc21f67": "Anslut telefon · Tianshu Pocket",
+  "ff7b1b337eb36bda": "Det gick inte att öppna parkopplingen för telefonen",
+  "29bee23c0ab560f0": "Stoppa Tianshu Pocket i den andra instansen av skrivbordsappen innan du byter.",
+  "3b0f636651556fbe": "Starta den lokala Tianshu-tjänsten och installera Tianshu Pocket i ~/dev/tianshu-pocket."
 }

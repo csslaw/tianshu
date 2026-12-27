@@ -131,6 +131,7 @@ vi.mock("../state/query", async (original) => ({
 vi.mock("../state/collabRooms", async (original) => ({
   ...(await original<typeof import("../state/collabRooms")>()),
   useCollabRooms: () => [],
+  useConversationRows: () => ({ threads: [], roomRows: [] }),
 }));
 vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => [],

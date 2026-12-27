@@ -224,7 +224,8 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
 // Vitest can pass a node:test file before its tests finish.
-const NODE_TEST = /^(?:\.github[/\\]scripts[/\\]|bridges[/\\][^/\\]+\.test\.mjs$)/;
+const NODE_TEST =
+  /^(?:\.github[/\\]scripts[/\\]|(?:bridges|tianshu-pocket[/\\]bridge)[/\\][^/\\]+\.test\.mjs$)/;
 export const splitTests = (tests: Iterable<string>) => {
   const all = [...tests];
   return {

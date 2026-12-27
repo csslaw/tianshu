@@ -7,7 +7,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { CommandIcon, BotIcon } from "lucide-react";
-import { useVisibleThreadShells, useQuietThreadProjection } from "~/state/entities";
+import { useQuietThreadProjection } from "~/state/entities";
+import { useConversationRows } from "~/state/collabRooms";
 import { useEnvironmentProviders } from "~/state/environments";
 import { environmentThreadDetails } from "~/state/threads";
 import { useTaskBoard } from "~/taskBoard";
@@ -133,7 +134,7 @@ export function NewChatStart({
   readonly target: ComposerThreadTarget;
 }) {
   const uiText = useUiText();
-  const threads = useVisibleThreadShells();
+  const { threads, roomRows } = useConversationRows(project);
   const boardData = useTaskBoard((s) => (s.error ? undefined : s.data?.tasks));
   const hidden = useResumeCardStore((s) => s.hidden);
   const hiddenUntil = useResumeCardStore((s) => s.hiddenUntil);
@@ -153,18 +154,17 @@ export function NewChatStart({
   );
   const projectThreads = recentProjectThreads(threads, project);
   const recent = projectThreads.slice(0, 12);
-  const candidates = projectThreads
-    .flatMap((thread) => {
-      const status = startThreadStatus(thread, boards, requests, threads);
-      const hasPublishedThreadRequest = requests.some(
-        (request) =>
-          request.ref.environmentId === thread.environmentId && request.ref.threadId === thread.id,
-      );
-      const board = hasPublishedThreadRequest
-        ? undefined
-        : startThreadBoard(thread, boards, threads);
-      return status ? [{ thread, status, board }] : [];
-    })
+  const threadRows = projectThreads.flatMap((thread) => {
+    const status = startThreadStatus(thread, boards, requests, threads);
+    const hasPublishedThreadRequest = requests.some(
+      (request) =>
+        request.ref.environmentId === thread.environmentId && request.ref.threadId === thread.id,
+    );
+    const board = hasPublishedThreadRequest ? undefined : startThreadBoard(thread, boards, threads);
+    return status ? [{ thread, status, board, updatedAt: thread.updatedAt }] : [];
+  });
+  const candidates = [...threadRows, ...roomRows]
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     .slice(0, 3);
   const skills = (project ? (providers.get(project.environmentId) ?? []) : [])
     .flatMap((p) => p.skills)
@@ -173,9 +173,13 @@ export function NewChatStart({
     recentMessages(JSON.stringify(recent.map((t) => scopeThreadRef(t.environmentId, t.id)))),
   );
   const frequent = skillFrequency(messages, new Set(skills.map((s) => s.name)));
-  const open = (thread: EnvironmentThreadShell) => {
-    const candidate = candidates.find((item) => item.thread.id === thread.id);
-    if (candidate && candidate.status !== uiText("In progress")) {
+  const open = (candidate: (typeof candidates)[number]) => {
+    if ("room" in candidate) {
+      void navigate({ to: "/rooms/$roomId", params: { roomId: candidate.room.id } });
+      return;
+    }
+    const { thread } = candidate;
+    if (candidate.status !== uiText("In progress")) {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
       useResumeCardStore.getState().open({
         key: candidate.board ? `board:${candidate.board.folder}` : scopedThreadKey(ref),
@@ -208,7 +212,7 @@ export function NewChatStart({
     if (!candidate) return;
     event.preventDefault();
     event.stopPropagation();
-    open(candidate.thread);
+    open(candidate);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds the three continuation shortcuts only while the new-chat screen is mounted
   useEffect(() => {
@@ -224,17 +228,42 @@ export function NewChatStart({
             {uiText("Continue working")}
           </h2>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {candidates.map(({ thread, status, board }, index) => (
-              <ResumeTile
-                key={thread.id}
-                thread={thread}
-                status={status}
-                board={board}
-                index={index}
-                now={now}
-                onOpen={() => open(thread)}
-              />
-            ))}
+            {candidates.map((item, index) =>
+              "room" in item ? (
+                <button
+                  key={"room:" + item.room.id}
+                  type="button"
+                  className="new-chat-resume-tile min-w-0 rounded-xl bg-card p-3 text-left shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  onClick={() => open(item)}
+                >
+                  <strong className="block truncate text-xs font-semibold">
+                    {item.room.title}
+                  </strong>
+                  <small className="mt-1 block text-2xs text-muted-foreground">
+                    {uiText("Rooms")} · {startRelativeTime(item.updatedAt, now, uiText)}
+                  </small>
+                  <span className="mt-2 flex items-center gap-2">
+                    <span className="rounded-full bg-warning/10 px-2 py-0.5 text-3xs font-medium text-warning">
+                      {inboxLabel(item.status)}
+                    </span>
+                    <kbd className="ml-auto flex items-center text-3xs text-muted-foreground">
+                      <CommandIcon className="size-2.5" strokeWidth={1.6} />
+                      {index + 1}
+                    </kbd>
+                  </span>
+                </button>
+              ) : (
+                <ResumeTile
+                  key={item.thread.id}
+                  thread={item.thread}
+                  status={item.status}
+                  board={item.board}
+                  index={index}
+                  now={now}
+                  onOpen={() => open(item)}
+                />
+              ),
+            )}
           </div>
         </section>
       ) : null}

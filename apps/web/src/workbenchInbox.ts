@@ -23,13 +23,20 @@ export const inboxThreadKey = (thread: Pick<InboxThread, "environmentId" | "id">
 export const inboxHoldsBackgroundWork = (thread: Pick<InboxThread, "pendingBackgroundTasks">) =>
   backgroundWorkDefersThreadCompletion(thread) ||
   thread.pendingBackgroundTasks.some((task) => task.kind === "monitor");
+export const inboxReasons = {
+  approval: "待授权",
+  input: "待回答",
+  failed: "运行失败",
+  results: "有新结果",
+} as const;
+
 export function inboxReason(
   thread: InboxThread,
   visited?: string,
 ): "待授权" | "待回答" | "运行失败" | "有新结果" | null {
   if (thread.deletedAt) return null;
-  if (thread.hasPendingApprovals) return "待授权";
-  if (thread.hasPendingUserInput) return "待回答";
+  if (thread.hasPendingApprovals) return inboxReasons.approval;
+  if (thread.hasPendingUserInput) return inboxReasons.input;
   if (thread.archivedAt || thread.lineage.relationshipToParent === "subagent") return null;
   // A previous failed run must not reappear while a replacement run is in progress.
   const active = ["preparing", "queued", "starting", "running", "waiting"].includes(
@@ -41,7 +48,7 @@ export function inboxReason(
     thread.latestRun?.status === "failed" &&
     (!thread.settledAt || Date.parse(completed ?? "") > Date.parse(thread.settledAt))
   )
-    return "运行失败";
+    return inboxReasons.failed;
   const watermark = thread.lastVisitedAt === undefined ? visited : thread.lastVisitedAt;
   if (
     thread.latestRun?.status === "completed" &&
@@ -49,7 +56,7 @@ export function inboxReason(
     watermark &&
     Date.parse(completed) > Date.parse(watermark)
   )
-    return "有新结果";
+    return inboxReasons.results;
   return null;
 }
 export function resumableThreads<T extends InboxThread>(

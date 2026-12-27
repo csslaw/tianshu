@@ -2,7 +2,7 @@ import { useUiText } from "~/i18n/useUiText";
 
 import { TianshuWordmark } from "../TianshuWordmark";
 import { useTaskBoard } from "~/taskBoard";
-import { useVisibleThreadShells } from "~/state/entities";
+import { useConversationRows } from "~/state/collabRooms";
 import { recentProjectThreads, startThreadStatus } from "./newChatStartModel";
 import { greetingForHour } from "./DraftHeroHeadline.logic";
 import type { DraftId } from "~/composerDraftStore";
@@ -77,11 +77,13 @@ export function DraftHeroHeadline({
   const gt = useGT();
   const uiText = useUiText();
   const [greeting] = useState(() => greetingForHour(new Date().getHours()));
-  const threads = useVisibleThreadShells();
+  const { threads, roomRows } = useConversationRows(activeProjectRef);
   const boards = useTaskBoard((state) => state.data?.tasks);
-  const hasContinuation = recentProjectThreads(threads, activeProjectRef).some(
-    (thread) => startThreadStatus(thread, boards ?? []) !== null,
-  );
+  const hasContinuation =
+    roomRows.length > 0 ||
+    recentProjectThreads(threads, activeProjectRef).some(
+      (thread) => startThreadStatus(thread, boards ?? []) !== null,
+    );
   const projects = useProjects();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();

@@ -120,6 +120,11 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 const launchArgument = process.argv.find((arg) =>
   arg.startsWith(IpcChannels.LAUNCH_ARGUMENT_PREFIX),
 );
+if (clientPlatform === "darwin") {
+  contextBridge.exposeInMainWorld("tianshuPocket", {
+    open: () => ipcRenderer.invoke(IpcChannels.POCKET_PANEL_CHANNEL),
+  });
+}
 contextBridge.exposeInMainWorld("tianshuLaunch", {
   id: launchArgument ? launchArgument.slice(IpcChannels.LAUNCH_ARGUMENT_PREFIX.length) : null,
 });

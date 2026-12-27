@@ -123,5 +123,10 @@
   "8af79268f2349f4c": "Copiar dirección de correo",
   "a9f9254d458e49fe": "Copiar imagen",
   "9c1b20fbc881de5d": "Configuración de escritorio",
-  "1b14230874f19eb9": "Imágenes"
+  "1b14230874f19eb9": "Imágenes",
+  "1e3166f62a4bb685": "Conectar teléfono…",
+  "56726f41fdc21f67": "Conectar teléfono · Tianshu Pocket",
+  "ff7b1b337eb36bda": "No se pudo abrir el emparejamiento del teléfono",
+  "29bee23c0ab560f0": "Detén Tianshu Pocket en la otra instancia de escritorio antes de cambiar.",
+  "3b0f636651556fbe": "Inicia el servicio local de Tianshu e instala Tianshu Pocket en ~/dev/tianshu-pocket."
 }

@@ -123,5 +123,10 @@
   "8af79268f2349f4c": "Copier l’adresse e-mail",
   "a9f9254d458e49fe": "Copier l’image",
   "9c1b20fbc881de5d": "Configuration du bureau",
-  "1b14230874f19eb9": "Images"
+  "1b14230874f19eb9": "Images",
+  "1e3166f62a4bb685": "Connecter un téléphone…",
+  "56726f41fdc21f67": "Connecter un téléphone · Tianshu Pocket",
+  "ff7b1b337eb36bda": "Impossible d’ouvrir la page de jumelage du téléphone",
+  "29bee23c0ab560f0": "Arrêtez Tianshu Pocket dans l’autre instance de bureau avant de changer d’instance.",
+  "3b0f636651556fbe": "Démarrez le service local Tianshu et installez Tianshu Pocket dans ~/dev/tianshu-pocket."
 }

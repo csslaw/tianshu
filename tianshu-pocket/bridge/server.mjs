@@ -1,0 +1,492 @@
+import { desktopHome, homeId, liveBackend } from "./backend.mjs";
+import * as NodeURL from "node:url";
+import * as NodeFS from "node:fs";
+import * as NodeHttps from "node:https";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import {
+  connectDesktop,
+  desktopEnvironment,
+  resumeDesktop,
+  validSession,
+  revokeDesktop,
+} from "./session.mjs";
+import { readStatus } from "./status.mjs";
+import { makeTLS, priv } from "./cert.mjs";
+import { prepareConnection } from "./profile.mjs";
+import { preview } from "./preview.mjs";
+import { approved, forward, upgrade } from "./proxy.mjs";
+import { createHistory } from "./catchup.mjs";
+import { createTunnel } from "./tunnel.mjs";
+import { createLan } from "./lan.mjs";
+import { apkDownload } from "./download.mjs";
+import { openPanel } from "./qr.mjs";
+process.umask(0o077);
+prepareConnection();
+const root = NodeURL.fileURLToPath(new URL("../", import.meta.url));
+const test = process.argv.includes("--test");
+const configFile = priv + (test ? "qa-relay.json" : "relay.json");
+const readCfg = (file) =>
+  NodeFS.existsSync(file) ? JSON.parse(NodeFS.readFileSync(file, "utf8")) : {};
+const managed = readCfg(priv + "managed.json");
+const allowRelay =
+  !process.argv.includes("--lan-only") && (!test || process.argv.includes("--test-relay"));
+let publicHost = allowRelay ? readCfg(configFile).host || "" : "";
+let management,
+  tunnelReady = false,
+  message = "",
+  servers = [];
+const ca = new NodeCrypto.X509Certificate(NodeFS.readFileSync(priv + "ca.pem")).raw.toString(
+  "base64",
+);
+const base = test ? root + "qa/t3home" : desktopHome;
+const backend = liveBackend(
+  base,
+  process.env.TIANSHU_POCKET_PORT === undefined
+    ? undefined
+    : Number(process.env.TIANSHU_POCKET_PORT),
+);
+const profileId = homeId(base);
+const lanPort = test ? 43916 : 43773;
+const buildCert = (host, ip = "127.0.0.1") =>
+  makeTLS([
+    ip,
+    ...(host ? [new URL("https://" + host).hostname] : []),
+    ...(test ? ["10.0.2.2", "localhost"] : []),
+  ]);
+// Do not keep signing a new certificate every four seconds while DHCP or a
+// temporarily occupied port prevents binding the same address.
+let lastLanCert;
+function lanCert(ip) {
+  if (!lastLanCert || lastLanCert.ip !== ip || Date.now() - lastLanCert.at > 86400000)
+    lastLanCert = { ip, at: Date.now(), tls: buildCert("", ip) };
+  return lastLanCert.tls;
+}
+const panel = NodeFS.readFileSync(new URL("./dashboard.html", import.meta.url));
+const equals = (a, b) =>
+  !!a &&
+  !!b &&
+  Buffer.byteLength(a) === Buffer.byteLength(b) &&
+  NodeCrypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const showTime = (ms) => new Date(ms).toLocaleString("zh-CN", { hour12: false });
+let session,
+  code,
+  until,
+  tries,
+  busy = false,
+  quitting = false;
+const sockets = new Set();
+const tunnel = createTunnel({
+  file: priv + "tunnel.sh",
+  caPem: NodeFS.readFileSync(priv + "ca.pem"),
+  onChange: (ready) => {
+    tunnelReady = ready;
+  },
+});
+const lan = createLan({
+  test,
+  port: lanPort,
+  listen: (ip) => listen(false, ip),
+  onChange: () => {
+    download.close();
+    // Pending codes belong to a single LAN listener. An already authorized
+    // phone keeps its session and can learn the new direct route via relay.
+    if (!session && !busy && !quitting) reset();
+  },
+});
+const download = apkDownload({
+  apk: root + "builds/Tianshu-Pocket-0.3.0.apk",
+  getIp: () => lan.ip,
+  allow: (address) => lan.accepts(lan.host, address),
+});
+const startupFile = priv + (test ? "qa-start.json" : "start.json");
+let autoStart = readCfg(startupFile).enabled === true;
+function setAuto(value) {
+  if (typeof value !== "boolean") throw Error("设置无效");
+  NodeFS.writeFileSync(startupFile, JSON.stringify({ enabled: value }), { mode: 0o600 });
+  autoStart = value;
+}
+function note(msg) {
+  message = msg;
+}
+function getState() {
+  const direct = lan.direct;
+  const relay = publicHost ? "https://" + publicHost : "";
+  const qr =
+    !direct || !code || session || busy || until <= Date.now()
+      ? ""
+      : "ts1:" + JSON.stringify({ direct, relay, code, cert: ca, until });
+  return {
+    direct,
+    relay: relay && new URL(relay).port === "" ? relay + ":443" : relay,
+    qr,
+    until,
+    homeId: profileId,
+    paired: !!session,
+    expires: session?.expires || 0,
+    tunnelReady,
+    busy,
+    message,
+    autoStart,
+    lastSeen: session?.seen || 0,
+    route: session?.via || "",
+    versionName: "0.3.0",
+    managed: !!publicHost && publicHost === managed.host,
+  };
+}
+function reset() {
+  if (busy || session || quitting) return;
+  if (!lan.direct) {
+    code = null;
+    until = 0;
+    tries = 0;
+    note("局域网入口暂不可用。连接可信网络后，将自动生成新的配对码。");
+    return;
+  }
+  code = NodeCrypto.randomBytes(24).toString("base64url");
+  until = Date.now() + 10 * 60 * 1000;
+  tries = 0;
+  note("首次配对请让手机与电脑连接同一局域网。");
+}
+async function setRelay(value) {
+  if (session || busy || quitting || !allowRelay) throw Error("当前不能更改中转地址。");
+  const u = value ? new URL(value) : null;
+  if (
+    u &&
+    (u.protocol !== "https:" ||
+      u.username ||
+      u.password ||
+      u.pathname !== "/" ||
+      u.search ||
+      u.hash ||
+      u.hostname.includes(":") ||
+      u.port === "0")
+  )
+    throw Error("请输入有效的加密中转地址。");
+  const host = u ? u.host : "";
+  const updated = buildCert(host);
+  NodeFS.writeFileSync(configFile, JSON.stringify({ host }), { mode: 0o600 });
+  publicHost = host;
+  // LAN and relay are signed independently with the same pinned CA.
+  for (const server of servers) server.setSecureContext(updated);
+  reset();
+}
+function stopTunnel() {
+  tunnel.stop();
+}
+function startTunnel() {
+  if (!publicHost || managed.host !== publicHost || quitting || !session) return;
+  tunnel.start(publicHost);
+}
+let revoking = Promise.resolve();
+function expire() {
+  const old = session;
+  session = undefined;
+  if (old)
+    revoking = revokeDesktop(base, old.desktop)
+      .catch(() => false)
+      .then((ok) => {
+        console.log(
+          ok
+            ? "已结束这一台手机的天枢授权。"
+            : "手机入口已关闭。请在天枢设备列表检查 " + old.desktop.label + " 的授权状态。",
+        );
+      });
+  for (const ws of sockets) ws.destroy();
+  stopTunnel();
+  note("本次会话已结束。在电脑配对页重新生成二维码。");
+}
+function authorized(req) {
+  if (!session || Date.now() >= session.expires) return false;
+  return equals(
+    session.token,
+    /(?:^|;\s*)__Host-pocket=([a-zA-Z0-9_-]{43})(?:$|;)/.exec(req.headers.cookie || "")?.[1],
+  );
+}
+function address(req, relay) {
+  const host = req.headers.host;
+  if (relay ? !publicHost || host !== publicHost : !lan.accepts(host, req.socket.remoteAddress))
+    return;
+  const { origin: from, "sec-fetch-site": site } = req.headers;
+  if (
+    (from !== undefined && from !== "https://" + host) ||
+    (site && site !== "same-origin" && site !== "none")
+  )
+    return;
+  if (!/^\/(?!\/)/.test(req.url) || req.url.length > 16384 || /[\\#]/.test(req.url)) return;
+  try {
+    const url = new URL(req.url, "https://" + host);
+    if (
+      url.pathname !== req.url.split("?")[0] ||
+      /%(?:2f|5c|25|00)/i.test(url.pathname) ||
+      url.pathname.includes("//")
+    )
+      return;
+    if (url.pathname.startsWith("/api/")) {
+      const decoded = decodeURIComponent(url.pathname);
+      if (
+        url.pathname !== decoded &&
+        !/^\/api\/orchestration\/threads\/[A-Za-z0-9_.:~-]+(?:\/(?:history|transcript|bounded))?$/.test(
+          decoded,
+        ) &&
+        !/^\/api\/assets\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\/[^/]+$/.test(decoded)
+      )
+        return;
+    }
+    return url;
+  } catch {}
+}
+function json(res, n, obj = {}) {
+  res.writeHead(n, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(obj));
+}
+async function pair(req, res) {
+  if (busy || tries >= 5) return json(res, 429);
+  if (!code || Date.now() >= until || session) return json(res, 410);
+  if (
+    !req.headers["content-type"]?.toLowerCase().startsWith("application/json") ||
+    !(Number(req.headers["content-length"]) <= 512)
+  )
+    return json(res, 400);
+  let raw = "",
+    input;
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 512) return json(res, 400);
+  }
+  try {
+    input = JSON.parse(raw).code;
+  } catch {
+    return json(res, 400);
+  }
+  if (!code || busy || session || tries >= 5 || Date.now() >= until) return json(res, 410);
+  if (typeof input !== "string" || !equals(code, input)) {
+    if (++tries === 5) {
+      code = null;
+      note("错误次数过多。请在配对页重新生成二维码。");
+    }
+    return json(res, 401);
+  }
+  const receiver = lan.server;
+  busy = true;
+  code = null;
+  let pending;
+  try {
+    const target = backend();
+    const desktop = (pending = await connectDesktop(target.origin, base));
+    const { cookie, expires } = desktop;
+    if (
+      !Number.isFinite(expires) ||
+      expires <= Date.now() ||
+      backend() !== target ||
+      !(await validSession(target.origin, cookie)) ||
+      receiver !== lan.server ||
+      res.destroyed
+    )
+      throw Error();
+    session = {
+      history: createHistory(),
+      desktop,
+      target,
+      cookie,
+      token: NodeCrypto.randomBytes(32).toString("base64url"),
+      expires: Math.min(expires, Date.now() + 86400000),
+    };
+    pending = undefined;
+    note("已配对，二维码作废。\n本次授权最晚到 " + showTime(session.expires) + "。");
+    json(res, 200, { token: session.token, expires: session.expires });
+    startTunnel();
+    observe(session).catch(() => {});
+  } catch {
+    if (pending) await revokeDesktop(base, pending).catch(() => false);
+    note("电脑授权未完成。确认天枢已打开后，请在配对页重新生成二维码。");
+    if (!res.destroyed && !res.headersSent) json(res, 502);
+  } finally {
+    busy = false;
+    if (!session && receiver !== lan.server) reset();
+  }
+}
+async function destination(current) {
+  const target = backend();
+  if (current.target !== target) {
+    const cookie = await resumeDesktop(target.origin, current.desktop);
+    if (session !== current || backend() !== target) throw Error();
+    current.target = target;
+    current.cookie = cookie;
+  }
+  return { ...target, cookie: current.cookie };
+}
+async function observe(current) {
+  if (!current || current !== session) throw Error();
+  if (current.cached && Date.now() - current.lastRead < 900) return current.cached;
+  if (!current.reading)
+    current.reading = destination(current)
+      .then(({ origin, cookie }) => readStatus(origin, cookie, base))
+      .then((data) => {
+        if (session !== current) throw Error();
+        current.history.record(data);
+        current.lastRead = Date.now();
+        current.cached = { ...data, events: current.history.recent() };
+        return current.cached;
+      })
+      .catch((error) => {
+        if (error.statusCode === 401 && session === current) expire();
+        throw error;
+      })
+      .finally(() => {
+        current.reading = null;
+      });
+  return current.reading;
+}
+setInterval(() => {
+  if (session) observe(session).catch(() => {});
+}, 12000).unref();
+async function serve(req, res, relay) {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  const url = address(req, relay);
+  if (!url || quitting) return json(res, 403);
+  const p = url.pathname;
+  if (p === "/pocket/health" && req.method === "GET") return json(res, 200, { ok: true });
+  if (p === "/pocket/pair")
+    return !relay && req.method === "POST" ? pair(req, res) : json(res, 403);
+  if (!authorized(req)) return json(res, 401);
+  if (relay) tunnel.observed();
+  session.seen = Date.now();
+  if (p === "/pocket/status" || !session.via) session.via = relay ? "中转" : "直连";
+  if (p === "/pocket/status" && req.method === "GET")
+    return json(res, 200, { ...(await observe(session)), direct: lan.direct });
+  if (p === "/pocket/" && req.method === "GET") {
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+    });
+    res.end(panel);
+    return;
+  }
+  const { origin, port, cookie } = await destination(session);
+  if (p === "/pocket/artifacts" || p.startsWith("/pocket/artifacts/"))
+    return preview(req, res, { url, origin, cookie });
+  if (!approved(p, req.method)) return json(res, 403);
+  forward(req, res, port, cookie);
+}
+function listen(relay, ip) {
+  const tls = relay ? buildCert(publicHost) : lanCert(ip);
+  const server = NodeHttps.createServer(
+    {
+      ...tls,
+      handshakeTimeout: 8000,
+      headersTimeout: 15000,
+      requestTimeout: 45000,
+      maxHeaderSize: 32768,
+    },
+    (req, res) => {
+      serve(req, res, relay).catch((e) => {
+        if (res.headersSent) res.destroy();
+        else json(res, [401, 403].includes(e.statusCode) ? e.statusCode : 502);
+      });
+    },
+  );
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 75000;
+  server.keepAliveTimeoutBuffer = 1500;
+  server.maxConnections = 96;
+  server.on("upgrade", async (req, sock, head) => {
+    const url = address(req, relay);
+    if (
+      !authorized(req) ||
+      url?.pathname !== "/ws" ||
+      req.method !== "GET" ||
+      req.headers.upgrade?.toLowerCase() !== "websocket"
+    )
+      return sock.destroy();
+    if (relay) tunnel.observed();
+    sockets.add(sock);
+    sock.once("close", () => sockets.delete(sock));
+    try {
+      const { port, cookie } = await destination(session);
+      if (!sock.destroyed) upgrade(req, sock, head, port, cookie);
+    } catch {
+      sock.destroy();
+    }
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(relay ? 43774 : lanPort, relay ? "127.0.0.1" : ip, () => resolve(server));
+  });
+}
+try {
+  await desktopEnvironment(backend().origin);
+  await lan.start();
+  if (allowRelay) servers.push(await listen(true));
+} catch (e) {
+  console.error(
+    e.code === "EADDRINUSE"
+      ? "入口已在运行或端口被占用。请查看原来的终端窗口。"
+      : "无法启动。请先在电脑上打开天枢，并检查当前 Wi-Fi。",
+  );
+  process.exit(1);
+}
+console.log(lan.direct ? "局域网入口已启动。" : "等待局域网连接。");
+if (!lan.direct) reset();
+function stop() {
+  if (quitting) return;
+  if (busy) {
+    code = null;
+    return setTimeout(stop, 500);
+  }
+  quitting = true;
+  code = null;
+  management?.close();
+  lan.stop();
+  for (const server of servers) {
+    server.close();
+    server.closeAllConnections();
+  }
+  download.close();
+  expire();
+  revoking.finally(() => process.exit(0));
+}
+management = await openPanel({
+  getState,
+  reset,
+  stop,
+  setRelay,
+  download,
+  setAuto,
+  unpair: () => {
+    expire();
+    reset();
+  },
+  port: test ? 43918 : 43775,
+});
+const panelUrl = priv + (test ? "qa-panel.url" : "panel.url");
+NodeFS.writeFileSync(panelUrl, management.url, { mode: 0o600 });
+if (!test && process.argv.includes("--open"))
+  NodeChildProcess.spawn("/usr/bin/open", [management.url], { stdio: "ignore" });
+if (process.stdin.isTTY) {
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", () => {
+    if (!session) reset();
+    else console.log("手机已完成配对。请按 Control + C 结束本次连接。");
+  });
+}
+setInterval(() => {
+  if (session && Date.now() >= session.expires) expire();
+  else if (code && Date.now() >= until) {
+    code = null;
+    note("二维码已过期。请在配对页重新生成二维码。");
+  }
+}, 1000).unref();
+setInterval(async () => {
+  const active = session;
+  if (active)
+    try {
+      const { origin, cookie } = await destination(active);
+      if (!(await validSession(origin, cookie)) && session === active) expire();
+    } catch {}
+}, 60000).unref();
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(sig, stop);
