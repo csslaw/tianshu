@@ -1,22 +1,9 @@
-/**
- * A stand-in for the DeepSeek Harness App's Host API, with just enough of it for dsh-acp's tests, and no
- * dependencies: `GET /connect`, `POST /api/<method>` and the `/api/remote.mux` WebSocket with `session/follow`.
- * It prints its launch line like the App does. The test steers it over `POST /__admin/...`:
- *   drop            close every WebSocket (the link breaks while the "App" lives)
- *   push            append a session event and send it to the followers
- *   frame           send an assistant-stream frame to the followers
- *   refuse          make `/connect` answer 503 (or stop doing so)
- *   busy            a turn is running: a prompt is only queued in the inbox (target next-turn or another)
- *   rejectPrompt    make `session/prompt` answer an error envelope (or stop doing so)
- *   queueApi        `on: false`: the App has no `session/updateQueue` (answers 404, as one without it does)
- *
- * As the App does, `session/cancel` ends the running turn and keeps the queue, which then opens the next turn;
- * `session/updateQueue` with `remove` takes one waiting message out of the queue.
- */
-import crypto from "node:crypto";
-import http from "node:http";
+// Like DSH, cancelling ends the active turn but leaves the queue intact.
+// The next turn may start streaming before the cancel response arrives.
+import * as NodeCrypto from "node:crypto";
+import * as NodeHttp from "node:http";
 
-const TOKEN = `tok-${crypto.randomBytes(6).toString("hex")}`;
+const TOKEN = `tok-${NodeCrypto.randomBytes(6).toString("hex")}`;
 const events = [];
 let seq = 10; // the session already has 10 records before the turn
 const clients = new Set(); // { socket, follows: Set<streamId>, buffer }
@@ -84,7 +71,7 @@ function onClientMessage(c, text) {
       },
     });
   } else if (m.type === "cancel") {
-    c.follows.delete(m.streamId);
+    if (c.follows.delete(m.streamId)) process.send?.("unfollowed");
   }
 }
 
@@ -125,7 +112,7 @@ const readBody = (req) =>
     req.on("end", () => ok(s));
   });
 
-const server = http.createServer(async (req, res) => {
+const server = NodeHttp.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/connect") {
     if (refuse || url.searchParams.get("token") !== TOKEN) {
@@ -133,7 +120,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     res.writeHead(302, {
-      "set-cookie": `peer=${crypto.randomBytes(8).toString("hex")}; Path=/; HttpOnly`,
+      "set-cookie": `peer=${NodeCrypto.randomBytes(8).toString("hex")}; Path=/; HttpOnly`,
       location: "/",
     });
     res.end();
@@ -231,6 +218,7 @@ const server = http.createServer(async (req, res) => {
       push("agent/inbox/spliced", { target: "next-turn", inserted: [message] });
       push("turn/start", { turn: 1 });
     }
+    process.send?.("prompted");
   }
   if (method === "agentPresets/list") {
     value = {
@@ -258,8 +246,7 @@ server.on("upgrade", (req, socket) => {
     socket.destroy();
     return;
   }
-  const accept = crypto
-    .createHash("sha1")
+  const accept = NodeCrypto.createHash("sha1")
     .update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
     .digest("base64");
   socket.write(

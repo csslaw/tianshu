@@ -1,37 +1,21 @@
-/**
- * dsh-acp: the DeepSeek Harness desktop App as an ACP agent (stdio JSON-RPC), for Tianshu and other ACP clients.
- *
- * Turns run in the App itself, through the API caller path DSH documents for its Host (dsh-client-connection
- * README, "Browser authentication and request trust"): the App prints its Host URL with a launch token on stdout,
- * `GET /connect?token=…` exchanges the token for an API Peer and its Cookie, unary calls are
- * `POST /api/<namespace>/<method>`, and streams share the `/api/remote.mux` WebSocket. A session's model, mode
- * (agent preset), plugins, hooks, persona and plan are therefore the App's own, and the session is one of the
- * App's, in its sidebar.
- *
- * The launch token only reaches the App's stdout, so the App has to be opened by this bridge
- * (`open -a … --stdout`); an App opened from the Dock cannot be reached until it is quit. The token stays under
- * ~/.local/state/dsh-acp/app (0700). The App's cookie-signing secret (~/.dsh/.credentials.yaml) is never read.
- *
- * A new conversation keeps a provisional id until its first prompt creates the App session, so probing for
- * models leaves no blank sessions in the App; the mapping lives in ~/.local/state/dsh-acp/sessions.json.
- *
- * Environment: DSH_APP (default /Applications/DeepSeek Harness.app).
- */
-import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import readline from "node:readline";
+// DSH exposes the launch token only on stdout. Keep it in the bridge's private
+// state directory and exchange it via /connect for an API peer cookie.
+// Delay session creation until the first prompt so model discovery leaves no empty sessions.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
 
 const APP = process.env.DSH_APP || "/Applications/DeepSeek Harness.app";
-const STATE_DIR = path.join(os.homedir(), ".local", "state", "dsh-acp");
-const STATE = path.join(STATE_DIR, "sessions.json");
-const APP_DIR = path.join(STATE_DIR, "app");
-const APP_LOG = path.join(APP_DIR, "stdout.log");
-const LAUNCH_LOCK = path.join(APP_DIR, "launch.lock");
-const CATALOG_CACHE = path.join(STATE_DIR, "catalog.json");
-const DEFAULTS = path.join(STATE_DIR, "defaults.json"); // the mode last chosen, for sessions that name none
+const STATE_DIR = NodePath.join(NodeOS.homedir(), ".local", "state", "dsh-acp");
+const STATE = NodePath.join(STATE_DIR, "sessions.json");
+const APP_DIR = NodePath.join(STATE_DIR, "app");
+const APP_LOG = NodePath.join(APP_DIR, "stdout.log");
+const LAUNCH_LOCK = NodePath.join(APP_DIR, "launch.lock");
+const CATALOG_CACHE = NodePath.join(STATE_DIR, "catalog.json");
+const DEFAULTS = NodePath.join(STATE_DIR, "defaults.json"); // the mode last chosen, for sessions that name none
 const LAUNCH_TIMEOUT_MS = 90_000;
 const LAUNCH_TRIES = 3;
 // An App that `open` started is up within a second; one not running this long after is gone without its address.
@@ -39,7 +23,7 @@ const LAUNCH_GONE_MS = 4_000;
 // An App opened from the Dock prints its address where the bridge cannot read it. The bridge then quits it and opens
 // it again itself, but only when no DSH session was written this recently (DSH writes a session as its turns run, an
 // idle App writes none), and waits this long for it to go.
-const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), ".dsh");
+const DSH_HOME = process.env.DSH_HOME || NodePath.join(NodeOS.homedir(), ".dsh");
 const BUSY_WINDOW_MS = 2 * 60_000;
 const QUIT_WAIT_MS = 20_000;
 const HISTORY_PAGE = 400;
@@ -89,19 +73,17 @@ function refused(e) {
 const LEFT_QUEUED =
   "这条消息仍在 DSH App 里排队，稍后会在 App 里执行；要拦住它，请到 DSH App 里点停止。";
 
-// ------------------------------------------------------------------ ACP over stdio
 const log = (...a) => process.stderr.write(`[dsh-acp] ${a.join(" ")}\n`);
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
 const update = (sessionId, upd) =>
   send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: upd } });
 const textChunk = (kind, text) => ({ sessionUpdate: kind, content: { type: "text", text } });
 
-// ------------------------------------------------------------------ bridge state
 const SESS = new Map(); // acp id -> { dsh, cwd, model, effort, preset, known, turn }
 
 function loadState() {
   try {
-    return JSON.parse(fs.readFileSync(STATE, "utf8"));
+    return JSON.parse(NodeFS.readFileSync(STATE, "utf8"));
   } catch {
     return {};
   }
@@ -109,11 +91,11 @@ function loadState() {
 
 function remember(acpId, fields) {
   const st = loadState();
-  st[acpId] = { ...(st[acpId] || {}), ...fields };
-  fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+  st[acpId] = { ...st[acpId], ...fields };
+  NodeFS.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
   const tmp = `${STATE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(st));
-  fs.renameSync(tmp, STATE);
+  NodeFS.writeFileSync(tmp, JSON.stringify(st));
+  NodeFS.renameSync(tmp, STATE);
 }
 
 function resolve(acpId, cwd) {
@@ -136,11 +118,10 @@ function resolve(acpId, cwd) {
   return s;
 }
 
-// ------------------------------------------------------------------ the App and its Host API
 function readLaunch() {
   let text;
   try {
-    text = fs.readFileSync(APP_LOG, "utf8");
+    text = NodeFS.readFileSync(APP_LOG, "utf8");
   } catch {
     return null;
   }
@@ -155,7 +136,7 @@ function readLaunch() {
  * as does the App's own Host child: neither is the App, so a `dsh` run elsewhere is not taken for an App we cannot reach.
  */
 function appPids() {
-  const r = spawnSync("ps", ["-axo", "pid=,args="]);
+  const r = NodeChildProcess.spawnSync("ps", ["-axo", "pid=,args="]);
   if (r.status !== 0) return "";
   const mark = `${APP}/Contents/MacOS/`;
   return String(r.stdout)
@@ -166,7 +147,8 @@ function appPids() {
       return { pid: line.slice(0, space), args: line.slice(space + 1).trimStart() };
     })
     .filter(
-      ({ args }) => args.startsWith(mark) && !args.includes("--expose-internals") && !args.includes(" --type="),
+      ({ args }) =>
+        args.startsWith(mark) && !args.includes("--expose-internals") && !args.includes(" --type="),
     )
     .map(({ pid }) => pid)
     .sort()
@@ -182,13 +164,13 @@ async function waitFor(test, ms) {
 
 function takeLock() {
   try {
-    fs.mkdirSync(LAUNCH_LOCK);
+    NodeFS.mkdirSync(LAUNCH_LOCK);
     return true;
   } catch {
     try {
-      if (Date.now() - fs.statSync(LAUNCH_LOCK).mtimeMs > LAUNCH_TIMEOUT_MS * 2) {
-        fs.rmdirSync(LAUNCH_LOCK);
-        fs.mkdirSync(LAUNCH_LOCK);
+      if (Date.now() - NodeFS.statSync(LAUNCH_LOCK).mtimeMs > LAUNCH_TIMEOUT_MS * 2) {
+        NodeFS.rmdirSync(LAUNCH_LOCK);
+        NodeFS.mkdirSync(LAUNCH_LOCK);
         return true;
       }
     } catch {}
@@ -201,16 +183,16 @@ function dshBusy() {
   const since = Date.now() - BUSY_WINDOW_MS;
   const list = (dir) => {
     try {
-      return fs.readdirSync(dir).map((name) => path.join(dir, name));
+      return NodeFS.readdirSync(dir).map((name) => NodePath.join(dir, name));
     } catch {
       return [];
     }
   };
-  for (const workspace of list(path.join(DSH_HOME, "sessions"))) {
+  for (const workspace of list(NodePath.join(DSH_HOME, "sessions"))) {
     for (const session of list(workspace)) {
       for (const file of list(session)) {
         try {
-          if (fs.statSync(file).mtimeMs > since) return true;
+          if (NodeFS.statSync(file).mtimeMs > since) return true;
         } catch {}
       }
     }
@@ -260,11 +242,11 @@ function appEnv() {
  * unless another bridge process has already replaced them.
  */
 async function launchApp(foreign = "") {
-  fs.mkdirSync(APP_DIR, { recursive: true, mode: 0o700 });
-  fs.chmodSync(STATE_DIR, 0o700);
-  fs.chmodSync(APP_DIR, 0o700);
+  NodeFS.mkdirSync(APP_DIR, { recursive: true, mode: 0o700 });
+  NodeFS.chmodSync(STATE_DIR, 0o700);
+  NodeFS.chmodSync(APP_DIR, 0o700);
   if (!takeLock()) {
-    await waitFor(() => !fs.existsSync(LAUNCH_LOCK), LAUNCH_TIMEOUT_MS * LAUNCH_TRIES);
+    await waitFor(() => !NodeFS.existsSync(LAUNCH_LOCK), LAUNCH_TIMEOUT_MS * LAUNCH_TRIES);
     return;
   }
   try {
@@ -274,10 +256,14 @@ async function launchApp(foreign = "") {
       await quitForeignApp();
     }
     for (let attempt = 1; attempt <= LAUNCH_TRIES; attempt++) {
-      fs.writeFileSync(APP_LOG, "", { mode: 0o600 });
-      const r = spawnSync("open", ["-g", "-a", APP, "--stdout", APP_LOG, "--stderr", APP_LOG], {
-        env: appEnv(),
-      });
+      NodeFS.writeFileSync(APP_LOG, "", { mode: 0o600 });
+      const r = NodeChildProcess.spawnSync(
+        "open",
+        ["-g", "-a", APP, "--stdout", APP_LOG, "--stderr", APP_LOG],
+        {
+          env: appEnv(),
+        },
+      );
       if (r.status !== 0) throw new UserError(`没能打开 DSH App：${String(r.stderr).trim()}`);
       log(`opened the DSH App (attempt ${attempt})`);
       const opened = Date.now();
@@ -294,7 +280,7 @@ async function launchApp(foreign = "") {
     );
   } finally {
     try {
-      fs.rmdirSync(LAUNCH_LOCK);
+      NodeFS.rmdirSync(LAUNCH_LOCK);
     } catch {}
   }
 }
@@ -408,7 +394,12 @@ class AppLink {
 
   async call(method, args = {}, launch = true) {
     await this.ensure(launch);
-    const body = { type: "client-request", rpcId: randomUUID(), method, payload: { args } };
+    const body = {
+      type: "client-request",
+      rpcId: NodeCrypto.randomUUID(),
+      method,
+      payload: { args },
+    };
     const res = await fetch(`${this.origin}/api/${method}`, {
       method: "POST",
       headers: { cookie: this.cookie, "content-type": "application/json" },
@@ -454,7 +445,6 @@ class AppLink {
 
 const app = new AppLink();
 
-// ------------------------------------------------------------------ models and modes
 let catalogMemo = null; // { at, value }
 
 async function catalog(launch) {
@@ -467,14 +457,14 @@ async function catalog(launch) {
     const value = { models, presets: presets.presets || [] };
     catalogMemo = { at: Date.now(), value };
     try {
-      fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(CATALOG_CACHE, JSON.stringify(value));
+      NodeFS.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+      NodeFS.writeFileSync(CATALOG_CACHE, JSON.stringify(value));
     } catch {}
     return value;
   } catch (e) {
     if (launch) throw e;
     try {
-      return JSON.parse(fs.readFileSync(CATALOG_CACHE, "utf8")); // the App is closed: what it offered last time
+      return JSON.parse(NodeFS.readFileSync(CATALOG_CACHE, "utf8")); // the App is closed: what it offered last time
     } catch {
       return { models: { groups: [] }, presets: [] };
     }
@@ -540,17 +530,17 @@ function presetList(cat) {
 function lastPreset(presets) {
   let id = null;
   try {
-    id = JSON.parse(fs.readFileSync(DEFAULTS, "utf8")).preset || null;
+    id = JSON.parse(NodeFS.readFileSync(DEFAULTS, "utf8")).preset || null;
   } catch {}
   return id && (!presets || presets.some((p) => p.id === id)) ? id : null;
 }
 
 function rememberPreset(id) {
   try {
-    fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+    NodeFS.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
     const tmp = `${DEFAULTS}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ preset: id }));
-    fs.renameSync(tmp, DEFAULTS);
+    NodeFS.writeFileSync(tmp, JSON.stringify({ preset: id }));
+    NodeFS.renameSync(tmp, DEFAULTS);
   } catch (e) {
     log("defaults:", e.message);
   }
@@ -645,7 +635,6 @@ async function applyModel(s, cat) {
   });
 }
 
-// ------------------------------------------------------------------ prompt content
 // The client's notes (its collaboration tools, runtime info) are for agents that can use them; DSH cannot reach
 // those tools, and the notes would show in the DSH App as part of your message.
 const NOTES =
@@ -674,7 +663,6 @@ function promptContent(blocks) {
   return [...(text ? [{ type: "text", text }] : []), ...images];
 }
 
-// ------------------------------------------------------------------ App events -> ACP updates
 function toolKind(name) {
   const n = (name || "").toLowerCase();
   if (["bash", "shell", "exec", "pwsh", "run_code"].includes(n)) return "execute";
@@ -719,7 +707,7 @@ function emitToolCall(acpId, id, name, args, status) {
   const { title, input } = toolTitle(name, args);
   update(acpId, {
     sessionUpdate: "tool_call",
-    toolCallId: id || randomUUID(),
+    toolCallId: id || NodeCrypto.randomUUID(),
     title,
     kind: toolKind(name),
     status,
@@ -757,10 +745,9 @@ function replayEvent(acpId, e) {
   }
 }
 
-// ------------------------------------------------------------------ one turn
 async function runTurn(acpId, s, content) {
   const sid = s.dsh;
-  const requestId = randomUUID();
+  const requestId = NodeCrypto.randomUUID();
   const t = {
     baseline: null,
     maxSeq: -1,
@@ -1131,32 +1118,30 @@ function onStreamFrame(acpId, t, f) {
   }
 }
 
-// ------------------------------------------------------------------ handlers
 function dshVersion() {
-  const r = spawnSync("plutil", [
+  const r = NodeChildProcess.spawnSync("plutil", [
     "-extract",
     "CFBundleShortVersionString",
     "raw",
-    path.join(APP, "Contents", "Info.plist"),
+    NodePath.join(APP, "Contents", "Info.plist"),
   ]);
   const v = String(r.stdout || "").trim();
   return r.status === 0 && /^\d+\.\d+\.\d+/.test(v) ? v : "0.2.0";
 }
 
-// ------------------------------------------------------------------ skills
-// ACP clients take a command named `$name` for a skill: Tianshu lists them in its skill menu and sends
-// `$name …` when one is picked. The App runs a skill only from a `/name` token in the user's own message
-// (dsh-tool-skill README), so `$name` tokens for skills it has become `/name` on the way in.
-// User-level roots as dsh-skill-filesystem ranks them: ~/.dsh/skills before ~/.agents/skills.
-// Skills marked disable-model-invocation are listed too: the App keeps them out of the model's catalog
-// and offers them in its own menu as well. `user-invocable: false` hides one from both menus.
-const SKILL_ROOTS = [path.join(DSH_HOME, "skills"), path.join(os.homedir(), ".agents", "skills")];
+// Clients send $name, but DSH invokes only /name in user text. Its own skills
+// shadow ~/.agents entries, including hidden ones. Only user-invocable: false
+// hides an entry from the menu, independently of disable-model-invocation.
+const SKILL_ROOTS = [
+  NodePath.join(DSH_HOME, "skills"),
+  NodePath.join(NodeOS.homedir(), ".agents", "skills"),
+];
 const SKILL_MENTION = /(^|\s)\p{Sc}([a-z0-9][a-z0-9_-]*)(?=\s|$)/gu;
 
 function skillMeta(file) {
   let head;
   try {
-    head = fs.readFileSync(file, "utf8").slice(0, 16_384);
+    head = NodeFS.readFileSync(file, "utf8").slice(0, 16_384);
   } catch {
     return null;
   }
@@ -1187,16 +1172,17 @@ function skillList() {
   for (const root of SKILL_ROOTS) {
     let names;
     try {
-      names = fs.readdirSync(root).sort();
+      names = NodeFS.readdirSync(root).sort();
     } catch {
       continue;
     }
     for (const name of names) {
       if (name.startsWith(".") || seen.has(name)) continue;
-      const meta = skillMeta(path.join(root, name, "SKILL.md"));
+      const meta = skillMeta(NodePath.join(root, name, "SKILL.md"));
       if (!meta) continue;
       seen.add(name); // the higher root's skill stands for the name, shown or not
-      if (meta.userInvocable) out.push({ name, description: meta.description.slice(0, 300) || name });
+      if (meta.userInvocable)
+        out.push({ name, description: meta.description.slice(0, 300) || name });
     }
   }
   return out;
@@ -1244,7 +1230,7 @@ function hInitialize() {
 }
 
 async function hNew(p) {
-  const acpId = `dsh-new-${randomUUID().replaceAll("-", "")}`;
+  const acpId = `dsh-new-${NodeCrypto.randomUUID().replaceAll("-", "")}`;
   const s = {
     dsh: null,
     cwd: p.cwd || null,
@@ -1282,7 +1268,7 @@ async function ensureSession(acpId, s) {
   if (preset) request.agentPreset = preset;
   const created = await app.call("session/create", { request });
   s.dsh = created.sessionId;
-  s.known = { ...(s.known || {}), preset: created.agentPreset };
+  s.known = { ...s.known, preset: created.agentPreset };
   remember(acpId, { dsh: s.dsh, cwd, preset: s.preset, model: s.model, effort: s.effort });
 }
 
@@ -1322,7 +1308,7 @@ async function readHistory(sid, launch = true) {
     opening.close();
   }
   if (!snapshot) throw new UserError("没能从 DSH App 读到这个会话。");
-  let records = snapshot.records || [];
+  const records = [...(snapshot.records ?? [])];
   let hasMore = snapshot.hasMore;
   while (hasMore && records.length && records.length < HISTORY_LIMIT) {
     const first = records.find((r) => r.event)?.event?.seq;
@@ -1335,7 +1321,7 @@ async function readHistory(sid, launch = true) {
       },
     });
     if (!page.records?.length) break;
-    records = [...page.records, ...records];
+    records.unshift(...page.records);
     hasMore = page.hasMore;
   }
   return { records, projections: snapshot.projections?.values || {} };
@@ -1387,7 +1373,7 @@ async function hSetOption(p) {
         try {
           await app.call("agentPresets/select", { agentId: s.dsh, agentPreset: value });
         } catch (e) {
-          throw new Error(`DSH 模式只能在会话开始前选：${e.message}`);
+          throw new Error(`DSH 模式只能在会话开始前选：${e.message}`, { cause: e });
         }
       }
       s.preset = value;
@@ -1416,7 +1402,7 @@ async function hSteer(p) {
   if (!content.length) return { outcome: "injected" };
   if (!s.dsh || !s.turn) return { outcome: "promptRequired", reason: "noRunningTurn" };
   await app.call("session/prompt", {
-    request: { requestId: randomUUID(), sessionId: s.dsh, mode: "steer", content },
+    request: { requestId: NodeCrypto.randomUUID(), sessionId: s.dsh, mode: "steer", content },
   });
   return { outcome: "injected" };
 }
@@ -1519,7 +1505,7 @@ async function handle(msg) {
     advertiseSkills(result?.sessionId || params?.sessionId);
 }
 
-readline.createInterface({ input: process.stdin }).on("line", (line) => {
+NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (!line.trim()) return;
   let msg;
   try {
