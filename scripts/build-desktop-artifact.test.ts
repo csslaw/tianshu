@@ -1599,7 +1599,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
 
     assert.deepStrictEqual(configuration, {
-      appId: "com.t3tools.t3code",
+      appId: "io.github.doctorllll.tianshu",
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
@@ -1622,7 +1622,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "clerk.example.com",
       "example.clerk.accounts.dev",
     ]);
-    assert.include(entitlements, "<string>ABC1234567.com.t3tools.t3code</string>");
+    assert.include(entitlements, "<string>ABC1234567.io.github.doctorllll.tianshu</string>");
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
@@ -2019,14 +2019,11 @@ it.effect("never bakes the upstream project's update feed into a build", () =>
     assert.isUndefined(yield* publishFor({ T3CODE_DESKTOP_UPDATE_REPOSITORY: "pingdotgg/t3code" }));
     assert.isUndefined(yield* publishFor({ GITHUB_REPOSITORY: "PingDotGG/t3code" }));
     assert.isUndefined(yield* publishFor({}));
-    assert.deepEqual(
-      yield* publishFor({ T3CODE_DESKTOP_UPDATE_REPOSITORY: "tianshu/tianshu" }),
-      {
-        provider: "github",
-        owner: "tianshu",
-        repo: "tianshu",
-        releaseType: "release",
-      },
-    );
+    assert.deepEqual(yield* publishFor({ T3CODE_DESKTOP_UPDATE_REPOSITORY: "tianshu/tianshu" }), {
+      provider: "github",
+      owner: "tianshu",
+      repo: "tianshu",
+      releaseType: "release",
+    });
   }),
 );
