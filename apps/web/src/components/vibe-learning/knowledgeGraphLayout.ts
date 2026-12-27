@@ -50,6 +50,11 @@ const LIGHT = [
   "#3988a0",
 ];
 
+export function groupColor(index: number, dark: boolean) {
+  const palette = dark ? DARK : LIGHT;
+  return palette[index % palette.length]!;
+}
+
 export function nodeColor(node: NodeData, mode: GraphColorMode, dark: boolean) {
   if (mode === "plain") return "var(--muted-foreground)";
   if (mode === "mastery") {
@@ -57,8 +62,7 @@ export function nodeColor(node: NodeData, mode: GraphColorMode, dark: boolean) {
     if (node.node.mastery === "understood") return dark ? "#60a5fa" : "#2563eb";
     return dark ? "#fbbf24" : "#b67517";
   }
-  const palette = dark ? DARK : LIGHT;
-  return palette[(mode === "domain" ? node.domainIndex : node.clusterId) % palette.length]!;
+  return groupColor(mode === "domain" ? node.domainIndex : node.clusterId, dark);
 }
 
 function normalizeTitleKey(value: string): string {
@@ -200,7 +204,7 @@ export function buildKnowledgeGraphAnalysis(input: {
     forceAtlas2.assign(graph, {
       iterations: graph.order > 80 ? 120 : 65,
       getEdgeWeight: (_key, _attrs, from, to) =>
-        !groupLargeGraphs || communities[from] === communities[to] ? 1 : 0.16,
+        !groupLargeGraphs || communities[from] === communities[to] ? 1 : 0.35,
       settings: {
         gravity: groupLargeGraphs ? 0.08 : 1.2,
         scalingRatio: 6,
@@ -218,14 +222,28 @@ export function buildKnowledgeGraphAnalysis(input: {
   return { graph, orphanNodeIds };
 }
 
-export function localLayers(graph: KnowledgeGraph, root: string, depth: number) {
+export type Direction = "both" | "incoming" | "outgoing";
+
+function follows(link: Link, id: string, direction: Direction) {
+  return (
+    direction === "both" || link.mutual || (direction === "incoming" ? link.to : link.from) === id
+  );
+}
+
+export function localLayers(
+  graph: KnowledgeGraph,
+  root: string,
+  depth: number,
+  direction: Direction = "both",
+) {
   const visited = new Set([root]);
   const layers: string[][] = [[root]];
   for (let step = 0; step < depth; step++) {
     const next: string[] = [];
     for (const id of layers[step]!) {
       graph.forEachNeighbor(id, (neighbor) => {
-        if (visited.has(neighbor)) return;
+        if (visited.has(neighbor) || !follows(graph.getEdgeAttributes(id, neighbor), id, direction))
+          return;
         visited.add(neighbor);
         next.push(neighbor);
       });
@@ -234,4 +252,106 @@ export function localLayers(graph: KnowledgeGraph, root: string, depth: number) 
     layers.push(next);
   }
   return layers;
+}
+
+export function localLayout(
+  graph: KnowledgeGraph,
+  root: string,
+  depth: number,
+  direction: Direction = "both",
+) {
+  const layers = localLayers(graph, root, depth, direction);
+  const levels = new Map(layers.flatMap((ids, i) => ids.map((id) => [id, i] as const)));
+  const links: Link[] = [];
+  const paths: Link[] = [];
+  graph.forEachEdge((_, link) => {
+    const from = levels.get(link.from),
+      to = levels.get(link.to);
+    if (from === undefined || to === undefined) return;
+    links.push(link);
+    if (Math.abs(from - to) === 1 && follows(link, from < to ? link.from : link.to, direction))
+      paths.push(link);
+  });
+  return { points: localPositions(graph, root, layers, links), paths, links };
+}
+
+// Shorter chords cross fewer spokes. Bound the swap pass to small one-hop neighborhoods.
+function shortenChords(root: string, near: { id: string }[], links: Link[]) {
+  if (near.length < 4 || near.length > 48 || links.length === near.length) return;
+  const chords = links.filter((e) => e.from !== root && e.to !== root);
+  const cost = () => {
+    const order = new Map(near.map((p, i) => [p.id, i]));
+    let sum = 0;
+    for (const { from, to } of chords) {
+      const distance = Math.abs(order.get(from)! - order.get(to)!);
+      sum += Math.min(distance, near.length - distance);
+    }
+    return sum;
+  };
+  let best = cost();
+  for (let i = 0; i < near.length; i++) {
+    for (let j = i + 1; j < near.length; j++) {
+      const a = near[i]!,
+        b = near[j]!;
+      [near[i], near[j]] = [b, a];
+      const next = cost();
+      if (next < best) best = next;
+      else [near[i], near[j]] = [a, b];
+    }
+  }
+}
+
+function localPositions(graph: KnowledgeGraph, root: string, layers: string[][], links: Link[]) {
+  const origin = { id: root, x: 0, y: 0 };
+  const center = graph.getNodeAttributes(root);
+  if (layers.length < 3) {
+    const near = (layers[1] ?? [])
+      .map((id) => {
+        const { x, y } = graph.getNodeAttributes(id);
+        return {
+          id,
+          angle: Math.atan2(y - center.y, x - center.x),
+          dist: Math.hypot(x - center.x, y - center.y),
+        };
+      })
+      .sort((a, b) => a.angle - b.angle);
+    shortenChords(root, near, links);
+    const max = Math.max(1, ...near.map((p) => p.dist));
+    return [
+      origin,
+      ...near.map(({ id, dist }, i) => {
+        const angle = near.length === 1 ? 0.3 : (2 * Math.PI * (i + 0.38)) / near.length - Math.PI;
+        const radius = 0.48 + 0.47 * Math.sqrt(dist / max);
+        return { id, x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+      }),
+    ];
+  }
+  // Keep the note pinned and solve just the visible links, without moving the global graph.
+  const local = new UndirectedGraph<Point & { fixed: boolean }>();
+  const ids = layers.flat();
+  for (const id of ids) {
+    const { x, y } = graph.getNodeAttributes(id);
+    local.addNode(id, { x: x - center.x, y: y - center.y, fixed: id === root });
+  }
+  for (const { from, to } of links) local.addEdge(from, to);
+  forceAtlas2.assign(local, {
+    iterations: 65,
+    settings: {
+      gravity: 0.1,
+      scalingRatio: 6,
+      strongGravityMode: true,
+      barnesHutOptimize: ids.length > 120,
+    },
+  });
+  const extent = (axis: "x" | "y") =>
+    Math.max(1, ...ids.map((id) => Math.abs(local.getNodeAttribute(id, axis))));
+  const width = extent("x"),
+    height = extent("y");
+  return ids.map((id) => {
+    const x = local.getNodeAttribute(id, "x") / width;
+    const y = local.getNodeAttribute(id, "y") / height;
+    const distance = Math.hypot(x, y);
+    const scale = distance ? Math.pow(Math.min(1, distance), 0.76) / distance : 1;
+    return { id, x: x * scale, y: y * scale };
+  });
 }

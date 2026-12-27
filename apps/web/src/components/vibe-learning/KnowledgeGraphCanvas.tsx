@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import type { VibeLearningKnowledgeEdge, VibeLearningKnowledgeNode } from "@t3tools/contracts";
-import { ExpandIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { ExpandIcon, Maximize2Icon, Minimize2Icon, MinusIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "~/components/ui/tooltip";
 import { Button } from "~/components/ui/button";
@@ -12,18 +12,32 @@ import {
   GraphDisplay,
   GraphFinder,
   LocalGraphControls,
+  TypeLegend,
 } from "./KnowledgeGraphControls";
 import {
   buildKnowledgeGraphAnalysis,
+  groupColor,
+  localLayout,
   nodeColor,
+  type Direction,
   type KnowledgeGraph,
 } from "./knowledgeGraphLayout";
-import { graphLabels, graphScene, type GraphPoint } from "./knowledgeGraphView";
+import { graphLabels, graphScene, type GraphPoint, type GraphSize } from "./knowledgeGraphView";
 import { projectToScreen, useGraphNavigation } from "./useGraphNavigation";
 
 interface Selection {
   readonly selectedNodeId: string | null;
   readonly onSelectNode: (id: string | null) => void;
+  readonly noteTypes?: Readonly<Record<string, string>> | undefined;
+}
+
+function useGraphAnalysis(
+  nodes: readonly VibeLearningKnowledgeNode[],
+  edges: readonly VibeLearningKnowledgeEdge[],
+) {
+  const [seed, setSeed] = useState(0);
+  const { graph, orphanNodeIds } = buildKnowledgeGraphAnalysis({ nodes, edges, layoutSeed: seed });
+  return { graph, orphanCount: orphanNodeIds.length, shuffle: () => setSeed((n) => n + 1) };
 }
 
 export function KnowledgeGraphCanvas(
@@ -34,8 +48,8 @@ export function KnowledgeGraphCanvas(
 ) {
   const uiText = useUiText();
   const [preferences, setPreferences] = useState(defaults);
-  const [seed, setSeed] = useState(0);
   const { nodes, edges } = props;
+  const { graph, orphanCount, shuffle } = useGraphAnalysis(nodes, edges);
   if (!nodes.length) {
     return (
       <div className="flex h-full min-h-80 items-center justify-center rounded-xl border border-dashed border-border/70 bg-card/30 p-6 text-center text-sm text-muted-foreground">
@@ -45,17 +59,17 @@ export function KnowledgeGraphCanvas(
       </div>
     );
   }
-  const { graph, orphanNodeIds } = buildKnowledgeGraphAnalysis({ nodes, edges, layoutSeed: seed });
   return (
     <GraphSurface
       graph={graph}
       preferences={preferences}
       setPreferences={setPreferences}
       key={graph.nodes().join("\0")}
-      orphanCount={orphanNodeIds.length}
+      orphanCount={orphanCount}
+      noteTypes={props.noteTypes}
       selectedNodeId={props.selectedNodeId}
       onSelectNode={props.onSelectNode}
-      shuffle={() => setSeed((n) => n + 1)}
+      shuffle={shuffle}
     />
   );
 }
@@ -73,6 +87,27 @@ function textMeasurer() {
   };
 }
 
+// Isolate the layout from the per-pointer camera and hover state for React Compiler.
+function useLocalGraph(graph: KnowledgeGraph, root: string | null) {
+  const [depth, setDepth] = useState(1);
+  const [direction, setDirection] = useState<Direction>("both");
+  const layout = root ? localLayout(graph, root, depth, direction) : null;
+  return { layout, depth, setDepth, direction, setDirection };
+}
+
+function useGraphScene(
+  graph: KnowledgeGraph,
+  size: GraphSize,
+  local: ReturnType<typeof localLayout> | null,
+  nodeSize: number,
+  orphans: boolean,
+) {
+  const [allLinks, setAllLinks] = useState(false);
+  const [measure] = useState(textMeasurer);
+  const scene = graphScene(graph, size, { local, allLinks, orphans, nodeSize, measure });
+  return { scene, measure, allLinks, setAllLinks };
+}
+
 function arrow(from: GraphPoint, to: GraphPoint) {
   const dx = to.x - from.x,
     dy = to.y - from.y;
@@ -87,6 +122,7 @@ function arrow(from: GraphPoint, to: GraphPoint) {
 
 function GraphSurface({
   graph,
+  noteTypes,
   selectedNodeId,
   onSelectNode,
   shuffle,
@@ -103,9 +139,9 @@ function GraphSurface({
   const gt = useGT();
   const uiText = useUiText();
   const dark = useTheme().resolvedTheme === "dark";
-  const [depth, setDepth] = useState(1);
+  const [expanded, setExpanded] = useState(false);
+  const expandLabel = expanded ? gt("Restore panel size") : gt("Maximize panel");
   const [localRoot, setLocalRoot] = useState<string | null>(null);
-  const [measure] = useState(textMeasurer);
   const selected = selectedNodeId && graph.hasNode(selectedNodeId) ? selectedNodeId : null;
   const root = localRoot && graph.hasNode(localRoot) ? localRoot : null;
   const local = !!root;
@@ -119,12 +155,26 @@ function GraphSurface({
   }
   const { size, camera } = nav;
   const { nodeSize, orphans } = preferences;
-  const scene = graphScene(graph, size, { depth, root, orphans, nodeSize });
+  const { layout, depth, setDepth, direction, setDirection } = useLocalGraph(graph, root);
+  const { scene, measure, allLinks, setAllLinks } = useGraphScene(
+    graph,
+    size,
+    layout,
+    nodeSize,
+    orphans,
+  );
   const points = scene.points.map(nav.project).map((p) => projectToScreen(p, camera));
   const byId = new Map(points.map((p) => [p.id, p]));
   const focus =
     nav.hover ?? (selected && byId.has(selected) && (!local || depth === 1) ? selected : null);
-  const near = new Set(focus ? graph.neighbors(focus) : []);
+  const caption = focus ?? root;
+  const near = new Set<string>();
+  if (caption) {
+    for (const e of scene.links) {
+      if (e.from === caption) near.add(e.to);
+      if (e.to === caption) near.add(e.from);
+    }
+  }
   const title = (id: string) => graph.getNodeAttribute(id, "node").title;
   const labels = graphLabels(
     points,
@@ -136,8 +186,19 @@ function GraphSurface({
     title,
     measure,
   );
-  const caption = focus ?? root;
+  const count = gt("{nodes} nodes · {links} connections", {
+    nodes: points.length,
+    links: scene.links.length,
+  });
   const accent = dark ? "#b3a0f6" : "#7352cb";
+  const legend =
+    noteTypes && preferences.mode === "domain"
+      ? Object.entries(noteTypes).map(([type, label], i) => ({
+          type,
+          label,
+          color: groupColor(i, dark),
+        }))
+      : [];
   const strong: string[] = [],
     weak: string[] = [],
     bridges: string[] = [];
@@ -156,29 +217,47 @@ function GraphSurface({
   const crowded = points.length > 75;
   const lineSize = preferences.lines * (crowded ? 0.83 : 1.2);
   return (
-    <div className="@container/map relative flex h-full min-h-52 w-full flex-col overflow-hidden rounded-xl border border-border/70 bg-background">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-1 px-2">
+    <div
+      className="@container/map relative flex h-full min-h-52 w-full flex-col overflow-hidden rounded-xl border border-border/60 bg-(--map-bg) [--map-bg:color-mix(in_srgb,var(--background),var(--foreground)_2%)] dark:[--map-bg:color-mix(in_srgb,var(--background),var(--foreground)_8%)]"
+      data-graph-expanded={expanded || undefined}
+      onKeyDownCapture={(e) => {
+        if (expanded && e.key === "Escape" && e.currentTarget.contains(e.target as Node)) {
+          e.preventDefault();
+          e.stopPropagation();
+          setExpanded(false);
+        }
+      }}
+    >
+      <div className="flex h-10 shrink-0 items-center justify-between gap-1 px-2">
         <div className="flex min-w-0 items-center gap-1">
           <GraphFinder
             graph={graph}
-            points={scene.points}
-            onFind={(p) => {
+            includeOrphans={orphans || !graph.size}
+            onFind={(id) => {
               if (local) {
                 nav.reset();
-                setLocalRoot(p.id);
-                onSelectNode(p.id);
+                setLocalRoot(id);
+                onSelectNode(id);
                 return;
               }
               const neighborhood = scene.points.filter(
-                (n) => n.id === p.id || graph.areNeighbors(p.id, n.id),
+                (n) => n.id === id || graph.areNeighbors(id, n.id),
               );
               nav.frame(neighborhood.map(nav.project));
-              onSelectNode(p.id);
+              onSelectNode(id);
             }}
           />
           {local || selected ? (
             <LocalGraphControls
-              local={local}
+              graph={graph}
+              root={root}
+              direction={direction}
+              onDirection={(value) => {
+                nav.reset();
+                setDirection(value);
+              }}
+              allLinks={allLinks}
+              onAllLinks={setAllLinks}
               depth={depth}
               onDepth={(n) => {
                 nav.reset();
@@ -192,22 +271,41 @@ function GraphSurface({
             />
           ) : null}
         </div>
-        <GraphDisplay
-          value={preferences}
-          onChange={(v) => {
-            if (preferences.orphans !== v.orphans) {
+        <div className="flex shrink-0 items-center gap-0.5">
+          {legend.length > 0 && (
+            <div className="mr-3 hidden items-center gap-3 text-xs text-muted-foreground @min-[64rem]/map:flex">
+              <TypeLegend items={legend} />
+            </div>
+          )}
+          <GraphDisplay
+            wiki={!!noteTypes}
+            legend={legend}
+            value={preferences}
+            onChange={(v) => {
+              if (preferences.orphans !== v.orphans) {
+                nav.reset();
+                if (!v.orphans && selected && !graph.degree(selected)) onSelectNode(null);
+              }
+              setPreferences(v);
+            }}
+            shuffle={() => {
               nav.reset();
-              if (!v.orphans && selected && !graph.degree(selected)) onSelectNode(null);
-            }
-            setPreferences(v);
-          }}
-          shuffle={() => {
-            nav.reset();
-            shuffle();
-          }}
-          orphanCount={local ? 0 : orphanCount}
-          canHide={graph.size > 0}
-        />
+              shuffle();
+            }}
+            orphanCount={local ? 0 : orphanCount}
+            canHide={graph.size > 0}
+          />
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost-muted"
+            title={expandLabel}
+            aria-label={expandLabel}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+          </Button>
+        </div>
       </div>
       <svg
         {...nav.bind}
@@ -225,13 +323,13 @@ function GraphSurface({
           <path
             d={bridges.join("")}
             stroke="var(--muted-foreground)"
-            strokeOpacity={focus ? 0.052 : crowded ? 0.115 : 0.42}
+            strokeOpacity={focus ? 0.06 : crowded ? 0.16 : 0.42}
             strokeWidth={lineSize}
           />
           <path
             d={weak.join("")}
             stroke="var(--muted-foreground)"
-            strokeOpacity={focus ? 0.075 : crowded ? 0.35 : 0.42}
+            strokeOpacity={focus ? 0.09 : crowded ? 0.31 : 0.42}
             strokeWidth={lineSize}
           />
           <path
@@ -243,12 +341,14 @@ function GraphSurface({
         </g>
         {points.map((p) => {
           const primary = p.id === focus;
-          const active = primary || near.has(p.id);
+          const active = primary || (focus && near.has(p.id));
           const ring = p.id === selected || p.id === root;
+          const attrs = graph.getNodeAttributes(p.id);
           const fill =
             primary || ring
               ? accent
-              : nodeColor(graph.getNodeAttributes(p.id), preferences.mode, dark);
+              : (legend.find((entry) => entry.type === attrs.node.domain)?.color ??
+                nodeColor(attrs, preferences.mode, dark));
           return (
             <g
               key={p.id}
@@ -266,19 +366,19 @@ function GraphSurface({
                     ? "var(--foreground)"
                     : fill
                 }
-                stroke="var(--background)"
+                stroke="var(--map-bg)"
                 strokeWidth={1}
               />
             </g>
           );
         })}
         <g
-          pointerEvents="none"
+          className="cursor-pointer"
           textAnchor="middle"
           dominantBaseline="central"
           fontSize="12"
           fontWeight="400"
-          stroke="var(--background)"
+          stroke="var(--map-bg)"
           strokeWidth={4}
           strokeLinejoin="round"
           paintOrder="stroke"
@@ -286,10 +386,12 @@ function GraphSurface({
           {labels.map((l) => (
             <text
               key={l.id}
+              data-graph-label={l.id}
+              pointerEvents="bounding-box"
               x={l.x}
               y={l.y}
               fill={l.id === focus ? accent : "var(--foreground)"}
-              fillOpacity={focus || !crowded ? 1 : 0.84}
+              fillOpacity={focus || !crowded ? 1 : 0.88}
             >
               {l.text}
             </text>
@@ -297,27 +399,19 @@ function GraphSurface({
         </g>
       </svg>
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-3 text-xs text-muted-foreground">
-        <div className="flex min-w-0 items-center gap-2 tabular-nums">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 tabular-nums">
           {caption ? (
-            <>
+            <div className="flex min-w-0 items-center gap-2">
               <Tooltip>
                 <TooltipTrigger render={<span className="truncate font-medium text-foreground" />}>
                   {title(caption)}
                 </TooltipTrigger>
                 <TooltipPopup>{title(caption)}</TooltipPopup>
               </Tooltip>
-              <span className="shrink-0">
-                {gt("{count} neighbors", { count: graph.degree(caption) })}
-              </span>
-            </>
-          ) : (
-            <span className="truncate">
-              {gt("{nodes} nodes · {links} connections", {
-                nodes: points.length,
-                links: scene.links.length,
-              })}
-            </span>
-          )}
+              <span className="shrink-0">{gt("{count} neighbors", { count: near.size })}</span>
+            </div>
+          ) : null}
+          {local || !caption ? <span className="truncate">{count}</span> : null}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           <Button

@@ -2,7 +2,12 @@ import type { VibeLearningKnowledgeEdge, VibeLearningKnowledgeNode } from "@t3to
 import { graphScene, graphLabels, zoomAt } from "./knowledgeGraphView.ts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildKnowledgeGraphAnalysis, localLayers, nodeColor } from "./knowledgeGraphLayout.ts";
+import {
+  buildKnowledgeGraphAnalysis,
+  localLayers,
+  localLayout,
+  nodeColor,
+} from "./knowledgeGraphLayout.ts";
 
 const makeNode = (
   id: string,
@@ -65,11 +70,13 @@ describe("buildKnowledgeGraphAnalysis", () => {
       connected.graph.getNodeAttribute("a", "x"),
     );
     expect(analysis.graph.getEdgeAttributes("a", "b").mutual).toBe(true);
+    expect(localLayers(analysis.graph, "a", 1, "incoming")).toEqual([["a"], ["b"]]);
+    expect(localLayers(analysis.graph, "a", 1, "outgoing")).toEqual([["a"], ["b"]]);
     expect(analysis.graph.getNodeAttribute("a", "incoming")).toBe(1);
     const { points } = graphScene(
       analysis.graph,
       { width: 500, height: 360 },
-      { root: null, depth: 1, orphans: false, nodeSize: 1 },
+      { local: null, orphans: false, nodeSize: 1, measure: (s) => s.length * 10 },
     );
     expect(points.map((p) => p.id)).toEqual(["a", "b"]);
     expect(
@@ -91,12 +98,21 @@ describe("buildKnowledgeGraphAnalysis", () => {
     expect(localLayers(graph, "a", 1)).toEqual([["a"], ["b"]]);
     const layers = localLayers(graph, "a", 3);
     expect(layers.map((ids) => ids.toSorted())).toEqual([["a"], ["b"], ["c", "d"], ["e"]]);
-    const view = graphScene(
-      graph,
-      { width: 520, height: 400 },
-      { root: "a", depth: 2, orphans: true, nodeSize: 1 },
-    );
-    expect(view.links).toHaveLength(4);
+    expect(localLayers(graph, "a", 3, "outgoing")).toEqual([["a"], ["b"], ["d"], ["e"]]);
+    expect(localLayers(graph, "a", 3, "incoming")).toEqual([["a"]]);
+    const size = { width: 520, height: 400 };
+    const options = {
+      local: localLayout(graph, "a", 2),
+      orphans: true,
+      nodeSize: 1,
+      measure: (s: string) => s.length * 10,
+    };
+    const view = graphScene(graph, size, options);
+    expect(view.links).toHaveLength(3);
+    expect(view.links.some((link) => link.from === "c" && link.to === "d")).toBe(false);
+    const all = graphScene(graph, size, { ...options, allLinks: true });
+    expect(all.links).toHaveLength(4);
+    expect(all.points).toEqual(view.points);
     expect(view.points.find((n) => n.id === "a")).toMatchObject({ x: 0, y: 0 });
   });
 });

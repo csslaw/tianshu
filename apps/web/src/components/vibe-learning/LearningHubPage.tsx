@@ -6,6 +6,7 @@ import type {
   VibeLearningKnowledgeNode,
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
 import {
   ActivityIcon,
   ArrowRightIcon,
@@ -31,6 +32,7 @@ import { SidebarInset } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { useUiText } from "~/i18n/useUiText";
 import { cn } from "~/lib/utils";
 import { resolveAppModelSelectionState } from "~/modelSelection";
@@ -108,25 +110,33 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
     settings.vibeLearningModelSelection ??
     resolveAppModelSelectionState(settings, targets.providers);
 
-  const [tab, setTab] = useState<HubTab>("graph");
+  const storageKey = `t3code:learning:wiki:${environmentId}`;
+  const tab =
+    search.view ??
+    (search.node || !readLocalStorageValue(storageKey, false, Schema.Boolean) ? "graph" : "memory");
+  function setTab(view: HubTab) {
+    if (view === "graph" || view === "memory") {
+      writeLocalStorageValue(storageKey, view === "memory", false, Schema.Boolean);
+    }
+    void navigate({
+      to: "/learning",
+      search: { view, ...(search.node && view !== "memory" ? { node: search.node } : {}) },
+      replace: true,
+    });
+  }
   const [query, setQuery] = useState("");
   const [domainFilter, setDomainFilter] = useState<string>("all");
   const [masteryFilter, setMasteryFilter] = useState<string>("all");
-  const [selectedNodeIdOverride, setSelectedNodeIdOverride] = useState<string | null | undefined>(
-    undefined,
-  );
   const [teachBackNode, setTeachBackNode] = useState<VibeLearningKnowledgeNode | null>(null);
   const [teachBackInput, setTeachBackInput] = useState("");
   const [teachBackSessionId, setTeachBackSessionId] = useState<string | null>(null);
 
-  const selectedNodeId =
-    selectedNodeIdOverride !== undefined ? selectedNodeIdOverride : (search.node ?? null);
+  const selectedNodeId = search.node ?? null;
 
   const selectNode = (nodeId: string | null) => {
-    setSelectedNodeIdOverride(nodeId);
     void navigate({
       to: "/learning",
-      search: nodeId ? { node: nodeId } : {},
+      search: nodeId ? { view: tab, node: nodeId } : { view: tab },
       replace: true,
     });
   };
@@ -295,57 +305,63 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
   };
 
   return (
-    <SidebarInset className="flex h-full min-h-0 flex-col">
+    <SidebarInset className="group/learning-hub flex h-full min-h-0 flex-col">
       <WorkspacePageHeader>
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <GraduationCapIcon className="size-4 shrink-0 text-primary" />
+          <NetworkIcon className="size-4 shrink-0 text-primary" />
           <h1 className="truncate text-sm font-semibold text-foreground">
             {uiText("Knowledge Graph")}
           </h1>
-          <span className="hidden truncate text-xs text-muted-foreground sm:inline">
-            {uiText("{nodes} concepts · {edges} links · {mastered} Feynman mastered", {
-              nodes: nodes.length,
-              edges: edges.length,
-              mastered: masteredCount,
-            })}
-          </span>
+          {tab === "memory" ? (
+            <span className="truncate text-xs text-muted-foreground">{uiText("Wiki Memory")}</span>
+          ) : (
+            <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+              {uiText("{nodes} concepts · {edges} links · {mastered} Feynman mastered", {
+                nodes: nodes.length,
+                edges: edges.length,
+                mastered: masteredCount,
+              })}
+            </span>
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {unsavedCompletedCount > 0 ? (
-            <Button type="button" size="xs" variant="outline" onClick={handleExtractHistory}>
-              <Wand2Icon className="size-3.5" />
-              {uiText("Extract {count} history", { count: unsavedCompletedCount })}
+        {tab !== "memory" && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {unsavedCompletedCount > 0 ? (
+              <Button type="button" size="xs" variant="outline" onClick={handleExtractHistory}>
+                <Wand2Icon className="size-3.5" />
+                {uiText("Extract {count} history", { count: unsavedCompletedCount })}
+              </Button>
+            ) : null}
+            {unmasteredNodes.length > 0 ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => openTeachBackForNode(unmasteredNodes[0]!)}
+              >
+                <RepeatIcon className="size-3.5" />
+                {uiText("Weak-spot check ({count})", { count: unmasteredNodes.length })}
+              </Button>
+            ) : null}
+            <Button type="button" size="xs" variant="outline" onClick={handleSyncMarkdown}>
+              <FolderSyncIcon className="size-3.5" />
+              {uiText("Sync Markdown")}
             </Button>
-          ) : null}
-          {unmasteredNodes.length > 0 ? (
             <Button
               type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => openTeachBackForNode(unmasteredNodes[0]!)}
+              size="icon-xs"
+              variant="ghost"
+              aria-label={uiText("Vibe Learning settings")}
+              onClick={() => void navigate({ to: "/settings/threads" })}
             >
-              <RepeatIcon className="size-3.5" />
-              {uiText("Weak-spot check ({count})", { count: unmasteredNodes.length })}
+              <Settings2Icon className="size-3.5" />
             </Button>
-          ) : null}
-          <Button type="button" size="xs" variant="outline" onClick={handleSyncMarkdown}>
-            <FolderSyncIcon className="size-3.5" />
-            {uiText("Sync Markdown")}
-          </Button>
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={uiText("Vibe Learning settings")}
-            onClick={() => void navigate({ to: "/settings/threads" })}
-          >
-            <Settings2Icon className="size-3.5" />
-          </Button>
-        </div>
+          </div>
+        )}
       </WorkspacePageHeader>
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2.5">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-1.5 group-has-data-[graph-expanded]/learning-hub:hidden">
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
           <Button
             type="button"
             size="sm"
@@ -426,7 +442,7 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
         )}
       </div>
 
-      {teachBackNode ? (
+      {teachBackNode && tab !== "memory" ? (
         <div className="border-b border-border/75 bg-muted/30 px-4 py-3 text-xs">
           <div className="mx-auto flex max-w-4xl flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
@@ -491,16 +507,16 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
       {tab === "memory" ? (
         <WikiMemoryWorkspace environmentId={environmentId} />
       ) : (
-        <div className="@container/learning min-h-0 flex-1 overflow-hidden p-4">
+        <div className="@container/learning min-h-0 flex-1 overflow-hidden p-2">
           <div
             className={cn(
-              "grid h-full min-h-0 gap-4",
+              "grid h-full min-h-0 gap-2 has-data-[graph-expanded]:block has-data-[graph-expanded]:[&>:not(:first-child)]:hidden",
               selectedNode
                 ? "grid-cols-1 grid-rows-2 @min-[49rem]/learning:grid-cols-[minmax(0,1fr)_380px] @min-[49rem]/learning:grid-rows-1"
                 : "grid-cols-1",
             )}
           >
-            <div className="min-h-0 overflow-y-auto scrollbar-gutter-both">
+            <div className="min-h-0 overflow-y-auto has-data-[graph-expanded]:h-full">
               {tab === "graph" ? (
                 <div className="h-full min-h-52">
                   <KnowledgeGraphCanvas

@@ -584,7 +584,7 @@ export function VibeLearningPanel(props: {
                   size="xs"
                   variant="ghost"
                   data-vl-open-hub=""
-                  onClick={() => void navigate({ to: "/learning" })}
+                  onClick={() => void navigate({ to: "/learning", search: { view: "graph" } })}
                 >
                   <NetworkIcon className="size-3" />
                   <ExternalLinkIcon className="size-2.5" />

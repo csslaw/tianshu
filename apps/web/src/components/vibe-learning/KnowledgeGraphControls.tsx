@@ -1,13 +1,19 @@
 import { useGT } from "gt-react";
-import { ArrowLeftIcon, FocusIcon, RotateCcwIcon, SearchIcon, Settings2Icon } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowLeftIcon,
+  FocusIcon,
+  ListFilterIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  Settings2Icon,
+} from "lucide-react";
+import { useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Switch } from "~/components/ui/switch";
 import { useUiText } from "~/i18n/useUiText";
-import { type GraphColorMode, type KnowledgeGraph } from "./knowledgeGraphLayout";
-import type { GraphPoint } from "./knowledgeGraphView";
+import type { Direction, GraphColorMode, KnowledgeGraph } from "./knowledgeGraphLayout";
 
 export interface GraphPreferences {
   readonly mode: GraphColorMode;
@@ -27,7 +33,20 @@ export const defaults: GraphPreferences = {
   arrows: false,
 };
 
+type Legend = readonly { readonly type: string; readonly label: string; readonly color: string }[];
+
+export function TypeLegend({ items }: { readonly items: Legend }) {
+  return items.map(({ type, label, color }) => (
+    <span key={type} className="inline-flex items-center gap-1.5">
+      <span className="size-2 rounded-full" style={{ backgroundColor: color }} />
+      {label}
+    </span>
+  ));
+}
+
 export function GraphDisplay(props: {
+  readonly wiki: boolean;
+  readonly legend: Legend;
   readonly value: GraphPreferences;
   readonly onChange: (preferences: GraphPreferences) => void;
   readonly shuffle: () => void;
@@ -40,7 +59,7 @@ export function GraphDisplay(props: {
   const change = (patch: Partial<GraphPreferences>) => props.onChange({ ...v, ...patch });
   const modes = [
     ["plain", gt("Monochrome")],
-    ["domain", uiText("Color: Domain")],
+    ["domain", props.wiki ? gt("By type") : uiText("Color: Domain")],
     ["cluster", uiText("Color: Community")],
     ["mastery", uiText("Color: Mastery")],
   ] as const;
@@ -79,13 +98,20 @@ export function GraphDisplay(props: {
               value={v.mode}
               onChange={(e) => change({ mode: e.currentTarget.value as GraphColorMode })}
             >
-              {modes.map(([mode, text]) => (
-                <option key={mode} value={mode}>
-                  {text}
-                </option>
-              ))}
+              {modes
+                .filter(([mode]) => !props.wiki || mode !== "mastery")
+                .map(([mode, text]) => (
+                  <option key={mode} value={mode}>
+                    {text}
+                  </option>
+                ))}
             </select>
           </label>
+          {props.legend.length > 0 && (
+            <div className="grid grid-cols-2 gap-2 text-muted-foreground">
+              <TypeLegend items={props.legend} />
+            </div>
+          )}
           <label className="flex items-center justify-between gap-2">
             {gt("Show arrows")}
             <Switch size="sm" checked={v.arrows} onCheckedChange={(arrows) => change({ arrows })} />
@@ -137,24 +163,33 @@ export function GraphDisplay(props: {
 
 export function GraphFinder(props: {
   readonly graph: KnowledgeGraph;
-  readonly points: readonly GraphPoint[];
-  readonly onFind: (node: GraphPoint) => void;
+  readonly includeOrphans: boolean;
+  readonly onFind: (id: string) => void;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const value = query.trim().toLowerCase();
   const matches = open
-    ? props.points.filter((p) => {
-        if (!value) return true;
-        const { node } = props.graph.getNodeAttributes(p.id);
-        return [node.title, node.id, ...node.aliases].some((t) => t.toLowerCase().includes(value));
-      })
+    ? props.graph
+        .nodes()
+        .flatMap((id) => {
+          const node = props.graph.getNodeAttribute(id, "node");
+          const degree = props.graph.degree(id);
+          if (!props.includeOrphans && !degree) return [];
+          const fields = [node.title, id, ...node.aliases].map((s) => s.toLowerCase());
+          const rank = fields.includes(value) ? 0 : fields.some((s) => s.startsWith(value)) ? 1 : 2;
+          if (rank === 2 && !fields.some((s) => s.includes(value))) return [];
+          return [{ id, title: node.title, degree, rank }];
+        })
+        .sort((a, b) => a.rank - b.rank || b.degree - a.degree)
     : [];
-  function find(point: GraphPoint) {
+  function find(id: string) {
     setOpen(false);
     setQuery("");
-    props.onFind(point);
+    props.onFind(id);
   }
   return (
     <Popover
@@ -172,9 +207,21 @@ export function GraphFinder(props: {
         <SearchIcon />
         <span className="hidden @min-[26rem]/map:inline">{gt("Find a node")}</span>
       </PopoverTrigger>
-      <PopoverPopup align="start" width="sm" padding="compact">
-        <div className="space-y-1 px-2">
+      <PopoverPopup align="start" width="md" padding="compact">
+        <div
+          className="space-y-1 px-2"
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || !list.current || !matches.length) return;
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            e.preventDefault();
+            const buttons = Array.from(list.current.querySelectorAll("button"));
+            const i = buttons.findIndex((b) => b === e.target);
+            const next = e.key === "ArrowDown" ? i + 1 : i < 0 ? buttons.length - 1 : i - 1;
+            (buttons[next] ?? input.current)?.focus();
+          }}
+        >
           <Input
+            ref={input}
             aria-label={gt("Find a node")}
             placeholder={gt("Find a node")}
             value={query}
@@ -182,11 +229,11 @@ export function GraphFinder(props: {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing && matches[0]) {
                 e.preventDefault();
-                find(matches[0]);
+                find(matches[0].id);
               }
             }}
           />
-          <div className="max-h-64 overflow-y-auto">
+          <div ref={list} className="max-h-64 overflow-y-auto">
             {matches.length === 0 && (
               <p className="p-3 text-sm text-muted-foreground">{gt("No matching nodes.")}</p>
             )}
@@ -195,9 +242,9 @@ export function GraphFinder(props: {
                 key={p.id}
                 type="button"
                 className="flex w-full items-center justify-between gap-3 rounded px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:bg-accent"
-                onClick={() => find(p)}
+                onClick={() => find(p.id)}
               >
-                <span className="truncate">{props.graph.getNodeAttribute(p.id, "node").title}</span>
+                <span className="truncate">{p.title}</span>
                 <span className="tabular-nums text-muted-foreground">{p.degree}</span>
               </button>
             ))}
@@ -209,24 +256,46 @@ export function GraphFinder(props: {
 }
 
 export function LocalGraphControls(props: {
-  readonly local: boolean;
+  readonly graph: KnowledgeGraph;
+  readonly root: string | null;
   readonly depth: number;
+  readonly direction: Direction;
+  readonly onDirection: (value: Direction) => void;
+  readonly allLinks: boolean;
+  readonly onAllLinks: (value: boolean) => void;
   readonly onDepth: (value: number) => void;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
-  if (!props.local)
+  const { graph, root } = props;
+  if (!root)
     return (
       <Button variant="ghost" size="xs" type="button" onClick={props.onToggle}>
         <FocusIcon />
         {gt("Local graph")}
       </Button>
     );
+  const labels = {
+    both: gt("Both directions"),
+    incoming: gt("Incoming links"),
+    outgoing: gt("Outgoing links"),
+  };
+  const counts = {
+    both: graph.degree(root),
+    incoming: graph.getNodeAttribute(root, "incoming"),
+    outgoing: graph.filterEdges(root, (_, link) => link.mutual || link.from === root).length,
+  };
   return (
     <>
-      <Button type="button" size="xs" variant="ghost" onClick={props.onToggle}>
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        aria-label={gt("Global graph")}
+        onClick={props.onToggle}
+      >
         <ArrowLeftIcon />
-        {gt("Global graph")}
+        <span className="hidden @min-[22rem]/map:inline">{gt("Global graph")}</span>
       </Button>
       <span className="mx-1 h-3.5 border-l border-border" />
       {[1, 2, 3].map((n) => (
@@ -242,6 +311,43 @@ export function LocalGraphControls(props: {
           {n}
         </Button>
       ))}
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button
+              type="button"
+              size="xs"
+              variant={props.direction === "both" && !props.allLinks ? "ghost-muted" : "secondary"}
+              aria-label={gt("Link direction")}
+              title={gt("Link direction")}
+            />
+          }
+        >
+          <ListFilterIcon />
+          <span className="hidden @min-[36rem]/map:inline">{labels[props.direction]}</span>
+        </PopoverTrigger>
+        <PopoverPopup width="sm" padding="compact" align="start">
+          <div className="space-y-1 px-2 text-xs">
+            <PopoverTitle>{gt("Link direction")}</PopoverTitle>
+            {(["both", "incoming", "outgoing"] as const).map((value) => (
+              <button
+                type="button"
+                key={value}
+                aria-pressed={props.direction === value}
+                onClick={() => props.onDirection(value)}
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-accent aria-pressed:bg-muted aria-pressed:font-medium"
+              >
+                {labels[value]}
+                <span className="text-muted-foreground tabular-nums">{counts[value]}</span>
+              </button>
+            ))}
+            <label className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
+              {gt("Show all links between visible nodes")}
+              <Switch size="sm" checked={props.allLinks} onCheckedChange={props.onAllLinks} />
+            </label>
+          </div>
+        </PopoverPopup>
+      </Popover>
     </>
   );
 }

@@ -187,67 +187,17 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
     staleDocs.length +
     checkSlugs.length;
   const candidates = overview?.candidates ?? [];
+  const noteTypes = {
+    feedback: uiText("Feedback rules"),
+    project: uiText("Projects"),
+    reference: uiText("References"),
+    user: uiText("Personal"),
+  } satisfies Record<Exclude<GraphFilter["docType"], "all">, string>;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="rounded-md bg-muted px-2 py-1 text-foreground tabular-nums">
-            {uiText("{active} active · {superseded} superseded · {archived} archived", {
-              active: health?.activeDocs ?? 0,
-              superseded: health?.supersededDocs ?? 0,
-              archived: health?.archivedDocs ?? 0,
-            })}
-          </span>
-          <span className="rounded-md bg-muted/70 px-2 py-1 text-muted-foreground tabular-nums">
-            {uiText("Hot index: {lines}L · {size}", {
-              lines: health?.memoryMdLines ?? 0,
-              size: formatBytesKb(health?.memoryMdBytes ?? 0),
-            })}
-          </span>
-          <span className="rounded-md bg-muted/70 px-2 py-1 text-muted-foreground tabular-nums">
-            {uiText("{clusters} entity clusters", { clusters: clusters.length })}
-          </span>
-          {danglingLinks.length > 0 || staleDocs.length > 0 ? (
-            <span className="rounded-md border border-warning/40 bg-warning-surface/35 px-2 py-1 text-foreground tabular-nums">
-              {uiText("{dangling} dangling · {stale} stale", {
-                dangling: danglingLinks.length,
-                stale: staleDocs.length,
-              })}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="ml-auto flex items-center gap-1.5">
-          <select
-            aria-label={uiText("Select wiki vault")}
-            value={vault}
-            onChange={(e) => {
-              const nextVault: WikiMemoryVault =
-                e.currentTarget.value === "learning" ? "learning" : "memory";
-              setVault(nextVault);
-              selectNote(null);
-            }}
-            className="rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
-          >
-            <option value="memory">{uiText("Memory vault")}</option>
-            <option value="learning">{uiText("Learning vault")}</option>
-          </select>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            disabled={overviewQuery.isPending}
-            onClick={refreshAll}
-          >
-            <RefreshCwIcon className={cn("size-3.5", overviewQuery.isPending && "animate-spin")} />
-            {uiText("Refresh")}
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-1.5 group-has-data-[graph-expanded]/learning-hub:hidden">
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
           <Button
             type="button"
             size="xs"
@@ -257,7 +207,9 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
             <NetworkIcon className="size-3.5" />
             {uiText("Wiki Graph")}
             <span className="rounded-full bg-muted px-1.5 text-2xs tabular-nums">
-              {filteredNodes.length} / {resultCount}
+              {filteredNodes.length === resultCount
+                ? resultCount
+                : `${filteredNodes.length} / ${resultCount}`}
             </span>
           </Button>
           <Button
@@ -290,49 +242,112 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
           </Button>
         </div>
 
-        <div className="ml-auto flex min-w-52 flex-1 items-center gap-2 sm:max-w-lg">
-          <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          <Input
-            size="sm"
-            value={query}
-            placeholder={uiText("Search wiki slug, title, entity, current state...")}
-            onChange={(e) => setQuery(e.currentTarget.value)}
-          />
+        {subTab === "graph" && (
+          <div className="ml-auto flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:min-w-80 sm:flex-1 sm:max-w-lg">
+            <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <div className="min-w-24 flex-1">
+              <Input
+                size="sm"
+                value={query}
+                placeholder={uiText("Search wiki slug, title, entity, current state...")}
+                onChange={(e) => setQuery(e.currentTarget.value)}
+              />
+            </div>
+            <select
+              aria-label={uiText("Filter status")}
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.currentTarget.value as GraphFilter["status"])}
+              className="min-w-0 max-w-32 rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
+            >
+              <option value="active">{uiText("Current")}</option>
+              <option value="superseded">{uiText("Superseded")}</option>
+              <option value="archived">{uiText("Archived")}</option>
+              <option value="all">{uiText("All status")}</option>
+            </select>
+            <select
+              aria-label={uiText("Filter note type")}
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.currentTarget.value as GraphFilter["docType"])}
+              className="min-w-0 max-w-32 rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
+            >
+              <option value="all">{uiText("All types")}</option>
+              {Object.entries(noteTypes).map(([type, label]) => (
+                <option key={type} value={type}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="flex items-center gap-1.5">
           <select
-            aria-label={uiText("Filter status")}
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.currentTarget.value as GraphFilter["status"])}
+            aria-label={uiText("Select wiki vault")}
+            value={vault}
+            onChange={(e) => {
+              const nextVault: WikiMemoryVault =
+                e.currentTarget.value === "learning" ? "learning" : "memory";
+              setVault(nextVault);
+              selectNote(null);
+            }}
             className="rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
           >
-            <option value="active">{uiText("Active")}</option>
-            <option value="superseded">{uiText("Superseded")}</option>
-            <option value="archived">{uiText("Archived")}</option>
-            <option value="all">{uiText("All status")}</option>
+            <option value="memory">{uiText("Memory vault")}</option>
+            <option value="learning">{uiText("Learning vault")}</option>
           </select>
-          <select
-            aria-label={uiText("Filter note type")}
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.currentTarget.value as GraphFilter["docType"])}
-            className="rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
+          <Button
+            type="button"
+            size="icon-xs"
+            title={uiText("Refresh")}
+            aria-label={uiText("Refresh")}
+            variant="ghost-muted"
+            disabled={overviewQuery.isPending}
+            onClick={refreshAll}
           >
-            <option value="all">{uiText("All types")}</option>
-            <option value="feedback">{uiText("Feedback rules")}</option>
-            <option value="project">{uiText("Projects")}</option>
-            <option value="reference">{uiText("References")}</option>
-          </select>
+            <RefreshCwIcon className={cn("size-3.5", overviewQuery.isPending && "animate-spin")} />
+          </Button>
         </div>
       </div>
+      {subTab !== "graph" && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="rounded-md bg-muted px-2 py-1 text-foreground tabular-nums">
+              {uiText("{active} active · {superseded} superseded · {archived} archived", {
+                active: health?.activeDocs ?? 0,
+                superseded: health?.supersededDocs ?? 0,
+                archived: health?.archivedDocs ?? 0,
+              })}
+            </span>
+            <span className="rounded-md bg-muted/70 px-2 py-1 text-muted-foreground tabular-nums">
+              {uiText("Hot index: {lines}L · {size}", {
+                lines: health?.memoryMdLines ?? 0,
+                size: formatBytesKb(health?.memoryMdBytes ?? 0),
+              })}
+            </span>
+            <span className="rounded-md bg-muted/70 px-2 py-1 text-muted-foreground tabular-nums">
+              {uiText("{clusters} entity clusters", { clusters: clusters.length })}
+            </span>
+            {danglingLinks.length > 0 || staleDocs.length > 0 ? (
+              <span className="rounded-md border border-warning/40 bg-warning-surface/35 px-2 py-1 text-foreground tabular-nums">
+                {uiText("{dangling} dangling · {stale} stale", {
+                  dangling: danglingLinks.length,
+                  stale: staleDocs.length,
+                })}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      )}
 
-      <div className="@container/learning min-h-0 flex-1 overflow-hidden p-4">
+      <div className="@container/learning min-h-0 flex-1 overflow-hidden p-2">
         <div
           className={cn(
-            "grid h-full min-h-0 gap-4",
+            "grid h-full min-h-0 gap-2 has-data-[graph-expanded]:block has-data-[graph-expanded]:[&>:not(:first-child)]:hidden",
             selectedSlug
               ? "grid-cols-1 grid-rows-2 @min-[49rem]/learning:grid-cols-[minmax(0,1fr)_440px] @min-[49rem]/learning:grid-rows-1"
               : "grid-cols-1",
           )}
         >
-          <div className="min-h-0 overflow-y-auto scrollbar-gutter-both">
+          <div className="min-h-0 overflow-y-auto has-data-[graph-expanded]:h-full">
             {subTab === "graph" ? (
               searchAll && search.error ? (
                 <p role="alert" className="p-4 text-sm text-destructive">
@@ -348,6 +363,7 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
                 <div className="h-full min-h-52">
                   <KnowledgeGraphCanvas
                     key={vault}
+                    noteTypes={noteTypes}
                     nodes={graphNodes}
                     edges={graphEdges}
                     selectedNodeId={selectedSlug}

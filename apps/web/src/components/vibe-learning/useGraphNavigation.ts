@@ -51,7 +51,9 @@ export function useGraphNavigation(onPick: (id: string | null) => void, local: b
       if (lastWidth && lastHeight) {
         const sx = width / lastWidth,
           sy = height / lastHeight;
-        setCamera((c) => ({ ...c, x: c.x * sx, y: c.y * sy }));
+        const resize = (c: Camera) => ({ ...c, x: c.x * sx, y: c.y * sy });
+        setCamera(resize);
+        if (saved.current) saved.current.camera = resize(saved.current.camera);
       }
       lastWidth = width;
       lastHeight = height;
@@ -69,14 +71,21 @@ export function useGraphNavigation(onPick: (id: string | null) => void, local: b
     const svg = event.currentTarget;
     if (!pointers.current.size) dragging.current = false;
     const start = { x: event.clientX, y: event.clientY };
-    pointers.current.set(event.pointerId, { ...start, id: nodeTarget(event.target), start });
+    const id =
+      nodeTarget(event.target) ??
+      (event.target instanceof Element ? event.target.getAttribute("data-graph-label") : null);
+    pointers.current.set(event.pointerId, { ...start, id, start });
     svg.setPointerCapture(event.pointerId);
     if (pointers.current.size > 1) dragging.current = true;
   }
   function onPointerMove(event: PointerEvent<SVGSVGElement>) {
     const pointer = pointers.current.get(event.pointerId);
     if (!pointer) {
-      if (!pointers.current.size) setHover(nodeTarget(event.target));
+      if (
+        !pointers.current.size &&
+        !(event.target instanceof Element && event.target.hasAttribute("data-graph-label"))
+      )
+        setHover(nodeTarget(event.target));
       return;
     }
     const { clientX: x, clientY: y } = event;
