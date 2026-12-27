@@ -451,6 +451,21 @@ const claudeUnrelatedChildren = [
   }),
 ];
 
+const agySessionStarted = {
+  type: "emit_inbound",
+  frame: {
+    kind: "response",
+    method: "session/new",
+    result: {
+      sessionId: CLAUDE_ROOT_SESSION,
+      models: {
+        currentModelId: "default",
+        availableModels: [{ modelId: "default", name: "Default" }],
+      },
+    },
+  },
+} as const;
+
 describe("AcpRegistryAdapterV2", () => {
   it.effect.each([
     { commandPath: "/root/.local/bin/agy", offers: 1 },
@@ -483,7 +498,7 @@ describe("AcpRegistryAdapterV2", () => {
             },
           },
           claudeFrames.open[2],
-          claudeFrames.open[3],
+          agySessionStarted,
           claudeFrames.prompt(1)[0],
           {
             type: "emit_inbound",
@@ -550,7 +565,7 @@ describe("AcpRegistryAdapterV2", () => {
               },
             },
             claudeFrames.open[2],
-            claudeFrames.open[3],
+            agySessionStarted,
             claudeFrames.prompt(1)[0],
             {
               type: "emit_inbound",

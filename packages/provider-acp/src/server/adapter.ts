@@ -403,7 +403,7 @@ export interface AcpAdapterV2Flavor {
       turn?: { readonly assistantText: string },
     ) => Effect.Effect<AcpPromptOutcomeFailure | undefined>
   >;
-  /** Reject session starts that return neither configOptions nor models (degraded cold boot). */
+  /** Reject a degraded cold start without any selectable models. */
   readonly requiresModelCatalogOnSessionStart?: boolean;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
@@ -3284,9 +3284,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (kind !== "reasoning") {
             const messageId = providerMessageId(segment.nativeItemId);
             const messageNodeId = kind === "user" ? context.input.rootNodeId : nodeId;
-            if (kind === "assistant") {
-              context.lastAssistantText = text;
-            }
+            if (kind === "assistant" && completed) context.lastAssistantText = text;
             const message: OrchestrationV2ConversationMessage = {
               createdBy: kind === "user" ? "user" : "agent",
               creationSource: "provider",
@@ -8194,12 +8192,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           const model = flavor.resolveModelId?.(modelSelection) ?? modelSelection.model;
           const option = findModelConfigOption(yield* runtime.getConfigOptions);
+          const choices = option && flattenSelectChoices(option.options);
           const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
           if (
             flavor.requiresModelCatalogOnSessionStart === true &&
             flavor.applyModelSelection === undefined &&
-            option === undefined &&
-            models == null
+            !choices?.some((choice) => choice.value.trim().length > 0) &&
+            !models?.availableModels.some((choice) => choice.modelId.trim().length > 0)
           ) {
             yield* Ref.set(runtimeRestartRequired, true);
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -8217,9 +8216,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           )
             return;
           const available =
-            option?.type === "select"
-              ? flattenSelectChoices(option.options).some((choice) => choice.value === model)
-              : models?.availableModels.some((choice) => choice.modelId === model);
+            choices?.some((choice) => choice.value === model) ??
+            models?.availableModels.some((choice) => choice.modelId === model);
           if (available === false) {
             return yield* new AcpModelSelectionError({
               model: modelSelection.model,
@@ -9264,7 +9262,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     result.stopReason === "cancelled"
                       ? undefined
                       : yield* settle.checkPromptOutcome(result, {
-                          assistantText: context.lastAssistantText,
+                          // The final chunks can still be waiting for the next display flush.
+                          assistantText:
+                            context.assistant.current?.text ?? context.lastAssistantText,
                         });
                   const resumeWith = hiddenFailure?.resumeWith;
                   if (

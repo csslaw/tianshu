@@ -137,14 +137,30 @@ NodeTest.describe("agy-acp-skills", { timeout: 20_000 }, () => {
   });
 
   NodeTest.it("rejects a degraded session/load without model catalog", async () => {
-    const [res] = await runScenario(
-      `process.stdin.once("data", () => {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { modes: {} } }) + "\\n");
+    const results = [
+      { modes: {} },
+      { configOptions: [{ id: "effort", type: "select", options: [{ value: "high" }] }] },
+      { configOptions: [{ id: "model", type: "select", options: [] }] },
+      { models: { currentModelId: "default", availableModels: [] } },
+    ];
+    const replies = await runScenario(
+      `import { createInterface } from "node:readline";
+      const results = ${JSON.stringify(results)};
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        const { id } = JSON.parse(line);
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: results[id - 1] }) + "\\n");
       });`,
-      [{ jsonrpc: "2.0", id: 1, method: "session/load", params: { sessionId: "s1" } }],
+      results.map((_, i) => ({
+        jsonrpc: "2.0",
+        id: i + 1,
+        method: "session/load",
+        params: { sessionId: "s1" },
+      })),
     );
-    NodeAssert.equal(res.error.code, -32000);
-    NodeAssert.match(res.error.message, /failed to load available models/i);
+    for (const response of replies) {
+      NodeAssert.equal(response.error?.code, -32000);
+      NodeAssert.match(response.error.message, /failed to load available models/i);
+    }
   });
 
   NodeTest.it("converts agy warning executor error replies into JSON-RPC errors", async () => {

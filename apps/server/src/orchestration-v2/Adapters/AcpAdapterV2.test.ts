@@ -1527,55 +1527,75 @@ describe("AcpAdapterV2", () => {
       );
     }).pipe(Effect.provide(layerTest)),
   );
-  it.live("rejects session start without a model catalog when required by the flavor", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("acp-test-require-catalog");
-      const threadId = ThreadId.make("thread-acp-require-catalog");
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
-          requiresModelCatalogOnSessionStart: true,
-          makeRuntime: makeMockRuntime({
-            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-            mockAgentPath: yield* bundledMockAgentPath,
-            wrapRuntime: (runtime) => ({
-              ...runtime,
-              getConfigOptions: Effect.succeed([]),
-              start: () =>
-                runtime.start().pipe(
-                  Effect.map((started) => ({
-                    ...started,
-                    sessionSetupResult: {
-                      sessionId: started.sessionId,
-                    },
-                  })),
+  it.live.each(["missing", "empty models", "empty choices"] as const)(
+    "rejects session start with a required but unavailable model catalog (%s)",
+    (catalog) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-require-catalog");
+        const threadId = ThreadId.make("thread-acp-require-catalog");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            requiresModelCatalogOnSessionStart: true,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                getConfigOptions: Effect.succeed(
+                  catalog === "empty choices"
+                    ? [
+                        {
+                          id: "model",
+                          name: "Model",
+                          category: "model" as const,
+                          type: "select" as const,
+                          currentValue: "default",
+                          options: [],
+                        },
+                      ]
+                    : [],
                 ),
+                start: () =>
+                  runtime.start().pipe(
+                    Effect.map((started) => ({
+                      ...started,
+                      sessionSetupResult: {
+                        sessionId: started.sessionId,
+                        ...(catalog === "empty models"
+                          ? {
+                              models: { currentModelId: "default", availableModels: [] },
+                            }
+                          : {}),
+                      },
+                    })),
+                  ),
+              }),
             }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const opened = yield* Effect.result(
+          adapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make("provider-session-acp-require-catalog"),
+            modelSelection: { instanceId, model: "default" },
+            runtimePolicy,
           }),
-        },
-      });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const opened = yield* Effect.result(
-        adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("provider-session-acp-require-catalog"),
-          modelSelection: { instanceId, model: "default" },
-          runtimePolicy,
-        }),
-      );
-      assert.equal(opened._tag, "Failure");
-      assert.include(
-        opened._tag === "Failure" ? String(opened.failure.cause) : "",
-        "did not return available models",
-      );
-    }).pipe(Effect.provide(layerTest)),
+        );
+        assert.equal(opened._tag, "Failure");
+        assert.include(
+          opened._tag === "Failure" ? String(opened.failure.cause) : "",
+          "did not return available models",
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
   it.live("passes streamed assistant text to watchPromptOutcome and restarts after failure", () =>
     Effect.gen(function* () {
@@ -1624,16 +1644,18 @@ describe("AcpAdapterV2", () => {
                   Effect.gen(function* () {
                     promptRuntimes.push(runtimeOrdinal);
                     if (runtimeOrdinal === 1 && onUpdate !== undefined) {
-                      yield* onUpdate({
-                        sessionId: "mock-session-1",
-                        update: {
-                          sessionUpdate: "agent_message_chunk",
-                          content: {
-                            type: "text",
-                            text: "\n⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M537: model not found\n",
+                      for (const text of [
+                        "\n⚠ failed to construct ",
+                        "executor: unknown model key MODEL_PLACEHOLDER_M537: model not found\n",
+                      ]) {
+                        yield* onUpdate({
+                          sessionId: "mock-session-1",
+                          update: {
+                            sessionUpdate: "agent_message_chunk",
+                            content: { type: "text", text },
                           },
-                        },
-                      });
+                        });
+                      }
                     }
                     return { stopReason: "end_turn" as const };
                   }),

@@ -52,22 +52,30 @@ AGY_WARNING_ERROR_PATTERNS = (
 def has_model_catalog(result: object) -> bool:
     if not isinstance(result, dict):
         return False
+
+    def has_choice(choices: object, key: str) -> bool:
+        return isinstance(choices, list) and any(
+            isinstance(item, dict) and isinstance(item.get(key), str) and item[key].strip()
+            for item in choices
+        )
+
     config_options = result.get("configOptions")
-    if isinstance(config_options, list) and len(config_options) > 0:
+    if isinstance(config_options, list):
         for opt in config_options:
-            if not isinstance(opt, dict):
+            if not isinstance(opt, dict) or opt.get("type") != "select":
                 continue
-            if opt.get("id") == "model" or opt.get("category") == "model":
+            if opt.get("id") != "model" and opt.get("category") != "model":
+                continue
+            choices = opt.get("options")
+            if has_choice(choices, "value"):
                 return True
-            opts = opt.get("options")
-            if isinstance(opts, list) and len(opts) > 0:
+            if isinstance(choices, list) and any(
+                isinstance(group, dict) and has_choice(group.get("options"), "value")
+                for group in choices
+            ):
                 return True
     models = result.get("models")
-    if isinstance(models, dict):
-        available = models.get("availableModels")
-        if isinstance(available, list) and len(available) > 0:
-            return True
-    return False
+    return isinstance(models, dict) and has_choice(models.get("availableModels"), "modelId")
 
 
 def extract_agy_warning_error(text: str) -> str | None:
