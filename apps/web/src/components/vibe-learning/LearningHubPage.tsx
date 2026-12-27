@@ -31,7 +31,6 @@ import { SidebarInset } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { useTheme } from "~/hooks/useTheme";
 import { useUiText } from "~/i18n/useUiText";
 import { cn } from "~/lib/utils";
 import { resolveAppModelSelectionState } from "~/modelSelection";
@@ -46,7 +45,7 @@ import { useTextGenerationTargets } from "~/textGenerators";
 
 import { ConceptDetailDrawer } from "./ConceptDetailDrawer";
 import { KnowledgeGraphCanvas } from "./KnowledgeGraphCanvas";
-import { buildKnowledgeGraphAnalysis } from "./knowledgeGraphLayout";
+import { connectedNodeIds, detectNearDuplicateNodes } from "./knowledgeGraphLayout";
 import { VibeLearningDiagram } from "./VibeLearningDiagram";
 import { WikiMemoryWorkspace } from "./WikiMemoryWorkspace";
 
@@ -86,8 +85,6 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
   const search = useSearch({ from: "/_chat/learning" });
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? NO_PROVIDERS;
-  const { resolvedTheme } = useTheme();
-  const isDark = resolvedTheme === "dark";
 
   const { nodes, edges, syntheses } = useVibeLearningKnowledge(environmentId);
   const sessions = useVibeLearningSessions(environmentId);
@@ -157,12 +154,10 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
     (edge) => filteredNodeIds.has(edge.fromId) && filteredNodeIds.has(edge.toId),
   );
 
-  const analysis = buildKnowledgeGraphAnalysis({
-    nodes,
-    edges,
-    colorMode: "cluster",
-    isDark,
-  });
+  const domains = [...new Set(nodes.map((n) => n.domain || "General knowledge"))];
+  const connected = tab === "health" ? connectedNodeIds(nodes, edges) : null;
+  const orphanNodeIds = connected ? nodes.filter((n) => !connected.has(n.id)).map((n) => n.id) : [];
+  const nearDuplicates = tab === "health" ? detectNearDuplicateNodes(nodes) : [];
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null;
   const domainGroups = new Map<string, VibeLearningKnowledgeNode[]>();
@@ -368,9 +363,9 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
           >
             <LayersIcon className="size-3.5" />
             {uiText("Domains")}
-            {analysis.domains.length > 0 ? (
+            {domains.length > 0 ? (
               <span className="rounded-full bg-muted px-1.5 text-2xs tabular-nums">
-                {analysis.domains.length}
+                {domains.length}
               </span>
             ) : null}
           </Button>
@@ -403,14 +398,14 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
               placeholder={uiText("Search concepts, aliases, sources...")}
               onChange={(e) => setQuery(e.currentTarget.value)}
             />
-            {analysis.domains.length > 1 ? (
+            {domains.length > 1 ? (
               <select
                 value={domainFilter}
                 onChange={(e) => setDomainFilter(e.currentTarget.value)}
                 className="rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-inset focus:ring-ring"
               >
                 <option value="all">{uiText("All domains")}</option>
-                {analysis.domains.map((domain) => (
+                {domains.map((domain) => (
                   <option key={domain} value={domain}>
                     {domain}
                   </option>
@@ -496,16 +491,18 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
       {tab === "memory" ? (
         <WikiMemoryWorkspace environmentId={environmentId} />
       ) : (
-        <div className="min-h-0 flex-1 overflow-hidden p-4">
+        <div className="@container/learning min-h-0 flex-1 overflow-hidden p-4">
           <div
             className={cn(
               "grid h-full min-h-0 gap-4",
-              selectedNode ? "grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px]" : "grid-cols-1",
+              selectedNode
+                ? "grid-cols-1 grid-rows-2 @min-[49rem]/learning:grid-cols-[minmax(0,1fr)_380px] @min-[49rem]/learning:grid-rows-1"
+                : "grid-cols-1",
             )}
           >
             <div className="min-h-0 overflow-y-auto scrollbar-gutter-both">
               {tab === "graph" ? (
-                <div className="h-full min-h-[460px]">
+                <div className="h-full min-h-52">
                   <KnowledgeGraphCanvas
                     nodes={filteredNodes}
                     edges={filteredEdges}
@@ -692,7 +689,7 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
                   <section className="space-y-2 rounded-xl border border-border/75 bg-card/35 p-4">
                     <h3 className="text-sm font-semibold text-foreground">
                       {uiText("Orphan concepts ({count})", {
-                        count: analysis.orphanNodeIds.length,
+                        count: orphanNodeIds.length,
                       })}
                     </h3>
                     <p className="text-muted-foreground">
@@ -701,12 +698,12 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
                       )}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
-                      {analysis.orphanNodeIds.length === 0 ? (
+                      {orphanNodeIds.length === 0 ? (
                         <span className="text-muted-foreground">
                           {uiText("Every concept is connected.")}
                         </span>
                       ) : (
-                        analysis.orphanNodeIds.map((id) => {
+                        orphanNodeIds.map((id) => {
                           const node = nodes.find((n) => n.id === id);
                           if (!node) return null;
                           return (
@@ -756,16 +753,16 @@ function LearningHubContent({ environmentId }: { readonly environmentId: Environ
                   <section className="space-y-2 rounded-xl border border-border/75 bg-card/35 p-4">
                     <h3 className="text-sm font-semibold text-foreground">
                       {uiText("Potential duplicates ({count})", {
-                        count: analysis.nearDuplicates.length,
+                        count: nearDuplicates.length,
                       })}
                     </h3>
-                    {analysis.nearDuplicates.length === 0 ? (
+                    {nearDuplicates.length === 0 ? (
                       <span className="text-muted-foreground">
                         {uiText("No duplicate concept candidates detected.")}
                       </span>
                     ) : (
                       <div className="space-y-1.5">
-                        {analysis.nearDuplicates.map((pair) => (
+                        {nearDuplicates.map((pair) => (
                           <div
                             key={`${pair.a.id}:${pair.b.id}`}
                             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2"

@@ -1,7 +1,8 @@
 import type { VibeLearningKnowledgeEdge, VibeLearningKnowledgeNode } from "@t3tools/contracts";
+import { graphScene, graphLabels, zoomAt } from "./knowledgeGraphView.ts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildKnowledgeGraphAnalysis } from "./knowledgeGraphLayout.ts";
+import { buildKnowledgeGraphAnalysis, localLayers, nodeColor } from "./knowledgeGraphLayout.ts";
 
 const makeNode = (
   id: string,
@@ -43,16 +44,108 @@ describe("buildKnowledgeGraphAnalysis", () => {
 
     const analysis = buildKnowledgeGraphAnalysis({
       nodes,
-      edges,
-      colorMode: "mastery",
-      isDark: true,
+      edges: [
+        ...edges,
+        { ...edges[0]!, id: "reverse", fromId: "b", toId: "a" },
+        { ...edges[0]!, id: "self", toId: "a" },
+        { ...edges[0]!, id: "filtered", toId: "absent" },
+      ],
     });
 
     expect(analysis.graph.order).toBe(3);
     expect(analysis.graph.size).toBe(1);
     expect(analysis.orphanNodeIds).toEqual(["c"]);
     expect(Number.isFinite(analysis.graph.getNodeAttribute("a", "x"))).toBe(true);
-    expect(analysis.graph.getNodeAttribute("a", "color")).toBe("#34d399");
-    expect(analysis.domains).toEqual(["架构", "前端"]);
+    expect(nodeColor(analysis.graph.getNodeAttributes("a"), "mastery", true)).toBe("#34d399");
+    const connected = buildKnowledgeGraphAnalysis({
+      nodes: nodes.slice(0, 2),
+      edges,
+    });
+    expect(analysis.graph.getNodeAttribute("a", "x")).toBe(
+      connected.graph.getNodeAttribute("a", "x"),
+    );
+    expect(analysis.graph.getEdgeAttributes("a", "b").mutual).toBe(true);
+    expect(analysis.graph.getNodeAttribute("a", "incoming")).toBe(1);
+    const { points } = graphScene(
+      analysis.graph,
+      { width: 500, height: 360 },
+      { root: null, depth: 1, orphans: false, nodeSize: 1 },
+    );
+    expect(points.map((p) => p.id)).toEqual(["a", "b"]);
+    expect(
+      points.every((p) => p.r < 10 && Math.abs(p.x) + p.r < 250 && Math.abs(p.y) + p.r < 180),
+    ).toBe(true);
   });
+
+  it("walks both directions once per hop and ignores disconnected notes", () => {
+    const nodes = ["a", "b", "c", "d", "e", "f"].map((id) => makeNode(id, id, "test"));
+    const edges = ["ab", "cb", "cd", "bd", "de"].map((id) => ({
+      id,
+      fromId: id[0]!,
+      toId: id[1]!,
+      kind: "related" as const,
+      reason: "",
+      createdAt: "",
+    }));
+    const { graph } = buildKnowledgeGraphAnalysis({ nodes, edges });
+    expect(localLayers(graph, "a", 1)).toEqual([["a"], ["b"]]);
+    const layers = localLayers(graph, "a", 3);
+    expect(layers.map((ids) => ids.toSorted())).toEqual([["a"], ["b"], ["c", "d"], ["e"]]);
+    const view = graphScene(
+      graph,
+      { width: 520, height: 400 },
+      { root: "a", depth: 2, orphans: true, nodeSize: 1 },
+    );
+    expect(view.links).toHaveLength(4);
+    expect(view.points.find((n) => n.id === "a")).toMatchObject({ x: 0, y: 0 });
+  });
+});
+
+it("keeps the cursor over the same point at both zoom limits", () => {
+  const anchor = { x: 130, y: -25 };
+  const camera = { x: 4, y: 15, zoom: 2 };
+  for (const ratio of [0.01, 0.8, 1.2, 100]) {
+    const next = zoomAt(camera, ratio, anchor);
+    expect(next.x + 63 * next.zoom).toBeCloseTo(anchor.x);
+    expect(next.y - 20 * next.zoom).toBeCloseTo(anchor.y);
+  }
+});
+
+it("places the focused label before crowded neighbors, leaving nodes and text clear", () => {
+  const points = Array.from({ length: 40 }, (_, i) => ({
+    id: String(i),
+    x: (i % 8) * 40 - 140,
+    y: Math.floor(i / 8) * 42 - 95,
+    r: 5,
+    degree: i,
+  }));
+  const labels = graphLabels(
+    points,
+    { width: 360, height: 260 },
+    "18",
+    new Set(points.map((n) => n.id)),
+    1,
+    1,
+    (id) => "节点 " + id,
+    (s) => s.length * 10,
+  );
+  expect(labels[0]?.id).toBe("18");
+  expect(labels.length).toBeGreaterThan(3);
+  for (const l of labels) {
+    expect(Math.abs(l.x) + l.halfWidth).toBeLessThan(180);
+    expect(Math.abs(l.y) + l.halfHeight).toBeLessThan(130);
+    expect(
+      points.some(
+        (p) => Math.abs(l.x - p.x) < p.r + l.halfWidth && Math.abs(l.y - p.y) < p.r + l.halfHeight,
+      ),
+    ).toBe(false);
+    expect(
+      labels.some(
+        (b) =>
+          b !== l &&
+          Math.abs(l.x - b.x) < l.halfWidth + b.halfWidth &&
+          Math.abs(l.y - b.y) < l.halfHeight + b.halfHeight,
+      ),
+    ).toBe(false);
+  }
 });

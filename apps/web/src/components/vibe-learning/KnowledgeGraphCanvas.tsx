@@ -1,205 +1,42 @@
+import { useGT } from "gt-react";
 import type { VibeLearningKnowledgeEdge, VibeLearningKnowledgeNode } from "@t3tools/contracts";
-import { ExpandIcon, PaletteIcon, RotateCcwIcon, ZoomInIcon, ZoomOutIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import Sigma from "sigma";
-
+import { ExpandIcon, MinusIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "~/components/ui/tooltip";
 import { Button } from "~/components/ui/button";
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useUiText } from "~/i18n/useUiText";
-import { observeResize } from "~/lib/observeResize";
-
+import {
+  defaults,
+  type GraphPreferences,
+  GraphDisplay,
+  GraphFinder,
+  LocalGraphControls,
+} from "./KnowledgeGraphControls";
 import {
   buildKnowledgeGraphAnalysis,
-  type GraphColorMode,
-  type KnowledgeGraphEdgeAttrs,
-  type KnowledgeGraphNodeAttrs,
+  nodeColor,
+  type KnowledgeGraph,
 } from "./knowledgeGraphLayout";
+import { graphLabels, graphScene, type GraphPoint } from "./knowledgeGraphView";
+import { projectToScreen, useGraphNavigation } from "./useGraphNavigation";
 
-interface SigmaGraphFocusState {
-  readonly focusId: string | null;
-  readonly selectedId: string | null;
-}
-
-function supportsWebGL(): boolean {
-  if (typeof document === "undefined") return false;
-  try {
-    const canvas = document.createElement("canvas");
-    return Boolean(canvas.getContext("webgl2") ?? canvas.getContext("webgl"));
-  } catch {
-    return false;
-  }
-}
-
-export function KnowledgeGraphCanvas(props: {
-  readonly nodes: ReadonlyArray<VibeLearningKnowledgeNode>;
-  readonly edges: ReadonlyArray<VibeLearningKnowledgeEdge>;
+interface Selection {
   readonly selectedNodeId: string | null;
-  readonly onSelectNode: (nodeId: string | null) => void;
-}) {
+  readonly onSelectNode: (id: string | null) => void;
+}
+
+export function KnowledgeGraphCanvas(
+  props: Selection & {
+    readonly nodes: readonly VibeLearningKnowledgeNode[];
+    readonly edges: readonly VibeLearningKnowledgeEdge[];
+  },
+) {
   const uiText = useUiText();
-  const { resolvedTheme } = useTheme();
-  const isDark = resolvedTheme === "dark";
-  const [colorMode, setColorMode] = useState<GraphColorMode>("domain");
-  const [layoutSeed, setLayoutSeed] = useState(0);
-  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
-  const [webglReady, setWebglReady] = useState(() => supportsWebGL());
-
-  const containerRef = useRef<HTMLDivElement>(null);
-  const sigmaRef = useRef<Sigma<
-    KnowledgeGraphNodeAttrs,
-    KnowledgeGraphEdgeAttrs,
-    Record<string, never>,
-    {},
-    {},
-    SigmaGraphFocusState
-  > | null>(null);
-  const handleSelectNode = useStableCallback((nodeId: string | null) => {
-    props.onSelectNode(nodeId);
-  });
-
-  const analysis = buildKnowledgeGraphAnalysis({
-    nodes: props.nodes,
-    edges: props.edges,
-    colorMode,
-    isDark,
-    layoutSeed,
-  });
-
-  // Mount Sigma WebGL instance whenever topology or theme changes.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts external Sigma WebGL renderer and falls back to SVG when WebGL is unavailable
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container || !webglReady || analysis.graph.order === 0) return;
-
-    const labelColor = isDark ? "#e2e8f0" : "#0f172a";
-    const dimmedColor = isDark ? "rgba(100,116,139,0.22)" : "rgba(148,163,184,0.28)";
-
-    let renderer: Sigma<
-      KnowledgeGraphNodeAttrs,
-      KnowledgeGraphEdgeAttrs,
-      Record<string, never>,
-      {},
-      {},
-      SigmaGraphFocusState
-    > | null = null;
-    try {
-      renderer = new Sigma<
-        KnowledgeGraphNodeAttrs,
-        KnowledgeGraphEdgeAttrs,
-        Record<string, never>,
-        {},
-        {},
-        SigmaGraphFocusState
-      >(analysis.graph, container, {
-        settings: {
-          renderEdgeLabels: false,
-          labelDensity: 0.7,
-          labelGridCellSize: 90,
-          minCameraRatio: 0.15,
-          maxCameraRatio: 4,
-        },
-        customGraphState: {
-          focusId: null,
-          selectedId: null,
-        },
-        nodeReducer: (node, data, _attrs, _nodeState, graphState, graph) => {
-          const focusId = graphState.focusId;
-          const selectedId = graphState.selectedId;
-          if (!focusId || !graph.hasNode(focusId)) {
-            return {
-              ...data,
-              labelColor,
-              labelSize: 12,
-              highlighted: node === selectedId,
-            };
-          }
-          if (node === focusId || graph.areNeighbors(focusId, node)) {
-            return {
-              ...data,
-              labelColor,
-              labelSize: 12,
-              highlighted: node === selectedId || node === focusId,
-              zIndex: node === focusId ? 2 : 1,
-            };
-          }
-          return {
-            ...data,
-            color: dimmedColor,
-            label: null,
-            labelVisibility: "hidden",
-            zIndex: 0,
-          };
-        },
-        edgeReducer: (edge, data, _attrs, _edgeState, graphState, graph) => {
-          const focusId = graphState.focusId;
-          if (!focusId || !graph.hasNode(focusId)) return data;
-          const [source, target] = graph.extremities(edge);
-          if (source === focusId || target === focusId) {
-            return { ...data, size: Math.max(data.size, 2.2), zIndex: 2 };
-          }
-          return { ...data, visibility: "hidden" };
-        },
-      });
-    } catch {
-      queueMicrotask(() => setWebglReady(false));
-      return;
-    }
-
-    sigmaRef.current = renderer;
-    renderer.on("clickNode", ({ node }) => {
-      handleSelectNode(node);
-    });
-    renderer.on("clickStage", () => {
-      handleSelectNode(null);
-    });
-    renderer.on("enterNode", ({ node }) => {
-      setHoveredNodeId(node);
-      container.style.cursor = "pointer";
-    });
-    renderer.on("leaveNode", () => {
-      setHoveredNodeId(null);
-      container.style.cursor = "grab";
-    });
-
-    const stopObserving = observeResize(container, () => {
-      renderer?.refresh();
-    });
-
-    return () => {
-      stopObserving();
-      renderer?.kill();
-      if (sigmaRef.current === renderer) sigmaRef.current = null;
-    };
-  }, [analysis.graph, handleSelectNode, isDark, webglReady]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes focus and selection into external Sigma WebGL graph state
-  useEffect(() => {
-    const renderer = sigmaRef.current;
-    if (!renderer) return;
-    renderer.setGraphState({
-      focusId: hoveredNodeId ?? props.selectedNodeId,
-      selectedId: props.selectedNodeId,
-    });
-    renderer.refresh();
-  }, [hoveredNodeId, props.selectedNodeId]);
-
-  const zoom = (ratio: number) => {
-    const camera = sigmaRef.current?.getCamera();
-    if (!camera) return;
-    void camera.animate(
-      { ratio: Math.max(0.15, Math.min(4, camera.getState().ratio * ratio)) },
-      { duration: 180 },
-    );
-  };
-
-  const resetCamera = () => {
-    const camera = sigmaRef.current?.getCamera();
-    if (!camera) return;
-    void camera.animate({ x: 0.5, y: 0.5, ratio: 1 }, { duration: 220 });
-  };
-
-  if (props.nodes.length === 0) {
+  const [preferences, setPreferences] = useState(defaults);
+  const [seed, setSeed] = useState(0);
+  const { nodes, edges } = props;
+  if (!nodes.length) {
     return (
       <div className="flex h-full min-h-80 items-center justify-center rounded-xl border border-dashed border-border/70 bg-card/30 p-6 text-center text-sm text-muted-foreground">
         {uiText(
@@ -208,146 +45,317 @@ export function KnowledgeGraphCanvas(props: {
       </div>
     );
   }
-
-  const nextColorMode: GraphColorMode =
-    colorMode === "domain" ? "cluster" : colorMode === "cluster" ? "mastery" : "domain";
-
+  const { graph, orphanNodeIds } = buildKnowledgeGraphAnalysis({ nodes, edges, layoutSeed: seed });
   return (
-    <div className="relative h-full min-h-[460px] w-full overflow-hidden rounded-xl border border-border/75 bg-card/40">
-      <div className="pointer-events-auto absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5 rounded-lg border border-border/70 bg-background/85 p-1 backdrop-blur-sm">
-        <Button type="button" size="xs" variant="ghost" onClick={() => setColorMode(nextColorMode)}>
-          <PaletteIcon className="size-3.5" />
-          {colorMode === "domain"
-            ? uiText("Color: Domain")
-            : colorMode === "cluster"
-              ? uiText("Color: Community")
-              : uiText("Color: Mastery")}
-        </Button>
-        <Button type="button" size="xs" variant="ghost" onClick={() => setLayoutSeed((n) => n + 1)}>
-          <RotateCcwIcon className="size-3.5" />
-          {uiText("Re-layout")}
-        </Button>
-      </div>
-
-      {webglReady ? (
-        <div className="pointer-events-auto absolute right-3 bottom-3 z-10 flex items-center gap-1 rounded-lg border border-border/70 bg-background/85 p-1 backdrop-blur-sm">
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={uiText("Zoom in")}
-            onClick={() => zoom(0.75)}
-          >
-            <ZoomInIcon className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={uiText("Zoom out")}
-            onClick={() => zoom(1.33)}
-          >
-            <ZoomOutIcon className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={uiText("Fit graph")}
-            onClick={resetCamera}
-          >
-            <ExpandIcon className="size-3.5" />
-          </Button>
-        </div>
-      ) : null}
-
-      {webglReady ? (
-        <div ref={containerRef} className="h-full w-full" data-vl-sigma-canvas="" />
-      ) : (
-        <FallbackSvgGraph
-          analysis={analysis}
-          selectedNodeId={props.selectedNodeId}
-          onSelectNode={props.onSelectNode}
-        />
-      )}
-    </div>
+    <GraphSurface
+      graph={graph}
+      preferences={preferences}
+      setPreferences={setPreferences}
+      key={graph.nodes().join("\0")}
+      orphanCount={orphanNodeIds.length}
+      selectedNodeId={props.selectedNodeId}
+      onSelectNode={props.onSelectNode}
+      shuffle={() => setSeed((n) => n + 1)}
+    />
   );
 }
 
-function FallbackSvgGraph(props: {
-  readonly analysis: ReturnType<typeof buildKnowledgeGraphAnalysis>;
-  readonly selectedNodeId: string | null;
-  readonly onSelectNode: (nodeId: string | null) => void;
+function textMeasurer() {
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (ctx) ctx.font = `400 12px ${getComputedStyle(document.body).fontFamily}`;
+  const cache = new Map<string, number>();
+  return (text: string) => {
+    const width = cache.get(text);
+    if (width !== undefined) return width;
+    const result = ctx?.measureText(text).width ?? text.length * 12;
+    cache.set(text, result);
+    return result;
+  };
+}
+
+function arrow(from: GraphPoint, to: GraphPoint) {
+  const dx = to.x - from.x,
+    dy = to.y - from.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance < from.r + to.r + 11) return "";
+  const x = dx / distance,
+    y = dy / distance;
+  const tipX = to.x - x * (to.r + 2),
+    tipY = to.y - y * (to.r + 2);
+  return `M${tipX - 4 * x + 2 * y},${tipY - 4 * y - 2 * x}L${tipX},${tipY}l${-4 * x - 2 * y},${-4 * y + 2 * x}`;
+}
+
+function GraphSurface({
+  graph,
+  selectedNodeId,
+  onSelectNode,
+  shuffle,
+  orphanCount,
+  preferences,
+  setPreferences,
+}: Selection & {
+  readonly graph: KnowledgeGraph;
+  readonly orphanCount: number;
+  readonly preferences: GraphPreferences;
+  readonly setPreferences: (value: GraphPreferences) => void;
+  readonly shuffle: () => void;
 }) {
-  const { graph } = props.analysis;
-  const nodeEntries = graph.mapNodes((id, attrs) => ({ id, ...attrs }));
-  const xs = nodeEntries.map((n) => n.x);
-  const ys = nodeEntries.map((n) => n.y);
-  const minX = Math.min(...xs, -10);
-  const maxX = Math.max(...xs, 10);
-  const minY = Math.min(...ys, -10);
-  const maxY = Math.max(...ys, 10);
-  const spanX = Math.max(maxX - minX, 1);
-  const spanY = Math.max(maxY - minY, 1);
-
-  const projectX = (x: number) => 60 + ((x - minX) / spanX) * 680;
-  const projectY = (y: number) => 60 + ((y - minY) / spanY) * 380;
-
+  const gt = useGT();
+  const uiText = useUiText();
+  const dark = useTheme().resolvedTheme === "dark";
+  const [depth, setDepth] = useState(1);
+  const [localRoot, setLocalRoot] = useState<string | null>(null);
+  const [measure] = useState(textMeasurer);
+  const selected = selectedNodeId && graph.hasNode(selectedNodeId) ? selectedNodeId : null;
+  const root = localRoot && graph.hasNode(localRoot) ? localRoot : null;
+  const local = !!root;
+  const nav = useGraphNavigation((id) => {
+    if (local) setLocalRoot(id);
+    onSelectNode(id);
+  }, local);
+  if (local && selected && root !== selected) {
+    setLocalRoot(selected);
+    nav.reset();
+  }
+  const { size, camera } = nav;
+  const { nodeSize, orphans } = preferences;
+  const scene = graphScene(graph, size, { depth, root, orphans, nodeSize });
+  const points = scene.points.map(nav.project).map((p) => projectToScreen(p, camera));
+  const byId = new Map(points.map((p) => [p.id, p]));
+  const focus =
+    nav.hover ?? (selected && byId.has(selected) && (!local || depth === 1) ? selected : null);
+  const near = new Set(focus ? graph.neighbors(focus) : []);
+  const title = (id: string) => graph.getNodeAttribute(id, "node").title;
+  const labels = graphLabels(
+    points,
+    size,
+    focus,
+    near,
+    preferences.labels,
+    camera.zoom,
+    title,
+    measure,
+  );
+  const caption = focus ?? root;
+  const accent = dark ? "#b3a0f6" : "#7352cb";
+  const strong: string[] = [],
+    weak: string[] = [],
+    bridges: string[] = [];
+  for (const e of scene.links) {
+    const a = byId.get(e.from)!,
+      b = byId.get(e.to)!;
+    let d = `M${a.x},${a.y}L${b.x},${b.y}`;
+    if (preferences.arrows) d += arrow(a, b) + (e.mutual ? arrow(b, a) : "");
+    if (caption === a.id || caption === b.id) strong.push(d);
+    else if (
+      graph.getNodeAttribute(a.id, "clusterId") !== graph.getNodeAttribute(b.id, "clusterId")
+    )
+      bridges.push(d);
+    else weak.push(d);
+  }
+  const crowded = points.length > 75;
+  const lineSize = preferences.lines * (crowded ? 0.83 : 1.2);
   return (
-    <svg
-      viewBox="0 0 800 500"
-      className="h-full w-full select-none"
-      data-vl-svg-graph-fallback=""
-      onClick={() => props.onSelectNode(null)}
-    >
-      {graph.mapEdges((edgeId, attrs, source, target) => {
-        const from = graph.getNodeAttributes(source);
-        const to = graph.getNodeAttributes(target);
-        return (
-          <line
-            key={edgeId}
-            x1={projectX(from.x)}
-            y1={projectY(from.y)}
-            x2={projectX(to.x)}
-            y2={projectY(to.y)}
-            stroke={attrs.color}
-            strokeWidth={attrs.size}
-          />
-        );
-      })}
-      {nodeEntries.map((node) => {
-        const cx = projectX(node.x);
-        const cy = projectY(node.y);
-        const selected = props.selectedNodeId === node.id;
-        return (
-          <g
-            key={node.id}
-            className="cursor-pointer"
-            onClick={(event) => {
-              event.stopPropagation();
-              props.onSelectNode(node.id);
+    <div className="@container/map relative flex h-full min-h-52 w-full flex-col overflow-hidden rounded-xl border border-border/70 bg-background">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-1 px-2">
+        <div className="flex min-w-0 items-center gap-1">
+          <GraphFinder
+            graph={graph}
+            points={scene.points}
+            onFind={(p) => {
+              if (local) {
+                nav.reset();
+                setLocalRoot(p.id);
+                onSelectNode(p.id);
+                return;
+              }
+              const neighborhood = scene.points.filter(
+                (n) => n.id === p.id || graph.areNeighbors(p.id, n.id),
+              );
+              nav.frame(neighborhood.map(nav.project));
+              onSelectNode(p.id);
             }}
-          >
-            <circle
-              cx={cx}
-              cy={cy}
-              r={Math.max(7, node.size * 0.9)}
-              fill={node.color}
-              stroke={selected ? "currentColor" : "transparent"}
-              strokeWidth={selected ? 2.5 : 0}
+          />
+          {local || selected ? (
+            <LocalGraphControls
+              local={local}
+              depth={depth}
+              onDepth={(n) => {
+                nav.reset();
+                setDepth(n);
+              }}
+              onToggle={() => {
+                if (local) nav.restore();
+                else nav.save();
+                setLocalRoot(local ? null : selected);
+              }}
             />
-            <text
-              x={cx}
-              y={cy + Math.max(7, node.size * 0.9) + 14}
-              textAnchor="middle"
-              fill="currentColor"
-              fontSize={12}
+          ) : null}
+        </div>
+        <GraphDisplay
+          value={preferences}
+          onChange={(v) => {
+            if (preferences.orphans !== v.orphans) {
+              nav.reset();
+              if (!v.orphans && selected && !graph.degree(selected)) onSelectNode(null);
+            }
+            setPreferences(v);
+          }}
+          shuffle={() => {
+            nav.reset();
+            shuffle();
+          }}
+          orphanCount={local ? 0 : orphanCount}
+          canHide={graph.size > 0}
+        />
+      </div>
+      <svg
+        {...nav.bind}
+        className="min-h-0 w-full flex-1 cursor-grab touch-none select-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
+        tabIndex={0}
+        role="group"
+        aria-label={uiText("Knowledge Graph")}
+        viewBox={
+          size.width && size.height
+            ? `${-size.width / 2} ${-size.height / 2} ${size.width} ${size.height}`
+            : undefined
+        }
+      >
+        <g fill="none" strokeLinecap="round" strokeLinejoin="round" pointerEvents="none">
+          <path
+            d={bridges.join("")}
+            stroke="var(--muted-foreground)"
+            strokeOpacity={focus ? 0.052 : crowded ? 0.115 : 0.42}
+            strokeWidth={lineSize}
+          />
+          <path
+            d={weak.join("")}
+            stroke="var(--muted-foreground)"
+            strokeOpacity={focus ? 0.075 : crowded ? 0.35 : 0.42}
+            strokeWidth={lineSize}
+          />
+          <path
+            d={strong.join("")}
+            stroke={accent}
+            strokeOpacity={0.8}
+            strokeWidth={lineSize * 1.35}
+          />
+        </g>
+        {points.map((p) => {
+          const primary = p.id === focus;
+          const active = primary || near.has(p.id);
+          const ring = p.id === selected || p.id === root;
+          const fill =
+            primary || ring
+              ? accent
+              : nodeColor(graph.getNodeAttributes(p.id), preferences.mode, dark);
+          return (
+            <g
+              key={p.id}
+              data-graph-node={p.id}
+              className="cursor-pointer"
+              transform={`translate(${p.x} ${p.y})`}
+              opacity={active || ring ? 1 : focus ? 0.18 : p.degree ? 0.96 : 0.64}
             >
-              {node.label}
+              <circle r={Math.max(p.r + 2, 8)} fill="transparent" />
+              {ring && <circle r={p.r + 3.2} fill="none" stroke={accent} strokeWidth={1.3} />}
+              <circle
+                r={p.r + (primary ? 1 : 0)}
+                fill={
+                  active && !primary && !ring && preferences.mode === "plain"
+                    ? "var(--foreground)"
+                    : fill
+                }
+                stroke="var(--background)"
+                strokeWidth={1}
+              />
+            </g>
+          );
+        })}
+        <g
+          pointerEvents="none"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontSize="12"
+          fontWeight="400"
+          stroke="var(--background)"
+          strokeWidth={4}
+          strokeLinejoin="round"
+          paintOrder="stroke"
+        >
+          {labels.map((l) => (
+            <text
+              key={l.id}
+              x={l.x}
+              y={l.y}
+              fill={l.id === focus ? accent : "var(--foreground)"}
+              fillOpacity={focus || !crowded ? 1 : 0.84}
+            >
+              {l.text}
             </text>
-          </g>
-        );
-      })}
-    </svg>
+          ))}
+        </g>
+      </svg>
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-3 text-xs text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-2 tabular-nums">
+          {caption ? (
+            <>
+              <Tooltip>
+                <TooltipTrigger render={<span className="truncate font-medium text-foreground" />}>
+                  {title(caption)}
+                </TooltipTrigger>
+                <TooltipPopup>{title(caption)}</TooltipPopup>
+              </Tooltip>
+              <span className="shrink-0">
+                {gt("{count} neighbors", { count: graph.degree(caption) })}
+              </span>
+            </>
+          ) : (
+            <span className="truncate">
+              {gt("{nodes} nodes · {links} connections", {
+                nodes: points.length,
+                links: scene.links.length,
+              })}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={uiText("Zoom out")}
+            title={uiText("Zoom out")}
+            onClick={() => nav.zoom(0.8)}
+          >
+            <MinusIcon />
+          </Button>
+          <span className="min-w-10 text-center tabular-nums">
+            {Math.round(camera.zoom * 100)}%
+          </span>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={uiText("Zoom in")}
+            title={uiText("Zoom in")}
+            onClick={() => nav.zoom(1.25)}
+          >
+            <PlusIcon />
+          </Button>
+          <span className="mx-1 h-3.5 border-l border-border" />
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={uiText("Fit graph")}
+            title={uiText("Fit graph")}
+            onClick={nav.reset}
+          >
+            <ExpandIcon />
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }

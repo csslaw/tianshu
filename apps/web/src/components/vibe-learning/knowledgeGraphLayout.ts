@@ -1,101 +1,64 @@
-import type {
-  VibeLearningKnowledgeEdge,
-  VibeLearningKnowledgeNode,
-  VibeLearningMastery,
-} from "@t3tools/contracts";
-import { MultiDirectedGraph } from "graphology";
+import type { VibeLearningKnowledgeEdge, VibeLearningKnowledgeNode } from "@t3tools/contracts";
+import { UndirectedGraph } from "graphology";
 import louvain from "graphology-communities-louvain";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 
-export type GraphColorMode = "domain" | "cluster" | "mastery";
-
-export interface KnowledgeGraphNodeAttrs {
-  readonly label: string;
+export type GraphColorMode = "plain" | "domain" | "cluster" | "mastery";
+export interface Point {
   readonly x: number;
   readonly y: number;
-  readonly size: number;
-  readonly color: string;
-  readonly domain: string;
-  readonly mastery: VibeLearningMastery;
+}
+
+interface NodeData extends Point {
+  readonly node: VibeLearningKnowledgeNode;
+  readonly domainIndex: number;
   readonly clusterId: number;
-  readonly degree: number;
+  readonly incoming: number;
 }
 
-export interface KnowledgeGraphEdgeAttrs {
-  readonly label: string;
-  readonly color: string;
-  readonly size: number;
-  readonly kind: VibeLearningKnowledgeEdge["kind"];
+interface Link {
+  readonly from: string;
+  readonly to: string;
+  readonly mutual: boolean;
 }
 
+export type KnowledgeGraph = UndirectedGraph<NodeData, Link>;
 export interface NearDuplicateSuggestion {
   readonly a: VibeLearningKnowledgeNode;
   readonly b: VibeLearningKnowledgeNode;
   readonly score: number;
 }
 
-export interface KnowledgeGraphAnalysis {
-  readonly graph: MultiDirectedGraph<
-    KnowledgeGraphNodeAttrs,
-    KnowledgeGraphEdgeAttrs,
-    Record<string, never>
-  >;
-  readonly clusters: ReadonlyArray<{
-    readonly clusterId: number;
-    readonly nodeIds: ReadonlyArray<string>;
-  }>;
-  readonly orphanNodeIds: ReadonlyArray<string>;
-  readonly nearDuplicates: ReadonlyArray<NearDuplicateSuggestion>;
-  readonly domains: ReadonlyArray<string>;
-}
-
-const CLUSTER_PALETTE_DARK = [
-  "#60a5fa",
-  "#34d399",
-  "#fbbf24",
-  "#f472b6",
-  "#a78bfa",
-  "#38bdf8",
-  "#fb7185",
-  "#4ade80",
+const DARK = [
+  "#ab9be7",
+  "#72beb3",
+  "#e8b376",
+  "#80b2de",
+  "#da90a5",
+  "#bbca89",
+  "#b5a6cf",
+  "#81c1db",
+];
+const LIGHT = [
+  "#7761b3",
+  "#35887e",
+  "#b37934",
+  "#447bab",
+  "#b65d78",
+  "#708745",
+  "#8270a1",
+  "#3988a0",
 ];
 
-const CLUSTER_PALETTE_LIGHT = [
-  "#2563eb",
-  "#059669",
-  "#d97706",
-  "#db2777",
-  "#7c3aed",
-  "#0284c7",
-  "#e11d48",
-  "#16a34a",
-];
-
-function masteryHex(mastery: VibeLearningMastery, dark: boolean): string {
-  if (mastery === "mastered") return dark ? "#34d399" : "#059669";
-  if (mastery === "understood") return dark ? "#60a5fa" : "#2563eb";
-  return dark ? "#fbbf24" : "#d97706";
-}
-
-function edgeHex(kind: VibeLearningKnowledgeEdge["kind"], dark: boolean): string {
-  switch (kind) {
-    case "prerequisite":
-      return dark ? "rgba(251, 191, 36, 0.55)" : "rgba(217, 119, 6, 0.5)";
-    case "extends":
-      return dark ? "rgba(96, 165, 250, 0.55)" : "rgba(37, 99, 235, 0.5)";
-    case "contrast":
-      return dark ? "rgba(244, 114, 182, 0.55)" : "rgba(219, 39, 119, 0.5)";
-    default:
-      return dark ? "rgba(148, 163, 184, 0.4)" : "rgba(100, 116, 139, 0.42)";
+export function nodeColor(node: NodeData, mode: GraphColorMode, dark: boolean) {
+  if (mode === "plain") return "var(--muted-foreground)";
+  if (mode === "mastery") {
+    if (node.node.mastery === "mastered") return dark ? "#34d399" : "#059669";
+    if (node.node.mastery === "understood") return dark ? "#60a5fa" : "#2563eb";
+    return dark ? "#fbbf24" : "#b67517";
   }
-}
-
-function hashIndex(text: string, mod: number): number {
-  let hash = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    hash = (hash * 31 + text.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash) % mod;
+  const palette = dark ? DARK : LIGHT;
+  return palette[(mode === "domain" ? node.domainIndex : node.clusterId) % palette.length]!;
 }
 
 function normalizeTitleKey(value: string): string {
@@ -124,7 +87,7 @@ function tokenizeTitle(value: string): ReadonlySet<string> {
   return out;
 }
 
-function detectNearDuplicateNodes(
+export function detectNearDuplicateNodes(
   nodes: ReadonlyArray<VibeLearningKnowledgeNode>,
 ): ReadonlyArray<NearDuplicateSuggestion> {
   const suggestions: NearDuplicateSuggestion[] = [];
@@ -164,134 +127,111 @@ function detectNearDuplicateNodes(
   return suggestions.sort((x, y) => y.score - x.score);
 }
 
-/**
- * Builds a deterministic Graphology graph with Louvain communities and ForceAtlas2 coordinates
- * ready for Sigma WebGL rendering and structural knowledge health inspection.
- */
+export function connectedNodeIds(
+  nodes: ReadonlyArray<VibeLearningKnowledgeNode>,
+  edges: ReadonlyArray<VibeLearningKnowledgeEdge>,
+) {
+  const ids = new Set(nodes.map((n) => n.id));
+  const connected = new Set<string>();
+  for (const { fromId, toId } of edges) {
+    if (fromId !== toId && ids.has(fromId) && ids.has(toId)) {
+      connected.add(fromId);
+      connected.add(toId);
+    }
+  }
+  return connected;
+}
+
 export function buildKnowledgeGraphAnalysis(input: {
   readonly nodes: ReadonlyArray<VibeLearningKnowledgeNode>;
   readonly edges: ReadonlyArray<VibeLearningKnowledgeEdge>;
-  readonly colorMode: GraphColorMode;
-  readonly isDark: boolean;
   readonly layoutSeed?: number;
-}): KnowledgeGraphAnalysis {
-  const graph = new MultiDirectedGraph<
-    KnowledgeGraphNodeAttrs,
-    KnowledgeGraphEdgeAttrs,
-    Record<string, never>
-  >();
-  const palette = input.isDark ? CLUSTER_PALETTE_DARK : CLUSTER_PALETTE_LIGHT;
-
-  const domainIndex = new Map<string, number>();
-  const domains: string[] = [];
-  for (const node of input.nodes) {
-    const domain = node.domain || "General knowledge";
-    if (!domainIndex.has(domain)) {
-      domainIndex.set(domain, domains.length);
-      domains.push(domain);
-    }
-  }
-
-  const count = Math.max(input.nodes.length, 1);
-  const angleOffset = (input.layoutSeed ?? 0) * 0.618;
-  input.nodes.forEach((node, index) => {
-    const angle = angleOffset + (2 * Math.PI * index) / count;
-    const radius = 10 + (index % 3) * 3;
-    const domIdx = domainIndex.get(node.domain || "General knowledge") ?? 0;
+}) {
+  const graph: KnowledgeGraph = new UndirectedGraph({ allowSelfLoops: false });
+  const domains = [...new Set(input.nodes.map((n) => n.domain || "General knowledge"))];
+  const domainIds = new Map(domains.map((d, i) => [d, i]));
+  const connected = connectedNodeIds(input.nodes, input.edges);
+  const orphanNodeIds: string[] = [];
+  const seed = input.layoutSeed ?? 0;
+  const add = (node: VibeLearningKnowledgeNode) => {
+    const index = graph.order;
+    const angle = index * 2.399963 + seed * 1.31;
+    const radius = Math.sqrt(index + 1) * 4;
+    const domainIndex = domainIds.get(node.domain || "General knowledge")!;
     graph.addNode(node.id, {
-      label: node.title,
       x: Math.cos(angle) * radius,
       y: Math.sin(angle) * radius,
-      size: 7,
-      color: palette[domIdx % palette.length]!,
-      domain: node.domain || "General knowledge",
-      mastery: node.mastery,
-      clusterId: domIdx,
-      degree: 0,
+      node,
+      domainIndex,
+      clusterId: domainIndex,
+      incoming: 0,
     });
-  });
-
-  for (const edge of input.edges) {
-    if (!graph.hasNode(edge.fromId) || !graph.hasNode(edge.toId) || edge.fromId === edge.toId) {
-      continue;
+  };
+  const isolated: VibeLearningKnowledgeNode[] = [];
+  for (const node of input.nodes) {
+    if (connected.has(node.id)) add(node);
+    else isolated.push(node);
+  }
+  for (const { fromId: from, toId: to } of input.edges) {
+    if (from === to || !graph.hasNode(from) || !graph.hasNode(to)) continue;
+    // A backlink adds a direction, not another spring or stroke.
+    if (graph.hasEdge(from, to)) {
+      const existing = graph.getEdgeAttributes(from, to);
+      if (existing.from === from || existing.mutual) continue;
+      graph.setEdgeAttribute(from, to, "mutual", true);
+    } else {
+      graph.addEdge(from, to, { from, to, mutual: false });
     }
-    graph.addEdgeWithKey(edge.id, edge.fromId, edge.toId, {
-      label: edge.kind,
-      color: edgeHex(edge.kind, input.isDark),
-      size: edge.kind === "prerequisite" ? 2 : 1.4,
-      kind: edge.kind,
+    graph.updateNodeAttribute(to, "incoming", (n) => (n ?? 0) + 1);
+  }
+  if (graph.size) {
+    const communities = louvain(graph, { randomWalk: false });
+    const groupLargeGraphs = graph.order > 25;
+    graph.forEachNode((id, p) => {
+      const clusterId = communities[id]!;
+      const angle = clusterId * 2.399963 + seed * 1.31;
+      const radius = groupLargeGraphs ? Math.sqrt(clusterId + 1) * 90 : 0;
+      graph.mergeNodeAttributes(id, {
+        clusterId,
+        x: p.x + Math.cos(angle) * radius,
+        y: p.y + Math.sin(angle) * radius,
+      });
     });
-  }
-
-  // Run Louvain community detection when edges exist; otherwise group cleanly by domain.
-  const clusterMap = new Map<string, number>();
-  if (graph.size > 0 && graph.order > 1) {
-    try {
-      const detailed = louvain.detailed(graph, { resolution: 1 });
-      for (const [nodeId, community] of Object.entries(detailed.communities)) {
-        clusterMap.set(nodeId, community);
-      }
-    } catch {
-      // Fallback to domain buckets if graph topology degenerates.
-    }
-  }
-
-  if (graph.order > 1) {
     forceAtlas2.assign(graph, {
-      iterations: graph.size > 0 ? 120 : 40,
+      iterations: graph.order > 80 ? 120 : 65,
+      getEdgeWeight: (_key, _attrs, from, to) =>
+        !groupLargeGraphs || communities[from] === communities[to] ? 1 : 0.16,
       settings: {
-        gravity: graph.size > 0 ? 0.6 : 1.5,
-        scalingRatio: 4,
-        barnesHutOptimize: graph.order > 80,
+        gravity: groupLargeGraphs ? 0.08 : 1.2,
+        scalingRatio: 6,
+        strongGravityMode: true,
         slowDown: 2,
+        barnesHutOptimize: graph.order > 80,
       },
     });
-  } else if (graph.order === 1) {
-    const only = input.nodes[0]!;
-    graph.setNodeAttribute(only.id, "x", 0);
-    graph.setNodeAttribute(only.id, "y", 0);
   }
-
-  const orphanNodeIds: string[] = [];
-  const clusterGroups = new Map<number, string[]>();
-
-  for (const node of input.nodes) {
-    const degree = graph.degree(node.id);
-    if (degree === 0) orphanNodeIds.push(node.id);
-    const clusterId =
-      clusterMap.get(node.id) ?? domainIndex.get(node.domain || "General knowledge") ?? 0;
-    const list = clusterGroups.get(clusterId) ?? [];
-    list.push(node.id);
-    clusterGroups.set(clusterId, list);
-
-    const color =
-      input.colorMode === "mastery"
-        ? masteryHex(node.mastery, input.isDark)
-        : input.colorMode === "cluster"
-          ? palette[Math.abs(clusterId) % palette.length]!
-          : palette[
-              (domainIndex.get(node.domain || "General knowledge") ??
-                hashIndex(node.domain, palette.length)) % palette.length
-            ]!;
-
-    const size = Math.min(18, 6.5 + Math.sqrt(degree + node.sources.length) * 2.4);
-    graph.mergeNodeAttributes(node.id, {
-      degree,
-      clusterId,
-      color,
-      size,
-    });
+  // Isolated notes must not set the camera bounds for the connected graph.
+  for (const node of isolated) {
+    orphanNodeIds.push(node.id);
+    add(node);
   }
+  return { graph, orphanNodeIds };
+}
 
-  const clusters = Array.from(clusterGroups.entries())
-    .map(([clusterId, nodeIds]) => ({ clusterId, nodeIds }))
-    .sort((a, b) => b.nodeIds.length - a.nodeIds.length);
-
-  return {
-    graph,
-    clusters,
-    orphanNodeIds,
-    nearDuplicates: detectNearDuplicateNodes(input.nodes),
-    domains,
-  };
+export function localLayers(graph: KnowledgeGraph, root: string, depth: number) {
+  const visited = new Set([root]);
+  const layers: string[][] = [[root]];
+  for (let step = 0; step < depth; step++) {
+    const next: string[] = [];
+    for (const id of layers[step]!) {
+      graph.forEachNeighbor(id, (neighbor) => {
+        if (visited.has(neighbor)) return;
+        visited.add(neighbor);
+        next.push(neighbor);
+      });
+    }
+    if (!next.length) break;
+    layers.push(next);
+  }
+  return layers;
 }

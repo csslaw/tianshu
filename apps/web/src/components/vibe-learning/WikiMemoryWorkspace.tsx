@@ -323,11 +323,13 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-hidden p-4">
+      <div className="@container/learning min-h-0 flex-1 overflow-hidden p-4">
         <div
           className={cn(
             "grid h-full min-h-0 gap-4",
-            selectedSlug ? "grid-cols-1 lg:grid-cols-[minmax(0,1fr)_440px]" : "grid-cols-1",
+            selectedSlug
+              ? "grid-cols-1 grid-rows-2 @min-[49rem]/learning:grid-cols-[minmax(0,1fr)_440px] @min-[49rem]/learning:grid-rows-1"
+              : "grid-cols-1",
           )}
         >
           <div className="min-h-0 overflow-y-auto scrollbar-gutter-both">
@@ -343,8 +345,9 @@ export function WikiMemoryWorkspace(props: { readonly environmentId: Environment
                   {uiText("No matching wiki entries.")}
                 </div>
               ) : (
-                <div className="h-full min-h-[460px]">
+                <div className="h-full min-h-52">
                   <KnowledgeGraphCanvas
+                    key={vault}
                     nodes={graphNodes}
                     edges={graphEdges}
                     selectedNodeId={selectedSlug}

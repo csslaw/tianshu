@@ -92,7 +92,6 @@
     "remark-parse": "catalog:",
     "remark-rehype": "catalog:",
     "saxes": "6.0.0",
-    "sigma": "^4.0.6",
     "sql.js": "1.15.0",
     "tailwind-merge": "^3.4.0",
     "tiff": "7.1.3",
