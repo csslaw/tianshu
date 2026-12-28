@@ -1,3 +1,28 @@
+# 天枢 Tianshu
+
+天枢在 T3 Code 上管理原生智能体会话，并提供协作、编排和知识工具。先看[分层与边界](docs/architecture.md)和[上游更新](docs/operations/upstream.md)。下方保留 T3 的开发与验证规则。
+
+```text
+apps/web/src/ · apps/desktop/               工作台和 Electron 外壳，交互与本机能力分开
+apps/mobile/ · tianshu-pocket/              React Native 客户端、独立的安卓随行与连接服务
+packages/client-runtime/src/                客户端共享命令、状态和连接
+packages/contracts/src/                     跨端协议和权限声明，tianshuRpc.ts 收纳天枢扩展
+apps/server/src/
+  ws.ts · auth/ · TianshuRpc.ts             连接、鉴权、扩展分发，共用同一套 RPC
+  collab-rooms/ · swarms/ · dynamic-workflows/  协作室、蜂群和动态工作流
+  orchestration-loops/ · plans/ · mcp/      编排、计划和智能体工具入口
+  vibe-learning/ · dailyNotes/              知识服务和笔记存取
+  orchestration-v2/ · provider/             会话事件、事务、执行和驱动调度
+packages/provider-*/ · bridges/             原生协议与本机桥接，差异留在适配器
+apps/web/src/dailyNotes/lody/               锁定的 Lody 源文件和测试，只通过同步命令更新
+scripts/ · docs/operations/                 验证、上游检查和操作指南
+```
+
+客户端经 client-runtime 调用 contracts，服务端在目标环境鉴权后交给业务服务。MCP 与 WebSocket 共用服务。界面不直接改服务端数据，协议包不依赖客户端或服务端实现。
+新增扩展从 `tianshuRpc.ts` 进入，核对两端权限、`TianshuRpc.ts`、服务与客户端。原生执行从 provider 进入。笔记示例、各层输入输出、持久化和回退见[分层文档](docs/architecture.md)。
+执行 `vp test run <受影响的测试文件>` 和 `vp run check:changed <基线>`。界面变更验证实际交互，权限变更覆盖允许与拒绝。结构变化同步这两个入口和分层文档。
+使用隔离工作树和测试数据。不得向上游或公开制品传出真实会话、凭据、配对链接或私有配置。上游更新先预览，分别验证，再单独合入。
+
 # T3 Code
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.

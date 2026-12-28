@@ -222,7 +222,7 @@ vp run dist:desktop:dmg:arm64
 | [tianshu-pocket](tianshu-pocket/)                                                       | 安卓随行客户端和 Mac 连接服务    |
 | [assets/tianshu](assets/tianshu/)                                                       | 天枢字标、图标和天体素材         |
 
-更多开发选项见[开发指南](docs/operations/development.md)。涉及界面文案时，请同步更新各语言译文并运行 `vp run i18n:check`。
+改动前先看[架构分层](docs/architecture.md)与[上游更新](docs/operations/upstream.md)。更多开发选项见[开发指南](docs/operations/development.md)。涉及界面文案时，请同步更新各语言译文并运行 `vp run i18n:check`。
 
 </details>
 

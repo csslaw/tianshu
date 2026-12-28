@@ -1,0 +1,49 @@
+# 天枢的架构与改动边界
+
+天枢维护用户能直接操作的工作台和多智能体协作。T3 提供会话、远程连接与执行框架，各运行时继续使用自己的协议和原生会话。定位改动时先确定谁拥有数据，再选入口。
+
+```text
+用户 → Web / 桌面 / 移动客户端 → client-runtime → WebSocket ─┐
+                                                          ├→ 目标环境的授权与业务服务
+智能体 → MCP 工具 → 工具权限与调用身份 ──────────────────────┘
+                                              ├→ 会话命令 → 事件事务 → 执行队列 → 驱动 → 原生工具
+                                              └→ 领域服务 → 各自的持久化与订阅
+```
+
+图中箭头表示调用。编译时客户端和服务端共同依赖 contracts。MCP 有独立的身份与工具权限检查，只有开放给工具的操作才走这个入口。随行客户端另有[连接服务](../tianshu-pocket/README.md)，需要单独核对支持范围。
+
+## 找到负责的层
+
+| 入口和实现                                                                                                                                    | 输入、输出和职责                                                                                     | 改动边界                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| [Web](../apps/web/src/) · [桌面](../apps/desktop/) · [移动](../apps/mobile/)                                                                  | 用户意图转为命令，快照和事件转为可操作的界面。桌面复用 Web，Electron 承接本机功能                    | 检查设置、快捷键、命令面板、深链接和返回路径。独立移动界面需另验。营销站只负责对外说明               |
+| [客户端运行层](../packages/client-runtime/src/)                                                                                               | 指定目标环境，发送有类型的命令，把订阅和错误投影为客户端状态                                         | 跨客户端共用。连接、重连和授权反馈放这里，视图不持有远端凭据                                         |
+| [协议](../packages/contracts/src/rpc.ts) · [扩展协议](../packages/contracts/src/tianshuRpc.ts)                                                | 声明方法名、输入、输出、错误和流。天枢扩展经同一个 `WsRpcGroup` 注册                                 | 协议包只依赖类型、校验与轻量辅助逻辑。保留方法名、兼容旧客户端，避免另一条传输协议                   |
+| [WebSocket](../apps/server/src/ws.ts) · [权限](../apps/server/src/auth/RpcAuthorization.ts) · [扩展分发](../apps/server/src/TianshuRpc.ts)    | 识别连接、校验权限、把已解码请求交给服务，映射结果与错误                                             | 用户操作的最终授权在目标环境。扩展用同一组服务实例和中间件，连接断开不应创建另一套协作状态           |
+| [协作室](../apps/server/src/collab-rooms/) · [蜂群](../apps/server/src/swarms/) · [子会话提案和工具](../apps/server/src/mcp/)                 | 成员、提案、发言和停止请求进入对应服务，输出协作状态与成员任务                                       | 聊天协作、团队分工各有状态。保留点名成员、不同运行时和独立会话的能力，避免把所有模式都强制建成父子树 |
+| [编排循环](../apps/server/src/orchestration-loops/) · [动态工作流](../apps/server/src/dynamic-workflows/) · [计划](../apps/server/src/plans/) | 接受角色、执行条件、计划和用户决策，安排或停止任务                                                   | 执行前检查、确认、停止和恢复归业务服务。运行工作流脚本相当于执行本机代码                             |
+| [知识](../apps/server/src/vibe-learning/) · [每日笔记](../apps/server/src/dailyNotes/)                                                        | 读写知识条目、图谱或笔记快照，返回内容、修订或冲突                                                   | 各自维护数据格式。知识操作还需遵守目标知识库的独立读写限制                                           |
+| [会话内核](../apps/server/src/orchestration-v2/)                                                                                              | `Orchestrator` 决定事件，`EventSink` 事务保存事件、投影、回执和待执行项，`EffectWorker` 在提交后执行 | 会话状态有唯一写入路径。直接改投影或在决策期间执行外部命令会破坏回放和重试                           |
+| [驱动](../apps/server/src/provider/) · [公共驱动接口](../packages/provider-core/) · [桥接](../bridges/)                                       | 把启动、续接、输入、取消翻译为原生协议，把结果转换为天枢事件                                         | 适配器处理版本、会话标识与能力差异。天枢线程和原生会话分别保存，不能靠解析显示文本推断全部执行状态   |
+
+## 两条实际调用路径
+
+**保存每日笔记。** [页面](../apps/web/src/routes/_chat.daily-notes.tsx)进入编辑器。选区、键盘和拖放只改变本地编辑状态。[受版本控制的 Lody 代码](../apps/web/src/dailyNotes/lody/)给出编辑意图、光标位置和放置目标，控制器提供天枢的 DOM 几何、输入法接口和会话引用。Lody 代码不读服务器、业务凭据或项目目录。
+
+[存储适配器](../apps/web/src/dailyNotes/store/rpc-repo.ts)把快照交给[共享命令](../packages/client-runtime/src/state/dailyNotes.ts)。服务端校验读或操作权限，扩展分发调用 [DailyNotes](../apps/server/src/dailyNotes/DailyNotes.ts)。日期对应 `<stateDir>/daily-notes/` 下的 `.loro` 快照、`.json` 修订和上一份 `.loro.prev`。服务端比较修订，客户端负责合并。替换键盘或拖放模块无需迁移笔记。
+
+**启动一次智能体执行。** 跟踪 [Orchestrator](../apps/server/src/orchestration-v2/Orchestrator.ts) → [EventSink](../apps/server/src/orchestration-v2/EventSink.ts) → [EffectWorker](../apps/server/src/orchestration-v2/EffectWorker.ts) → [ProviderTurnStartService](../apps/server/src/orchestration-v2/ProviderTurnStartService.ts) → 对应 provider。回报作为命令进入同一条事件链。协作分工可以变化，线程、检查点和授权继续由宿主掌管。详见 [T3 内核](internals/overview.md)和[远程模式](internals/remote.md)。
+
+## 典型改动
+
+- **新增协作操作**。在所属服务实现行为，在扩展协议声明方法，核对[客户端权限表](../packages/contracts/src/clientRpcPermissions.ts)和服务端授权。扩展分发用 `RpcGroup.HandlersFrom<TianshuRpc>` 检查处理器覆盖。客户端用 `createEnvironmentRpcCommand`，若提供 MCP 工具则复用同一服务并单独校验工具权限。验证成功、拒绝、重复请求、取消和重连。
+- **更换运行时**。优先使用已有 [Codex App Server](../packages/effect-codex-app-server/) 或 [ACP](../packages/effect-acp/) 协议包及相应驱动。新能力从[驱动入口](internals/adding-a-provider.md)接入，逐个标明支持范围。验证启动、原生续接、流式输出、中断和失败。UI 不直连进程。
+- **改界面或跟进上游**。入口布局和视觉留在客户端。引入外部代码先按[上游更新指南](operations/upstream.md)区分包、协议、源码和历史移植。验证行为和交付许可，更新两个根入口与本页涉及的边界。
+
+## 验收与交付
+
+用隔离工作树和独立数据目录。协议或权限改动运行 `vp test run packages/contracts/src/rpc.test.ts apps/server/src/auth/RpcAuthorization.test.ts apps/server/src/ws.test.ts` 并加相关领域测试。笔记改动运行 `vp test run apps/web/src/dailyNotes apps/server/src/dailyNotes/DailyNotes.test.ts`，再到真实客户端验证。提交前对照改动基线运行 `vp run check:changed <基线>`。
+
+对外只交付已核准的代码、构建产物和对应第三方声明。开发数据、缓存、真实会话、配对凭据、用户配置和测试录像都留在本机。修改存储或协议时，先验证旧客户端读写和旧版数据恢复，再安排升级。只要数据格式已经变化，单独回退程序可能无法恢复数据。
+
+**尚未接入的方向。** Alma 的工作台交互和 Herdr Core 的终端会话可分别在客户端与运行时适配层试验。两者均非当前的运行依赖。终端输出、结构化事件与原生会话标识要分开处理，先验证重连、权限和中断语义，再开放写入或接管。
