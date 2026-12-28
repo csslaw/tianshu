@@ -1,6 +1,13 @@
 {
   "customNotices": [
     {
+      "name": "Lody Today (adapted for Tianshu daily notes)",
+      "bundles": ["desktop", "web"],
+      "license": "Apache-2.0",
+      "sourceUrl": "https://github.com/LodyAI/Lody",
+      "noticeFile": "apps/web/src/dailyNotes/lody/LICENSE"
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",

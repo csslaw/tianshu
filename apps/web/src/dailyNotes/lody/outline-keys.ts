@@ -1,8 +1,6 @@
-/**
- * Adapted from LodyAI/Lody (Apache License 2.0): packages/components/src/components/today/editor/outline-keys.ts.
- * Modified for Tianshu (thread mentions, local storage, repo conventions).
- */
-import { isImeComposingNativeKeyboardEvent } from "./ime";
+// Adapted from LodyAI/Lody (Apache-2.0): packages/components/src/components/today/editor/outline-keys.ts
+// Tianshu adjusts imports, exports, comments and formatting.
+import { isImeComposingNativeKeyboardEvent } from "../editor/ime";
 /**
  * Keyboard → outline intent, shared by the active node editor and block
  * selection. Behavior: specs/today-outline.md (Outline editing). Returns null

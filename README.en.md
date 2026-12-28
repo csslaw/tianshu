@@ -189,7 +189,7 @@ vp run dist:desktop:dmg:arm64
 
 Open the DMG in `release/` and drag Tianshu into Applications. Local builds do not include Apple Developer ID signing or notarization by default. Rebuild to upgrade unless you have configured an update feed.
 
-See the [development guide](docs/operations/development.md) for additional options. The [web client](apps/web/) runs inside the [desktop shell](apps/desktop/). The [server](apps/server/) and [contracts](packages/contracts/) implement the underlying services. ACP integration lives in the [provider registry](packages/provider-acp-registry/).
+Start with [architecture](docs/architecture.md) and [upstream updates](docs/operations/upstream.md) (in Chinese). See the [development guide](docs/operations/development.md) for additional options. The [web client](apps/web/) runs inside the [desktop shell](apps/desktop/). The [server](apps/server/) and [contracts](packages/contracts/) implement the underlying services. ACP integration lives in the [provider registry](packages/provider-acp-registry/).
 
 ## 💙&nbsp;Credits and licensing
 

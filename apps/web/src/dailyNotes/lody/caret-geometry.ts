@@ -1,7 +1,5 @@
-/**
- * Adapted from LodyAI/Lody (Apache License 2.0): packages/components/src/components/today/editor/caret-geometry.ts.
- * Modified for Tianshu (thread mentions, local storage, repo conventions).
- */
+// Adapted from LodyAI/Lody (Apache-2.0): packages/components/src/components/today/editor/caret-geometry.ts
+// Tianshu adjusts imports, exports, comments and formatting.
 /**
  * Caret geometry for the single-editor outline: where a click or a vertical
  * move lands, and whether the caret sits on a node's first or last visual line.

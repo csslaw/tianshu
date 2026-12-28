@@ -16,19 +16,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
-import * as SubSessionProposals from "./mcp/SubSessionProposals.ts";
-import * as OrchestrationLoops from "./orchestration-loops/OrchestrationLoops.ts";
-import * as CollabRooms from "./collab-rooms/CollabRooms.ts";
-import * as DynamicWorkflows from "./dynamic-workflows/DynamicWorkflows.ts";
-import * as Swarms from "./swarms/Swarms.ts";
-import * as VibeLearning from "./vibe-learning/VibeLearning.ts";
-import { makeVibeLearningRunner } from "./vibe-learning/runner.ts";
-import {
-  executorPreflight,
-  readAntigravityConfig,
-} from "./orchestration-loops/executorPreflight.ts";
-import * as DailyNotes from "./dailyNotes/DailyNotes.ts";
-import * as ThreadPlans from "./plans/ThreadPlans.ts";
+import * as TianshuRpc from "./TianshuRpc.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 
@@ -37,7 +25,6 @@ import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Config from "effect/Config";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1593,46 +1580,7 @@ export const layerWsRpc = (
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
-      const subSessionProposals =
-        Option.getOrUndefined(
-          yield* Effect.serviceOption(SubSessionProposals.SubSessionProposals),
-        ) ?? (yield* SubSessionProposals.make);
-      const orchestrationLoops =
-        Option.getOrUndefined(yield* Effect.serviceOption(OrchestrationLoops.OrchestrationLoops)) ??
-        (yield* OrchestrationLoops.make);
-      const collabRooms =
-        Option.getOrUndefined(yield* Effect.serviceOption(CollabRooms.CollabRooms)) ??
-        (yield* CollabRooms.make);
-      const dynamicWorkflows =
-        Option.getOrUndefined(yield* Effect.serviceOption(DynamicWorkflows.DynamicWorkflows)) ??
-        (yield* DynamicWorkflows.make);
-      const swarms =
-        Option.getOrUndefined(yield* Effect.serviceOption(Swarms.Swarms)) ?? (yield* Swarms.make);
-      const vibeLearning =
-        Option.getOrUndefined(yield* Effect.serviceOption(VibeLearning.VibeLearning)) ??
-        (yield* VibeLearning.make);
-      yield* vibeLearning.setRunner(yield* makeVibeLearningRunner());
-      // Antigravity's settings file, read only to warn before its executor starts.
-      const loopFileSystem = yield* FileSystem.FileSystem;
-      const loopPath = yield* Path.Path;
-      const antigravityConfig = Effect.gen(function* () {
-        const home = yield* HostProcess.HomeDirectory;
-        // The environment variable only lets a test point at another file.
-        const configured = yield* Config.String("TIANSHU_ANTIGRAVITY_CONFIG").pipe(
-          Config.withDefault(""),
-          Effect.orElseSucceed(() => ""),
-        );
-        return yield* readAntigravityConfig(
-          loopFileSystem,
-          configured !== "" ? configured : loopPath.join(home, ".gemini", "config", "config.json"),
-        );
-      });
-      const threadPlans =
-        Option.getOrUndefined(yield* Effect.serviceOption(ThreadPlans.ThreadPlans)) ??
-        ThreadPlans.unavailable;
-      const dailyNotes =
-        Option.getOrUndefined(yield* Effect.serviceOption(DailyNotes.DailyNotes)) ??
-        DailyNotes.unavailable;
+      const tianshuHandlers = yield* TianshuRpc.makeHandlers();
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -2828,77 +2776,7 @@ export const layerWsRpc = (
           peerClientPairing.request(input, currentSession),
         [WS_METHODS.peerLinksPairLink]: (input) =>
           peerClientPairing.requestForLink(input, currentSession),
-        [WS_METHODS.subscribeSubSessionProposals]: (_input) => subSessionProposals.changes,
-        [WS_METHODS.respondSubSessionProposal]: (input) => subSessionProposals.respond(input),
-        [WS_METHODS.subscribeDynamicWorkflows]: (_input) => dynamicWorkflows.changes,
-        [WS_METHODS.respondWorkflowProposal]: (input) => dynamicWorkflows.respondProposal(input),
-        [WS_METHODS.startDynamicWorkflow]: (input) => dynamicWorkflows.start(input),
-        [WS_METHODS.stopDynamicWorkflow]: (input) => dynamicWorkflows.stop(input),
-        [WS_METHODS.saveDynamicWorkflow]: (input) => dynamicWorkflows.saveWorkflow(input),
-        [WS_METHODS.deleteDynamicWorkflow]: (input) => dynamicWorkflows.deleteWorkflow(input),
-        [WS_METHODS.subscribeSwarms]: (_input) => swarms.changes,
-        [WS_METHODS.respondSwarmProposal]: (input) => swarms.respondProposal(input),
-        [WS_METHODS.startSwarm]: (input) => swarms.start(input),
-        [WS_METHODS.postSwarmMessage]: (input) => swarms.postMessage(input),
-        [WS_METHODS.stopSwarmMember]: (input) => swarms.stopMember(input),
-        [WS_METHODS.stopSwarm]: (input) => swarms.stop(input),
-        [WS_METHODS.subscribeOrchestrationLoops]: (_input) => orchestrationLoops.changes,
-        [WS_METHODS.startOrchestrationLoop]: (input) => orchestrationLoops.start(input),
-        [WS_METHODS.confirmOrchestrationLoop]: (input) =>
-          orchestrationLoops.confirm(input.threadId).pipe(Effect.as({})),
-        [WS_METHODS.stopOrchestrationLoop]: (input) =>
-          orchestrationLoops.stop(input.threadId).pipe(Effect.as({})),
-        [WS_METHODS.steerOrchestrationLoop]: (input) =>
-          orchestrationLoops.steer(input).pipe(Effect.as({})),
-        [WS_METHODS.subscribeCollabRooms]: (_input) => collabRooms.changes,
-        [WS_METHODS.createCollabRoom]: (input) => collabRooms.create(input),
-        [WS_METHODS.postCollabRoomMessage]: (input) => collabRooms.post(input).pipe(Effect.as({})),
-        [WS_METHODS.updateCollabRoom]: (input) => collabRooms.update(input).pipe(Effect.as({})),
-        [WS_METHODS.stopCollabRoom]: (input) => collabRooms.stop(input.roomId).pipe(Effect.as({})),
-        [WS_METHODS.removeCollabRoom]: (input) =>
-          collabRooms.remove(input.roomId).pipe(Effect.as({})),
-        [WS_METHODS.subscribeVibeLearning]: (_input) => vibeLearning.changes,
-        [WS_METHODS.startVibeLearning]: (input) => vibeLearning.start(input),
-        [WS_METHODS.askVibeLearning]: (input) => vibeLearning.ask(input),
-        [WS_METHODS.stopVibeLearning]: (input) =>
-          vibeLearning.stop(input.sessionId).pipe(Effect.as({})),
-        [WS_METHODS.toggleVibeLearningKept]: (input) =>
-          vibeLearning.toggleKept(input).pipe(Effect.as({})),
-        [WS_METHODS.removeVibeLearningSession]: (input) =>
-          vibeLearning.remove(input.sessionId).pipe(Effect.as({})),
-        [WS_METHODS.saveVibeLearningConcept]: (input) => vibeLearning.saveConcept(input),
-        [WS_METHODS.updateVibeLearningConcept]: (input) =>
-          vibeLearning.updateConcept(input).pipe(Effect.as({})),
-        [WS_METHODS.removeVibeLearningConcept]: (input) =>
-          vibeLearning.removeConcept(input.nodeId).pipe(Effect.as({})),
-        [WS_METHODS.upsertVibeLearningEdge]: (input) => vibeLearning.upsertEdge(input),
-        [WS_METHODS.removeVibeLearningEdge]: (input) =>
-          vibeLearning.removeEdge(input.edgeId).pipe(Effect.as({})),
-        [WS_METHODS.synthesizeVibeLearningDomain]: (input) => vibeLearning.synthesizeDomain(input),
-        [WS_METHODS.extractVibeLearningHistory]: (_input) => vibeLearning.extractHistory,
-        [WS_METHODS.syncVibeLearningMarkdown]: (input) => vibeLearning.syncMarkdown(input),
-        [WS_METHODS.getWikiMemoryOverview]: (input) => vibeLearning.wikiOverview(input),
-        [WS_METHODS.readWikiMemoryNote]: (input) => vibeLearning.wikiRead(input),
-        [WS_METHODS.commitWikiMemory]: (input) => vibeLearning.wikiCommit(input),
-        [WS_METHODS.preflightOrchestrationLoop]: Effect.fn("ws.preflightOrchestrationLoop")(
-          function* (input) {
-            const loop = yield* orchestrationLoops.activeFor(input.threadId);
-            if (loop === undefined) return { findings: [] };
-            const providers = yield* providerRegistry.getProviders;
-            return {
-              findings: yield* executorPreflight({
-                loop,
-                providers,
-                readAntigravityConfig: antigravityConfig,
-              }),
-            };
-          },
-        ),
-        [WS_METHODS.subscribeThreadPlan]: (input) => threadPlans.changes(input.threadId),
-        [WS_METHODS.writeThreadPlan]: (input) => threadPlans.write({ ...input, updatedBy: "user" }),
-        [WS_METHODS.dailyNotesList]: () => dailyNotes.list,
-        [WS_METHODS.dailyNotesGet]: (input) => dailyNotes.get(input.date),
-        [WS_METHODS.dailyNotesSave]: (input) => dailyNotes.save(input),
+        ...tianshuHandlers,
         [WS_METHODS.peerLinksAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
@@ -3871,30 +3749,7 @@ export const layer = Layer.unwrap(
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
-    // The instance /mcp holds proposals in; a lone one where the server runs without it.
-    const subSessionProposals =
-      Option.getOrUndefined(yield* Effect.serviceOption(SubSessionProposals.SubSessionProposals)) ??
-      (yield* SubSessionProposals.make);
-    const orchestrationLoops =
-      Option.getOrUndefined(yield* Effect.serviceOption(OrchestrationLoops.OrchestrationLoops)) ??
-      (yield* OrchestrationLoops.make);
-    const collabRooms =
-      Option.getOrUndefined(yield* Effect.serviceOption(CollabRooms.CollabRooms)) ??
-      (yield* CollabRooms.make);
-    const dynamicWorkflows =
-      Option.getOrUndefined(yield* Effect.serviceOption(DynamicWorkflows.DynamicWorkflows)) ??
-      (yield* DynamicWorkflows.make);
-    const swarms =
-      Option.getOrUndefined(yield* Effect.serviceOption(Swarms.Swarms)) ?? (yield* Swarms.make);
-    const vibeLearning =
-      Option.getOrUndefined(yield* Effect.serviceOption(VibeLearning.VibeLearning)) ??
-      (yield* VibeLearning.make);
-    const threadPlans =
-      Option.getOrUndefined(yield* Effect.serviceOption(ThreadPlans.ThreadPlans)) ??
-      ThreadPlans.unavailable;
-    const dailyNotes =
-      Option.getOrUndefined(yield* Effect.serviceOption(DailyNotes.DailyNotes)) ??
-      DailyNotes.unavailable;
+    const tianshuLayer = yield* TianshuRpc.sharedLayer;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const sql = yield* SqlClient.SqlClient;
@@ -3997,20 +3852,7 @@ export const layer = Layer.unwrap(
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
-              Layer.provide(
-                Layer.succeed(SubSessionProposals.SubSessionProposals, subSessionProposals),
-              ),
-              Layer.provide(
-                Layer.mergeAll(
-                  Layer.succeed(ThreadPlans.ThreadPlans, threadPlans),
-                  Layer.succeed(DailyNotes.DailyNotes, dailyNotes),
-                  Layer.succeed(OrchestrationLoops.OrchestrationLoops, orchestrationLoops),
-                  Layer.succeed(CollabRooms.CollabRooms, collabRooms),
-                  Layer.succeed(DynamicWorkflows.DynamicWorkflows, dynamicWorkflows),
-                  Layer.succeed(Swarms.Swarms, swarms),
-                  Layer.succeed(VibeLearning.VibeLearning, vibeLearning),
-                ),
-              ),
+              Layer.provide(tianshuLayer),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(

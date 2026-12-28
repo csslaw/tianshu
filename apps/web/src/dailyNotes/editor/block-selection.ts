@@ -21,7 +21,7 @@ import {
   decodeRoomMentionId,
   decodeThreadMentionId,
 } from "../thread-mention";
-import { isImeKey, type OutlineKeyEvent } from "./outline-keys";
+import { isImeKey, type OutlineKeyEvent } from "../lody/outline-keys";
 
 /**
  * Whole-node selection: what a drag or Shift+arrow covers, which keys act on

@@ -1,11 +1,6 @@
-/**
- * Adapted from LodyAI/Lody (Apache License 2.0): packages/components/src/components/today/today-dnd.ts.
- * Modified for Tianshu (thread mentions, local storage, repo conventions).
- */
-/**
- * Where a dragged node lands: a line between two visible rows, its depth following the
- * pointer's x within what the neighbours allow. A drop under a folded row expands it.
- */
+// Adapted from LodyAI/Lody (Apache-2.0): packages/components/src/components/today/today-dnd.ts
+// Tianshu adjusts imports, exports, comments and formatting.
+/** See specs/today-outline.md in Lody. */
 export type TodayDropRow = {
   id: string;
   parentId: string | null;
@@ -31,6 +26,8 @@ export function projectTodayDrop(
   depthOrigin: number,
   indent: number,
   excluded: ReadonlySet<string>,
+  /** Line y when no candidate row remains (empty day, zoomed empty node, or all rows dragged). */
+  emptyLineTop = 0,
 ): TodayDropTarget | null {
   const candidates = rows.filter((row) => !isInside(row, excluded, rows));
   const gap = candidates.filter((row) => (row.top + row.bottom) / 2 < pointer.y).length;
@@ -40,7 +37,7 @@ export function projectTodayDrop(
   const minDepth = next ? Math.min(next.depth, maxDepth) : 0;
   const wanted = Math.round((pointer.x - depthOrigin) / indent);
   const depth = Math.min(Math.max(wanted, minDepth), maxDepth);
-  const lineTop = previous ? previous.bottom : (next?.top ?? 0);
+  const lineTop = previous ? previous.bottom : (next?.top ?? emptyLineTop);
   if (!previous) {
     return { parentId: null, after: null, depth: 0, expandParent: false, lineTop };
   }

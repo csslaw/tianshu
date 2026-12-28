@@ -159,6 +159,55 @@ describe("RPC scope middleware", () => {
   );
 });
 
+it.effect("allows a daily note reader to load a page but only an operator can replace it", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.dailyNotesGet, WS_METHODS.dailyNotesSave] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const saved: string[] = [];
+    const handlers = group.toLayer({
+      [WS_METHODS.dailyNotesGet]: ({ date }) =>
+        Effect.succeed({ date, revision: saved.length, snapshot: saved.at(-1) ?? null }),
+      [WS_METHODS.dailyNotesSave]: ({ snapshot }) =>
+        Effect.sync(() => ({
+          result: "saved" as const,
+          revision: saved.push(snapshot),
+          snapshot: null,
+        })),
+    });
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    const writer = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+      ),
+    );
+    const note = {
+      date: "2026-12-01",
+      baseRevision: 0,
+      snapshot: "YQ==",
+      empty: false,
+      preview: "a",
+    };
+    expect(yield* reader[WS_METHODS.dailyNotesSave](note).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(saved).toEqual([]);
+    yield* writer[WS_METHODS.dailyNotesSave](note);
+    expect(yield* reader[WS_METHODS.dailyNotesGet]({ date: note.date })).toEqual({
+      date: note.date,
+      revision: 1,
+      snapshot: note.snapshot,
+    });
+  }).pipe(Effect.scoped),
+);
+
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {
     const tested = [WS_METHODS.issuesList, WS_METHODS.issuesComment] as const;
