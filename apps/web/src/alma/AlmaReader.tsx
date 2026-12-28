@@ -26,11 +26,11 @@ export function AlmaReader({ entries, bottom, dark, onClose }: Props) {
   return (
     <section
       aria-label={gt("Alma reader")}
-      className="absolute inset-x-0 top-0 z-10 flex min-h-0 flex-col"
+      className="absolute inset-x-0 top-0 z-10 flex min-h-0 flex-col bg-background"
       style={{ bottom }}
       data-testid="alma-reader"
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-3 bg-background px-4 py-1 text-xs text-muted-foreground">
+      <div className="flex w-full max-w-(--chat-content-max-width) shrink-0 flex-wrap items-center gap-3 self-center px-4 py-1 text-xs text-muted-foreground">
         <span className="mr-auto" role="status">
           {count === 0
             ? gt("No text messages to display.")
@@ -51,7 +51,7 @@ export function AlmaReader({ entries, bottom, dark, onClose }: Props) {
       <iframe
         ref={ref}
         title={gt("Alma reader")}
-        className="min-h-0 w-full flex-1 border-0 bg-background"
+        className="min-h-0 w-full max-w-(--chat-content-max-width) flex-1 self-center border-0 bg-background"
         inert={theme === null}
         sandbox="allow-scripts"
         data-ready={theme !== null}

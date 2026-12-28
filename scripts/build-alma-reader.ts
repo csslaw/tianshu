@@ -101,7 +101,8 @@ function notices(overlay: string) {
 
 try {
   const archive = NodePath.join(temp, "src.tar");
-  git("archive", "--format=tar", "--output=" + archive, commit, "--", "desktop-native");
+  // Path filters still prefetch every blob at the commit in a partial clone. Archive the tree itself.
+  git("archive", "--format=tar", "--prefix=desktop-native/", "--output=" + archive, desktopTree);
   NodeChildProcess.execFileSync("tar", ["-xf", archive], { cwd: temp });
   const overlay = NodePath.join(temp, "overlay.json");
   NodeFS.writeFileSync(

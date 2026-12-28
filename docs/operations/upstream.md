@@ -42,9 +42,10 @@ vp run sync:alma --ref <完整提交号> --write
 vp run sync:alma --ref <完整提交号>
 vp test run scripts/check-upstream.test.ts apps/web/src/alma apps/web/src/herdr apps/web/src/components/chat/canvasStore.test.ts
 vp run scenarios scenarios/alma-workbench.e2e.ts --target web
+vp run scenarios scenarios/alma-chat-width.e2e.ts --target web
 ```
 
-同步工具只写清单内的文件及锁。天枢的本地样式和行为放在 `upstream/` 之外。遇到令牌缺失、许可变化或本地摘要不一致，先核对来源和转换脚本。验收时确认明暗主题、窄屏、经典布局、草稿和原有协作面板均可用。
+同步工具只写清单内的文件及锁。天枢的本地样式和行为放在 `upstream/` 之外。遇到令牌缺失、许可变化或本地摘要不一致，先核对来源和转换脚本。验收时确认明暗主题、窄屏、经典布局、草稿和原有协作面板均可用。用宽窗口切换「适中」「宽」「全宽」，核对消息、阅读区与输入框是否一起变化。
 
 ### 编译 Alma 阅读模式
 

@@ -84,5 +84,28 @@ test(
     await screen.getByTestId("daily-notes-entry").tap();
     await expect(screen.getByRole("treeitem").first()).toBeVisible();
     await app.screenshot("notes");
+    if (native) {
+      const question = await t3.thread({
+        project,
+        title: "Choose the interface",
+        messages: ["Ask which interface to use."],
+        model: "question",
+      });
+      const preference = screen.getByTestId("prefer-alma-reader");
+      await app.open("/settings/appearance");
+      await preference.tap();
+      await t3.open(chat);
+      await expect(frame).toBeVisible({ timeout: 45_000 });
+      await t3.open(question);
+      await expect(screen.getByText("UI flexibility", { exact: true }).first()).toBeVisible();
+      await expect(frame).not.toBeVisible();
+      await expect(reader).not.toBeVisible();
+      await app.screenshot("question");
+      await app.open("/settings/appearance");
+      await preference.tap();
+      await t3.open(chat);
+      await expect(reader).toBeVisible();
+      await expect(screen.getByTestId("alma-reader")).not.toBeVisible();
+    }
   },
 );

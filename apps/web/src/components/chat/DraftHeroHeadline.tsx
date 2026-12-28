@@ -376,6 +376,9 @@ export function DraftHeroHeadline({
     );
   }
 
+  const showAlmaProject = alma && hasResolvedProject && !isScratchDraft;
+  const scratchAction = isScratchDraft ? projectSelector : orStartWithoutProject;
+  const showScratchAction = !hasContinuation && scratchWorkspaceRoot !== null;
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center" data-new-chat-heading>
       {alma ? (
@@ -389,12 +392,9 @@ export function DraftHeroHeadline({
           <h1 className="text-center font-serif font-semibold tracking-tight">
             {gt("Where shall we begin?")}
           </h1>
-          <div className="mt-2.5 flex max-w-full flex-wrap items-baseline justify-center gap-x-2 gap-y-1 text-center text-ui-body text-muted-foreground">
-            {hasResolvedProject && !isScratchDraft ? (
-              <span className="max-w-52 truncate">{projectSelector}</span>
-            ) : null}
-            <p>{gt("Bring an idea, a few words or a passage to Tianshu.")}</p>
-          </div>
+          <p className="mt-2.5 text-center text-ui-body text-muted-foreground">
+            {gt("Bring an idea, a few words or a passage to Tianshu.")}
+          </p>
         </>
       ) : (
         <>
@@ -419,10 +419,11 @@ export function DraftHeroHeadline({
       {!hasResolvedProject && !isScratchDraft ? (
         <div className="mt-2">{projectSelector}</div>
       ) : null}
-      {!hasContinuation && scratchWorkspaceRoot !== null ? (
-        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
-        </p>
+      {showAlmaProject || showScratchAction ? (
+        <div className="mt-2 flex min-h-6 w-full flex-wrap items-center justify-center gap-x-3 text-sm">
+          {showAlmaProject ? <span className="max-w-52 truncate">{projectSelector}</span> : null}
+          {showScratchAction ? scratchAction : null}
+        </div>
       ) : null}
     </div>
   );

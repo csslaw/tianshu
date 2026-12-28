@@ -160,9 +160,17 @@ html[data-theme-id] [data-alma] {
 }
 
 [data-alma] [data-chat-canvas] {
-  --chat-content-max-width: 100%;
+  --chat-content-max-width: var(--alma-chat-standard);
   --chat-composer-glass-surface: var(--alma-composer-bg);
   --chat-composer-outline: var(--alma-border);
+}
+
+:root[data-chat-width="wide"] [data-alma] [data-chat-canvas] {
+  --chat-content-max-width: var(--alma-chat-wide);
+}
+
+:root[data-chat-width="full"] [data-alma] [data-chat-canvas] {
+  --chat-content-max-width: 100%;
 }
 
 [data-alma] [data-chat-canvas] .messages-timeline-scroll {

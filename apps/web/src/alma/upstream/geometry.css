@@ -1,4 +1,4 @@
-/* Adapted from yetone/alma (MIT) desktop-native/internal/app/mg_tokens.go, mainpane.go, mz_user.go, artifacts_rail.go */
+/* Adapted from yetone/alma (MIT) desktop-native/internal/app/mg_tokens.go, mainpane.go, mz_user.go, artifacts_rail.go, ccw_chatwidth.go */
 [data-alma] {
   --alma-text: 13px;
   --alma-text-menu: 12.5px;
@@ -7,6 +7,8 @@
   --alma-row-radius: 7px;
   --alma-icon-btn: 26px;
   --alma-card-radius: 12px;
+  --alma-chat-standard: 820px;
+  --alma-chat-wide: 1040px;
   --alma-home-icon: 78px;
   --alma-home-width: 494px;
   --alma-home-title: 29.25px;
