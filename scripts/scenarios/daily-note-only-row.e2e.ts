@@ -7,8 +7,13 @@ test(
   WEB,
   async ({ t3, screen, browser, app }) => {
     await t3.project("Notes");
-    await t3.open("/daily-notes");
-    await screen.getByRole("treeitem").tap();
+    await t3.open();
+    const notes = screen.getByTestId("daily-notes-entry");
+    await expect(notes).toBeVisible({ timeout: 60_000 });
+    await notes.tap();
+    const emptyRow = screen.getByRole("treeitem");
+    await expect(emptyRow).toBeVisible({ timeout: 60_000 });
+    await emptyRow.tap();
     await expect
       .poll(() =>
         browser.evaluate(() =>
