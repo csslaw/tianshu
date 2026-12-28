@@ -33,6 +33,12 @@ _本页动图录自天枢实际界面。松林书店是虚构项目，智能体�
 2. **打开项目文件夹。** 新建会话，检查输入框下方的项目和工作目录。先从一项只读任务开始，例如「读一下自提规则，列出目前还没说清的三个问题」。
 3. **决定下一步。** 点「对话」切换到「规划」，先把方案想清楚。想听另一份意见，可以从会话顶部点「拉进协作室」。已有明确验收标准，可以直接用「编排」。
 
+### 工作台与终端
+
+桌面和网页默认使用 Alma 布局。侧栏上方切换「天枢」和「Herdr」，聊天右侧打开文件、变更、计划、终端或浏览器。侧栏底部「… → 切回经典布局」和「设置 → 外观 → Alma 布局」都能切换。会话和草稿共用，分组偏好分别保存。
+
+使用 [Herdr Core](https://github.com/herdrdev/herdr-core) 时，在天枢服务端所在机器启动 `hc server start`。打开 Herdr，选择机器和终端，查看状态与最近输出。需要目标机器的终端读取权限。这里仅供查看，输入、暂停和接管仍在原工具中完成。不用 Herdr 时无需安装。
+
 ## 🤝&nbsp;选择协作方式
 
 | 协作方式                  | 什么时候用               |
@@ -230,6 +236,7 @@ vp run dist:desktop:dmg:arm64
 
 - [T3 Code](https://github.com/pingdotgg/t3code) 提供了天枢的服务端、客户端和智能体驱动框架。
 - 天枢始于小新的 [T3 星尘版](https://github.com/zds-xiaoxin/stardust-legacy)，沿用了它的中文化、界面设计和多项交互改进。
+- 工作台复用 [Alma](https://github.com/yetone/alma) 的部分界面、设计参数和终端显示逻辑，保留 [MIT 许可](apps/web/src/alma/upstream/LICENSE)。Herdr Core 作为独立程序运行。
 - 「每日笔记」的大纲模型与交互移植自 [Lody](https://github.com/LodyAI/Lody) 的 Today，采用 Loro 和 Lexical。相关源文件保留了出处与修改说明。
 
 天枢是独立开源项目，与 T3 及各智能体厂商无隶属关系。项目采用 [MIT 许可](LICENSE)，保留 T3 Code 原有版权声明。来自 Lody 的部分遵循 Apache-2.0。

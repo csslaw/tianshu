@@ -21,6 +21,7 @@ import {
   readAntigravityConfig,
 } from "./orchestration-loops/executorPreflight.ts";
 import * as DailyNotes from "./dailyNotes/DailyNotes.ts";
+import * as Herdr from "./herdr/Herdr.ts";
 import * as ThreadPlans from "./plans/ThreadPlans.ts";
 
 // Share the server's instances with MCP and every socket, including when built without MCP.
@@ -48,6 +49,8 @@ const services = Effect.gen(function* () {
   const dailyNotes =
     Option.getOrUndefined(yield* Effect.serviceOption(DailyNotes.DailyNotes)) ??
     DailyNotes.unavailable;
+  const herdr =
+    Option.getOrUndefined(yield* Effect.serviceOption(Herdr.Herdr)) ?? Herdr.unavailable;
   return {
     subSessionProposals,
     orchestrationLoops,
@@ -57,6 +60,7 @@ const services = Effect.gen(function* () {
     vibeLearning,
     threadPlans,
     dailyNotes,
+    herdr,
   };
 });
 
@@ -71,11 +75,13 @@ export const sharedLayer = Effect.map(
     vibeLearning,
     threadPlans,
     dailyNotes,
+    herdr,
   }) =>
     Layer.mergeAll(
       Layer.succeed(SubSessionProposals.SubSessionProposals, subSessionProposals),
       Layer.succeed(ThreadPlans.ThreadPlans, threadPlans),
       Layer.succeed(DailyNotes.DailyNotes, dailyNotes),
+      Layer.succeed(Herdr.Herdr, herdr),
       Layer.succeed(OrchestrationLoops.OrchestrationLoops, orchestrationLoops),
       Layer.succeed(CollabRooms.CollabRooms, collabRooms),
       Layer.succeed(DynamicWorkflows.DynamicWorkflows, dynamicWorkflows),
@@ -94,6 +100,7 @@ export const makeHandlers = Effect.fn("TianshuRpc.makeHandlers")(function* () {
     vibeLearning,
     threadPlans,
     dailyNotes,
+    herdr,
   } = yield* services;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   yield* vibeLearning.setRunner(yield* makeVibeLearningRunner());
@@ -181,6 +188,7 @@ export const makeHandlers = Effect.fn("TianshuRpc.makeHandlers")(function* () {
     [WS_METHODS.subscribeThreadPlan]: (input) => threadPlans.changes(input.threadId),
     [WS_METHODS.writeThreadPlan]: (input) => threadPlans.write({ ...input, updatedBy: "user" }),
     [WS_METHODS.dailyNotesList]: () => dailyNotes.list,
+    [WS_METHODS.herdrSnapshot]: (input) => herdr.snapshot(input),
     [WS_METHODS.dailyNotesGet]: (input) => dailyNotes.get(input.date),
     [WS_METHODS.dailyNotesSave]: (input) => dailyNotes.save(input),
   } satisfies RpcGroup.HandlersFrom<TianshuRpc>;

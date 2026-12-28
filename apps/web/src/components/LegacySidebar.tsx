@@ -338,6 +338,7 @@ import {
 import { ThreadCategoryPickerDialog } from "./sidebar/ThreadCategoryPicker";
 import { THREAD_PLACEMENT_DRAG_TYPE, useThreadPlacementStore } from "../sidebarThreadPlacement";
 import { DailyNotesNavRow } from "../dailyNotes/ui/DailyNotesNavRow";
+import { useAlmaLayout } from "../workbenchMode";
 import {
   ThreadMoveProvider,
   ThreadProjectDropTarget,
@@ -534,6 +535,7 @@ const ThreadProjectTagContext = createContext<ReadonlyMap<string, ThreadProjectT
 const MORE_PROJECTS_EXPANSION_KEY = "project-first:more";
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const uiText = useUiText();
+  const alma = useAlmaLayout();
   // The sidebar arranges rows from quiet shells, which hold still while a thread
   // streams; reading the live shell here re-renders only this row per tick.
   const thread =
@@ -571,7 +573,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const providerChipLabel = useContext(ThreadProviderLabelContext)?.get(threadKey);
   const projectTagOfThread = useContext(ThreadProjectTagContext)?.get(threadKey);
   // A subtask sits under its root conversation, which already names the project.
-  const projectTag = props.indent ? undefined : projectTagOfThread;
+  const projectTag = props.indent || alma ? undefined : projectTagOfThread;
   const movedTo = useThreadPlacementStore((state) => state.placements[threadKey]);
   const originalWorkspace = useThreadMove().workspacePath(threadKey);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
@@ -862,6 +864,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         data-size="sm"
         data-testid={`thread-row-${thread.id}`}
         data-thread-key={threadKey}
+        data-alma-thread={alma || undefined}
         draggable={renamingThreadKey !== threadKey}
         onDragStart={(event) => {
           if ((event.target as HTMLElement).closest("input, button, a")) {
@@ -938,7 +941,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {urgentRowReason ? (
               <InboxStatusMark reason={urgentRowReason} />
             ) : threadStatus ? (
-              <ThreadStatusLabel status={threadStatus} compact={threadStatus.label === "Working"} />
+              <ThreadStatusLabel
+                status={threadStatus}
+                compact={alma || threadStatus.label === "Working"}
+              />
             ) : null}
             {canOperateThread && renamingThreadKey === threadKey ? (
               <input
@@ -967,7 +973,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     </span>
                   }
                 />
-                <TooltipPopup side="top">{thread.title}</TooltipPopup>
+                <TooltipPopup side="top">
+                  {alma && projectTagOfThread ? projectTagOfThread.label + " · " : null}
+                  {thread.title}
+                </TooltipPopup>
               </Tooltip>
             )}
           </div>
@@ -1003,7 +1012,19 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             </Tooltip>
           ) : null}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div
+          className="ml-auto flex shrink-0 items-center gap-1.5"
+          data-alma-thread-tools={
+            (alma &&
+              !isConfirmingArchive &&
+              !jumpLabel &&
+              !isRemoteThread &&
+              !props.subtaskControl &&
+              !discoveredPorts.length &&
+              !movedTo) ||
+            undefined
+          }
+        >
           {providerChipLabel ? (
             <Tooltip>
               <TooltipTrigger
@@ -1331,6 +1352,7 @@ interface SidebarProjectThreadListProps {
 const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
   props: SidebarProjectThreadListProps,
 ) {
+  const alma = useAlmaLayout();
   const {
     projectKey,
     projectExpanded,
@@ -1393,7 +1415,12 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
   return (
     <SidebarMenuSub
       ref={attachThreadListAutoAnimateRef}
-      className="mx-0.5 my-0 w-full translate-x-0 overflow-hidden sm:mx-1"
+      variant={alma ? "flat" : "nested"}
+      className={
+        alma
+          ? "my-0 w-full overflow-visible"
+          : "mx-0.5 my-0 w-full translate-x-0 overflow-hidden sm:mx-1"
+      }
     >
       {shouldShowThreadPanel && showEmptyThreadState ? (
         <SidebarMenuSubItem className="w-full" data-thread-selection-safe>
@@ -1414,18 +1441,20 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
               thread={thread}
               indent={depth}
               subtaskControl={
-                <SidebarSubtaskControl
-                  thread={thread}
-                  expanded={effectiveExpandedSubtasks.has(threadKey)}
-                  onToggle={() =>
-                    setExpandedSubtasks((current) => {
-                      const next = new Set(current);
-                      if (next.has(threadKey)) next.delete(threadKey);
-                      else next.add(threadKey);
-                      return next;
-                    })
-                  }
-                />
+                tree.children.get(threadKey)?.length ? (
+                  <SidebarSubtaskControl
+                    thread={thread}
+                    expanded={effectiveExpandedSubtasks.has(threadKey)}
+                    onToggle={() =>
+                      setExpandedSubtasks((current) => {
+                        const next = new Set(current);
+                        if (next.has(threadKey)) next.delete(threadKey);
+                        else next.add(threadKey);
+                        return next;
+                      })
+                    }
+                  />
+                ) : null
               }
               orderedProjectThreadKeys={orderedProjectThreadKeys}
               isActive={activeRouteThreadKey === threadKey}
@@ -3651,6 +3680,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
   props: SidebarProjectsContentProps,
 ) {
   const uiText = useUiText();
+  const alma = useAlmaLayout();
   const {
     openArchivedHistory,
     workbenchInbox,
@@ -3761,22 +3791,24 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
         // header and would otherwise paint across the search row's outline.
         <SidebarGroup className="z-[1]">
           <SidebarMenu>
-            <SidebarMenuItem className="flex items-center">
-              <CommandDialogTrigger
-                render={<SidebarMenuButton data-testid="command-palette-trigger" />}
-              >
-                <SearchIcon />
-                <span className="flex-1 truncate">{uiText("Search projects, threads…")}</span>
-                {commandPaletteShortcutLabel ? <Kbd>{commandPaletteShortcutLabel}</Kbd> : null}
-              </CommandDialogTrigger>
-              <SidebarMenuButton
-                size="icon"
-                aria-label={uiText("New thread")}
-                onClick={() => openCommandPalette({ open: "new-thread-in" })}
-              >
-                <SquarePenIcon />
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            {!alma ? (
+              <SidebarMenuItem className="flex items-center">
+                <CommandDialogTrigger
+                  render={<SidebarMenuButton data-testid="command-palette-trigger" />}
+                >
+                  <SearchIcon />
+                  <span className="flex-1 truncate">{uiText("Search projects, threads…")}</span>
+                  {commandPaletteShortcutLabel ? <Kbd>{commandPaletteShortcutLabel}</Kbd> : null}
+                </CommandDialogTrigger>
+                <SidebarMenuButton
+                  size="icon"
+                  aria-label={uiText("New thread")}
+                  onClick={() => openCommandPalette({ open: "new-thread-in" })}
+                >
+                  <SquarePenIcon />
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ) : null}
             <DailyNotesNavRow />
           </SidebarMenu>
           <CollabRoomsSidebarSection />
@@ -3785,7 +3817,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
     >
       {/* Running work and the inline inbox scroll with the list, as in the mockup; the
       header keeps only search, so a long inbox never squeezes the list. */}
-      <SidebarGroup>
+      <SidebarGroup data-alma-inbox="">
         {workbenchInbox}
         {categorySuggestions}
       </SidebarGroup>
@@ -4155,7 +4187,8 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       ],
     });
   })();
-  const storedGrouping = useSidebarGrouping();
+  const alma = useAlmaLayout();
+  const storedGrouping = useSidebarGrouping(alma);
   const sidebarGrouping =
     categorySettings.preset === "project" && storedGrouping === "category"
       ? "project"
@@ -5020,7 +5053,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                       sidebarCategories: { ...categorySettings, preset: "general" },
                     });
                   }
-                  setSidebarGrouping(grouping);
+                  setSidebarGrouping(grouping, alma);
                 }}
                 expandedThreadListsByProject={expandedThreadListsByProject}
                 routeThreadKey={routeThreadKey}

@@ -1,6 +1,13 @@
 {
   "customNotices": [
     {
+      "name": "Alma desktop and React interface (adapted for Tianshu)",
+      "bundles": ["desktop", "web"],
+      "license": "MIT",
+      "sourceUrl": "https://github.com/yetone/alma",
+      "noticeFile": "apps/web/src/alma/upstream/LICENSE"
+    },
+    {
       "name": "Lody Today (adapted for Tianshu daily notes)",
       "bundles": ["desktop", "web"],
       "license": "Apache-2.0",

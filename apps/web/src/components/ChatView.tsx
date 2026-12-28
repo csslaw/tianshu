@@ -6,7 +6,10 @@ import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
 import { DraftWorkspaceNotice } from "./chat/DraftWorkspaceNotice";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
 import { SimilarThreadsHint } from "./chat/SimilarThreadsHint";
-import { useWorkbenchMode } from "../workbenchMode";
+import { CHAT_PANE_INSET, CHAT_COMPOSER_INSET } from "../alma/upstream/chatColumn";
+import { AlmaRail } from "../alma/AlmaRail";
+import { HistoryNavigationButton } from "./sidebar/SidebarChrome";
+import { useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
 import { NewChatStart, NewChatSky } from "./chat/NewChatStart";
 import { ContextHandoffNotice } from "./chat/ContextHandoffNotice";
 import { SessionStatsBar } from "./chat/SessionStatsBar";
@@ -1168,6 +1171,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
+  const alma = useAlmaLayout();
   const workbenchMode = useWorkbenchMode((state) => state.mode);
   const rightPanelOpen = rightPanelState.isOpen && workbenchMode !== "focus";
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
@@ -2115,6 +2119,7 @@ export default function ChatView(props: ChatViewProps) {
     chatCanvasStore,
     (state) =>
       resolveChatCanvasModel({
+        preferPopover: alma,
         measurements: state.measurements,
         detailsCardMeasurement: state.detailsCardMeasurement,
         threadRef: activeThreadRef,
@@ -3666,6 +3671,12 @@ export default function ChatView(props: ChatViewProps) {
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
     />
   );
+  const showAlmaRail =
+    alma &&
+    !embedded &&
+    !rightPanelPresent &&
+    !shouldUsePlanSidebarSheet &&
+    workbenchMode !== "focus";
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
@@ -3704,6 +3715,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
+        data-alma-rail={showAlmaRail || undefined}
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
@@ -3730,8 +3742,24 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
+            {!showAlmaRail && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
+              ? panelLayoutControls
+              : null}
+            {alma && !shouldUsePlanSidebarSheet ? (
+              <div className="mr-2 flex shrink-0 items-center">
+                <HistoryNavigationButton direction="back" onBackdrop={false} />
+                <HistoryNavigationButton direction="forward" onBackdrop={false} />
+              </div>
+            ) : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {showAlmaRail && activeMessageCount > 0 ? (
+              <span
+                data-alma-count=""
+                className="pointer-events-none absolute left-1/2 hidden -translate-x-1/2 text-2xs text-muted-foreground tabular-nums"
+              >
+                {gt("{count} messages", { count: activeMessageCount })}
+              </span>
+            ) : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -3925,8 +3953,15 @@ export default function ChatView(props: ChatViewProps) {
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
               )}
             >
-              {isDraftHeroState ? <NewChatSky /> : null}
-              <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane my-auto w-full">
+              {isDraftHeroState && !alma ? <NewChatSky /> : null}
+              <div
+                ref={draftHeroTransitionGroupRef}
+                className={cn(
+                  "chat-composer-lane my-auto w-full",
+                  alma && !isDraftHeroState && CHAT_PANE_INSET,
+                  alma && !isDraftHeroState && CHAT_COMPOSER_INSET,
+                )}
+              >
                 <div
                   data-chat-composer-stack="true"
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
@@ -4425,6 +4460,17 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
         </div>
 
+        {showAlmaRail ? (
+          <AlmaRail
+            {...panelToggleControlProps}
+            files={addFilesSurfaceStable}
+            changes={diffAvailable && isServerThread ? addDiffSurfaceStable : undefined}
+            plan={addPlanSurfaceStable}
+            browser={
+              canOperatePreview && browserAvailable ? () => createBrowserSurfaceStable() : undefined
+            }
+          />
+        ) : null}
         {embedded ? null : (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}

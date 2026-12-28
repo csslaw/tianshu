@@ -12,9 +12,11 @@ import {
   ChevronLeftIcon,
   Minimize2Icon,
   PlayIcon,
+  SendIcon,
   CornerUpRightIcon,
   ListPlusIcon,
 } from "lucide-react";
+import { useAlmaLayout } from "~/workbenchMode";
 import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
@@ -278,7 +280,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
-  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
+  const stageBackdrop = useSidebarStageBackdropVariant(environmentIdentificationMode);
+  const alma = useAlmaLayout();
+  const stageBackdropVariant = alma ? null : stageBackdrop;
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
     <StopGenerationButton
@@ -432,6 +436,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
 
   const sendButton = (
     <button
+      data-alma-send={(alma && !showResume) || undefined}
       type={showResume ? "button" : "submit"}
       className={cn(
         "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
@@ -471,6 +476,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : isRunning ? (
         <CornerUpRightIcon className="size-4" aria-hidden="true" />
+      ) : alma ? (
+        <SendIcon className="size-3.5" aria-hidden="true" />
       ) : (
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
           <path

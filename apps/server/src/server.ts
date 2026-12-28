@@ -111,6 +111,7 @@ import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DailyNotes from "./dailyNotes/DailyNotes.ts";
+import * as Herdr from "./herdr/Herdr.ts";
 import * as SubSessionProposals from "./mcp/SubSessionProposals.ts";
 import * as OrchestrationLoopReactor from "./orchestration-loops/OrchestrationLoopReactor.ts";
 import * as CollabRoomReactor from "./collab-rooms/CollabRoomReactor.ts";
@@ -1007,6 +1008,7 @@ const layerMakeRoutes = Layer.mergeAll(
       DynamicWorkflows.layer,
       Swarms.layer,
       VibeLearning.layer,
+      Herdr.layer,
     ),
   ),
   // Each thread's plan: shown in the side panel, read and written by agents over /mcp.

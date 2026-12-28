@@ -830,11 +830,18 @@ function SidebarMenuButton({
   );
 }
 
-function SidebarMenuSub({ className, ...props }: React.ComponentProps<"ul">) {
+function SidebarMenuSub({
+  className,
+  variant = "nested",
+  ...props
+}: React.ComponentProps<"ul"> & { variant?: "nested" | "flat" }) {
   return (
     <ul
       className={cn(
-        "mx-3.5 flex min-w-0 translate-x-px flex-col gap-1 border-sidebar-border border-l px-2.5 py-0.5",
+        "flex min-w-0 flex-col py-0.5",
+        variant === "nested"
+          ? "mx-3.5 translate-x-px gap-1 border-sidebar-border border-l px-2.5"
+          : "gap-0.5",
         "group-data-[collapsible=icon]:hidden",
         className,
       )}

@@ -33,6 +33,12 @@ Tianshu builds on [T3 Code](https://github.com/pingdotgg/t3code). It adds collab
 2. Open a project folder, start a thread and check the working directory. Try a read-only request such as “Read the pickup policy and list three questions a store clerk would still have.”
 3. Switch to **Plan** to refine the scope. Invite another agent to review the proposal in a room, or use **Orchestration** when you have clear acceptance criteria.
 
+### Workspace and terminals
+
+Desktop and web open in the Alma layout. Switch between Tianshu and Herdr at the top of the sidebar. Open files, changes, the plan, a terminal or the browser from the tool rail. Use **… → Switch to classic layout** or **Settings → Appearance → Alma layout** to switch back. Both layouts share threads and drafts and remember their own grouping preferences.
+
+To observe [Herdr Core](https://github.com/herdrdev/herdr-core), run `hc server start` on the machine hosting the Tianshu server. Open Herdr, choose a machine and select a terminal to see its status and recent output. This view requires terminal read permission on that machine. Use the original tool to send input or control a process. Herdr is optional.
+
 ## 🤝&nbsp;Choose a collaboration mode
 
 | Mode                                   | When to use it                                                               |
@@ -195,6 +201,7 @@ Start with [architecture](docs/architecture.md) and [upstream updates](docs/oper
 
 - [T3 Code](https://github.com/pingdotgg/t3code) provides the client, server and agent framework.
 - Tianshu began as a fork of [T3 Stardust](https://github.com/zds-xiaoxin/stardust-legacy) by Xiaoxin and retains its Chinese localization and interface improvements.
+- The workspace adapts components, design tokens and terminal display logic from [Alma](https://github.com/yetone/alma) under its [MIT license](apps/web/src/alma/upstream/LICENSE). Herdr Core runs independently.
 - Daily notes adapt the Today outline and interactions from [Lody](https://github.com/LodyAI/Lody), built with Loro and Lexical. The source retains attribution and modification notices.
 
 Tianshu is an independent project unaffiliated with T3 or the agent vendors. It uses the [MIT license](LICENSE) and retains T3 Code’s copyright notice. The portions derived from Lody are licensed under Apache-2.0.

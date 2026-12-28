@@ -61,7 +61,11 @@ describe("RPC authorization scopes", () => {
   });
 
   it("separates passive terminal observation from operations that can change a shell", () => {
-    for (const method of [WS_METHODS.terminalObserve, WS_METHODS.subscribeTerminalMetadata]) {
+    for (const method of [
+      WS_METHODS.terminalObserve,
+      WS_METHODS.subscribeTerminalMetadata,
+      WS_METHODS.herdrSnapshot,
+    ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalReadScope);
     }
     for (const method of [
@@ -158,6 +162,45 @@ describe("RPC scope middleware", () => {
     }),
   );
 });
+
+it.effect("requires terminal access before asking Herdr for the terminal list or output", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.herdrSnapshot> =>
+          tag !== WS_METHODS.herdrSnapshot,
+      ),
+    );
+    const handled: string[] = [];
+    const handler = group.toLayerHandler(WS_METHODS.herdrSnapshot, ({ target }) =>
+      Effect.sync(() => {
+        handled.push(target?.address ?? "list");
+        return {
+          coreId: "fixture",
+          version: "0.1",
+          terminals: [],
+          hiddenFinished: 0,
+          output: null,
+        };
+      }),
+    );
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    const observer = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthTerminalReadScope]))),
+    );
+    for (const target of [null, { coreId: "fixture", address: "t2", createdAt: 1 }]) {
+      const input = { target, includeFinished: false };
+      expect(yield* reader[WS_METHODS.herdrSnapshot](input).pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthTerminalReadScope,
+      });
+      yield* observer[WS_METHODS.herdrSnapshot](input);
+    }
+    expect(handled).toEqual(["list", "t2"]);
+  }).pipe(Effect.scoped),
+);
 
 it.effect("allows a daily note reader to load a page but only an operator can replace it", () =>
   Effect.gen(function* () {

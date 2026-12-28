@@ -1,0 +1,14 @@
+{
+  "commit": "10eaa9559c7e9d26bf11708cf0fa1fddc3ec5237",
+  "files": {
+    "palette.css": "1821e2984e1755bb459296232ab5954ba9ae6650cc92506e04ae5434582ef48b",
+    "geometry.css": "8f70b326b7a678332fc27cd4eba90a135e545b6f28a13f0d451166279301d060",
+    "herdrIcon.ts": "51da432afedab83109552e30f8bd3015e2b29e51e1aab66f3fda40e70cad0189",
+    "AlmaSideToggle.tsx": "f311ce27541509b8756e49575af0cbcf5b71a0960d826c06e0beacb2c69f0f6d",
+    "chatColumn.ts": "aae30e00b5ecbcc0ae14f9bf1899410c57aa0184b57cddb3354cf7f44eafe407",
+    "status.ts": "fb1542dbc1cdc6273f1a885e36b72bac16dac4151434f749138d4980f1d7c9ec",
+    "screenFollow.ts": "9b05092493d7af736057f179ab4765ca71be54e3e09926cc2ec3a671b1c74f6b",
+    "screenFollow.test.ts": "b0f1283483c4b3364863b7c388511936101564a7ed0cea5e283816e7459b5da6",
+    "LICENSE": "749938219373286d16763a4a163c53dbbd0b90e8f4cba56857c965cef337671a"
+  }
+}

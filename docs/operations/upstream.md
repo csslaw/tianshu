@@ -6,13 +6,15 @@
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | [T3 Code](https://github.com/pingdotgg/t3code)                   | 天枢与其共用 Git 历史，客户端、会话内核和驱动均有本地改动                                         | 用下方命令检查整树或单个提交。优先选连同测试可以独立落下的修复。扩展注册与处理放在 `tianshuRpc.ts` 和 `TianshuRpc.ts`        |
 | [星尘历史版](https://github.com/zds-xiaoxin/stardust-legacy)     | 中文化、界面与交互的历史来源                                                                      | 后续改动由天枢维护。新功能按独立提交评估，避免和 T3 重复合并同一段历史                                                       |
+| [Alma](https://github.com/yetone/alma)                           | [锁定子集](../../apps/web/src/alma/upstream/)含原生设计参数、图标和早期 React 组件与逻辑          | `sync:alma` 按[来源表](../../scripts/sync-alma.ts)提取。保留天枢自己的路由、编辑器、工具入口和会话                           |
+| [Herdr Core](https://github.com/herdrdev/herdr-core)             | [服务端适配器](../../apps/server/src/herdr/)直接连接目标环境上的 Core                             | 按协议代际和所需方法协商。天枢不内置 Core 二进制，不导入或接管终端                                                           |
 | [Lody Today](https://github.com/LodyAI/Lody)                     | [锁定子集](../../apps/web/src/dailyNotes/lody/)含光标几何、提及键、快捷键、拖放、拖放测试和许可证 | `sync:lody` 根据[来源表](../../scripts/sync-lody.ts)生成。其余笔记代码仍是本地适配，尤其是会话引用、输入法接口、控制器和存储 |
 | [OpenCode 预览代码](../../apps/web/src/components/files/office/) | T3 移植的 Office 预览实现，保留原许可                                                             | 优先跟进 T3 已集成的修复。独立 OpenCode 运行时走 provider，二者升级互不替代                                                  |
 | Codex、Claude、ACP 等原生工具                                    | 由各自驱动和[桥接程序](../../bridges/)调用独立运行时                                              | 先测支持的协议和能力，再改适配器。生成协议的包用其自身生成脚本，检查协议差异及续接                                           |
 | Loro、Lexical、Effect 等包                                       | 工作区依赖和 [pnpm 锁文件](../../pnpm-lock.yaml)                                                  | 核对[版本目录和补丁](../../pnpm-workspace.yaml)，同步验证受影响的包、原生构建和许可声明                                      |
 | [只读参考仓](../../scripts/lib/reference-repos.ts)               | `.repos/` 内的 Effect、Alchemy 代码供开发时查阅                                                   | 按绑定依赖运行 `vp run sync:repos`。参考副本不进入产品依赖图                                                                 |
 
-## 检查 T3 与 Lody
+## 检查 T3、Alma 和 Lody
 
 使用支持 `git merge-tree --write-tree --merge-base` 的 Git。首次在新克隆中先执行 `git remote -v`。没有 `upstream` 时运行 `git remote add upstream https://github.com/pingdotgg/t3code.git`，已有同名远程时先核对地址。保留完整 Git 历史，浅克隆可能缺少共同祖先。
 
@@ -22,12 +24,36 @@ vp run upstream:check --recent 8 --path packages/shared/src
 vp run upstream:check --pick 35bb4790b5
 ```
 
-- `--fetch` 获取官方 T3 的 main 和独立的 Lody 裸仓缓存。后者放在 Git 公共目录的 `tianshu-upstreams/lody.git`，不混入天枢提交历史。需要自备 Lody 仓时传 `--lody <目录>`，读取其已提交的 HEAD。
-- 无参数时先核对本地 Lody 文件，再用当前 `upstream/main` 试合并。部分克隆仍可能按需获取缺失对象。T3 只比较已提交的 HEAD，忽略本地草稿。Git 会写临时对象，工作区、索引和本地分支保持原样。
+- `--fetch` 获取官方 T3 的 main，以及 Git 公共目录 `tianshu-upstreams/` 下独立的 `alma.git` 和 `lody.git` 裸仓缓存。也可传 `--alma <目录>` 或 `--lody <目录>`，读取自备仓已提交的 HEAD。
+- 无参数时先核对本地 Lody 和 Alma 文件，再用当前 `upstream/main` 试合并。部分克隆仍可能按需获取缺失对象。T3 只比较已提交的 HEAD，忽略本地草稿。Git 会写临时对象，工作区、索引和本地分支保持原样。
 - `--recent` 每次检查 1 至 20 个非合并提交，逐个对照同一 HEAD。`--path` 筛选涉及该目录的提交，仍按整个提交试合并。`--pick` 接受上游历史中的单父提交。示例提交仅用于演示。
 - `clean` 表示三方合并能产生有变化的结果，`unchanged` 表示结果和 HEAD 相同，`conflict` 表示需要人工处理。冲突返回非零，故障也会返回非零，须读具体报告。无匹配时不会列出候选。依赖前置提交、缺失测试和语义变化仍须审查。
 
 接受某条候选时，在独立干净工作树先用 `git show <完整提交号>` 审查实现、测试、依赖和许可证，再用 `git cherry-pick -x <完整提交号>` 保留来源。先验证相关场景和 `vp run check:changed <原基线>`。发生冲突时可用 `git cherry-pick --abort` 撤销本次挑取。不要在有未保存改动的工作树中执行。
+
+## 更新 Alma 布局
+
+当前 Alma 桌面使用原生实现。配色、尺寸与 Herdr 图标从 [alma.lock.json](../../apps/web/src/alma/upstream/alma.lock.json) 所指版本提取。切换条、消息边距、终端状态排序和输出跟随逻辑来自[移除 React 前的版本](https://github.com/yetone/alma/tree/0638cf75e8b56e1f0549473e4e60572a103a3b91)，后续原生版更新不会替换这部分。组件保留上游结构，路由、键盘操作、翻译和部分样式按天枢接口适配。
+
+`vp run sync:alma` 校验本地摘要。`vp run sync:alma --fetch` 预览上游变更。使用已有仓可改为 `vp run sync:alma --from <目录> --ref <提交或分支>`，该仓须同时有上述历史版本。上游只有无关变化时保留原锁。审查差异、授权文件、导入和调用方后，在干净的独立工作树中用预览里的 40 位提交号更新。使用自备仓时写入和复核都加相同的 `--from <目录>`。
+
+```sh
+vp run sync:alma --ref <完整提交号> --write
+vp run sync:alma --ref <完整提交号>
+vp test run scripts/check-upstream.test.ts apps/web/src/alma apps/web/src/herdr apps/web/src/components/chat/canvasStore.test.ts
+vp run scenarios scenarios/alma-workbench.e2e.ts --target web
+```
+
+同步工具只写清单内的文件及锁。天枢的本地样式和行为放在 `upstream/` 之外。遇到令牌缺失、许可变化或本地摘要不一致，先核对来源和转换脚本。验收时确认明暗主题、窄屏、经典布局、草稿和原有协作面板均可用。
+
+## 验证 Herdr Core 升级
+
+安装和更新由运行 Core 的机器自行管理。参考[第 1 代协议](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md)。天枢服务连接本机 Core，使用非分帧 JSON-RPC。只允许 `hello`、`terminal.list` 和 `terminal.read`。输出按最近 200 行请求，再限制到 64 Ki 个 UTF-16 代码单元。终端标题和输出可能含敏感信息，核对能读取该环境终端的所有客户端。
+
+- 默认读取 `HC_SESSION` 所指会话或 `default`。Unix 依次采用 `XDG_RUNTIME_DIR`、可用的 `/run/user/<uid>`，再回到 `XDG_STATE_HOME` 或 `~/.local/state` 下的会话目录。Windows 使用命名管道。若在 Core 配置中指定了其他套接字，显式设置天枢服务进程的 `HC_SOCKET`。客户端无法传入路径。
+- `vp run check:herdr` 使用本机 `hc` 启动独立的临时 Core，运行一个输出固定文字的 Node 进程，用实际适配器读取结果，最后停止测试 Core。候选版本可用 `vp run check:herdr --binary <候选程序路径>` 验证。只使用可信的本机程序。
+- 运行 `vp test run apps/server/src/herdr apps/server/src/auth/RpcAuthorization.test.ts`。在 Herdr 页用独立测试会话确认切换终端不串内容，隐藏页面停止刷新，断线清空，恢复后旧地址不会指向新进程。再验证已结束的终端、目标机器无权限、未启用 Core 时的行为。
+- 不兼容时恢复原先可用的 Core 与配置。天枢常规会话独立工作，无需迁移或回写。测试用目录和终端输出不进入构建产物。
 
 ## 更新 Lody 的锁定文件
 

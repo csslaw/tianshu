@@ -1,5 +1,6 @@
 import { useUiText } from "~/i18n/useUiText";
 
+import { useAlmaLayout } from "../../workbenchMode";
 import { TianshuWordmark } from "../TianshuWordmark";
 import { useTaskBoard } from "~/taskBoard";
 import { useConversationRows } from "~/state/collabRooms";
@@ -11,7 +12,7 @@ import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/c
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT } from "gt-react";
-import { FolderPlusIcon } from "lucide-react";
+import { ChevronDownIcon, FolderPlusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -75,6 +76,7 @@ export function DraftHeroHeadline({
   activeProjectTitle,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
+  const alma = useAlmaLayout();
   const uiText = useUiText();
   const [greeting] = useState(() => greetingForHour(new Date().getHours()));
   const { threads, roomRows } = useConversationRows(activeProjectRef);
@@ -264,6 +266,7 @@ export function DraftHeroHeadline({
             }
             singleLine
           />
+          {alma ? <ChevronDownIcon aria-hidden className="ml-1 size-3 shrink-0" /> : null}
         </TooltipTrigger>
         {activeProjectTitle && !isScratchDraft ? (
           <TooltipPopup side="top">{activeProjectTitle}</TooltipPopup>
@@ -375,22 +378,44 @@ export function DraftHeroHeadline({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center" data-new-chat-heading>
-      <TianshuWordmark className="mb-4 h-20" />
-      <h1 className="text-center text-2xl font-semibold tracking-tight">
-        {hasResolvedProject && !isScratchDraft ? (
-          <>
-            {uiText("{greeting}, what would you like to do in", { greeting: uiText(greeting) })}{" "}
-            <span className="new-chat-project-name">{projectSelector}</span> {uiText("today?")}
-          </>
-        ) : (
-          uiText("{greeting}, what would you like to do today?", { greeting: uiText(greeting) })
-        )}
-      </h1>
-      {hasContinuation ? (
-        <p className="mt-2 text-sm text-muted-foreground">
-          {uiText("Start something new, or continue below")}
-        </p>
-      ) : null}
+      {alma ? (
+        <>
+          <img
+            className="size-19.5 rounded-2xl"
+            alt={uiText("Tianshu")}
+            src="/icon-192x192.png"
+            draggable={false}
+          />
+          <h1 className="mt-4.75 text-center font-serif text-3xl leading-8.25 font-semibold tracking-tight">
+            {gt("Where shall we begin?")}
+          </h1>
+          <div className="mt-2.5 flex max-w-full flex-wrap items-baseline justify-center gap-x-2 gap-y-1 text-center text-ui-body text-muted-foreground">
+            {hasResolvedProject && !isScratchDraft ? (
+              <span className="max-w-52 truncate">{projectSelector}</span>
+            ) : null}
+            <p>{gt("Bring an idea, a few words or a passage to Tianshu.")}</p>
+          </div>
+        </>
+      ) : (
+        <>
+          <TianshuWordmark className="mb-4 h-20" />
+          <h1 className="text-center text-2xl font-semibold tracking-tight">
+            {hasResolvedProject && !isScratchDraft ? (
+              <>
+                {uiText("{greeting}, what would you like to do in", { greeting: uiText(greeting) })}{" "}
+                <span className="new-chat-project-name">{projectSelector}</span> {uiText("today?")}
+              </>
+            ) : (
+              uiText("{greeting}, what would you like to do today?", { greeting: uiText(greeting) })
+            )}
+          </h1>
+          {hasContinuation ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              {uiText("Start something new, or continue below")}
+            </p>
+          ) : null}
+        </>
+      )}
       {!hasResolvedProject && !isScratchDraft ? (
         <div className="mt-2">{projectSelector}</div>
       ) : null}

@@ -294,7 +294,8 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { BuildingIcon, PlayIcon, ReplyIcon, SendIcon } from "lucide-react";
+import { useAlmaLayout } from "../../workbenchMode";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -563,6 +564,7 @@ const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
+  const alma = useAlmaLayout();
   const gt = useGT();
   const uiText = useUiText();
   const inboxRequest = useResumeCardStore((state) => {
@@ -3968,6 +3970,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <button
                     type="button"
                     data-chat-composer-transition-actions="true"
+                    data-alma-send={(alma && !showResumeAction) || undefined}
                     className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
                     disabled={collapsedComposerPrimaryActionDisabled}
                     aria-label={collapsedComposerPrimaryActionLabel}
@@ -3982,6 +3985,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {showResumeAction ? (
                       <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+                    ) : alma ? (
+                      <SendIcon className="size-4" aria-hidden="true" />
                     ) : (
                       <svg
                         width="16"

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import { EnvironmentAuthorizationError } from "./auth.ts";
+import { HerdrError, HerdrSnapshot, HerdrSnapshotInput } from "./herdr.ts";
 import {
   OrchestrationLoopAckResult,
   OrchestrationLoopError,
@@ -147,6 +148,7 @@ export const TIANSHU_METHODS = {
   subscribeThreadPlan: "subscribeThreadPlan",
   writeThreadPlan: "threadPlan.write",
   dailyNotesList: "dailyNotes.list",
+  herdrSnapshot: "herdr.snapshot",
   dailyNotesGet: "dailyNotes.get",
   dailyNotesSave: "dailyNotes.save",
 } as const;
@@ -446,7 +448,14 @@ const WsDailyNotesSaveRpc = Rpc.make(TIANSHU_METHODS.dailyNotesSave, {
   error: Schema.Union([DailyNoteError, EnvironmentAuthorizationError]),
 });
 
+const WsHerdrSnapshotRpc = Rpc.make(TIANSHU_METHODS.herdrSnapshot, {
+  payload: HerdrSnapshotInput,
+  success: HerdrSnapshot,
+  error: Schema.Union([HerdrError, EnvironmentAuthorizationError]),
+});
+
 export const tianshuRpcs = [
+  WsHerdrSnapshotRpc,
   WsSubscribeSubSessionProposalsRpc,
   WsRespondSubSessionProposalRpc,
   WsSubscribeDynamicWorkflowsRpc,

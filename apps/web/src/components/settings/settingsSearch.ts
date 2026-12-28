@@ -382,6 +382,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["macOS Mac Apple current standard appearance 界面 风格 苹果 毛玻璃"],
   },
   {
+    id: "alma-layout",
+    title: msg("Alma layout"),
+    to: "/settings/appearance",
+    searchTerms: [msg("Switch to classic layout"), msg("Switch to Alma layout")],
+  },
+  {
     // Prefixed because the slider control already owns the `appearance-contrast` id.
     id: "setting-appearance-contrast",
     title: msg("Contrast"),

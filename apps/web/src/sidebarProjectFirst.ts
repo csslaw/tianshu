@@ -227,15 +227,20 @@ function writeItem(key: string, value: string) {
   emit();
 }
 
-export function useSidebarGrouping(): SidebarGrouping {
+const ALMA_GROUPING_KEY = "tianshu:alma-sidebar-grouping:v1";
+
+export function useSidebarGrouping(alma = false): SidebarGrouping {
   return useSyncExternalStore(
     subscribe,
-    () => parseSidebarGrouping(readItem(SIDEBAR_GROUPING_STORAGE_KEY)),
+    () =>
+      parseSidebarGrouping(
+        alma ? (readItem(ALMA_GROUPING_KEY) ?? "none") : readItem(SIDEBAR_GROUPING_STORAGE_KEY),
+      ),
     () => "category",
   );
 }
-export function setSidebarGrouping(grouping: SidebarGrouping) {
-  writeItem(SIDEBAR_GROUPING_STORAGE_KEY, grouping);
+export function setSidebarGrouping(grouping: SidebarGrouping, alma = false) {
+  writeItem(alma ? ALMA_GROUPING_KEY : SIDEBAR_GROUPING_STORAGE_KEY, grouping);
 }
 
 let pinnedRaw: string | null | undefined;

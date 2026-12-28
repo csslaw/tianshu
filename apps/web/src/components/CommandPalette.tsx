@@ -141,6 +141,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { useCollabRooms } from "../state/collabRooms";
+import { useWorkbenchMode } from "../workbenchMode";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -523,6 +524,7 @@ function OpenCommandPaletteDialog(props: {
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const rooms = useCollabRooms(primaryEnvironmentId);
+  const alma = useWorkbenchMode((state) => state.alma);
   const vibeLearningKnowledge = useVibeLearningKnowledge(primaryEnvironmentId);
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
@@ -1907,6 +1909,27 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push(
+    {
+      kind: "action",
+      value: "action:herdr-core",
+      title: gt("Herdr Core"),
+      searchTerms: ["hc", "terminal", uiText("Terminal")],
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/herdr" });
+      },
+    },
+    {
+      kind: "action",
+      value: "action:workbench-layout",
+      title: alma ? gt("Switch to classic layout") : gt("Switch to Alma layout"),
+      searchTerms: ["Alma", uiText("Tianshu")],
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => useWorkbenchMode.getState().setAlma(!alma),
+    },
+  );
 
   if (dailyNotesEnabled) {
     actionItems.push({

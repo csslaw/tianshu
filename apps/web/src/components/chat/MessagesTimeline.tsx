@@ -1,3 +1,5 @@
+import { CHAT_ROW_GUTTER } from "../../alma/upstream/chatColumn";
+import { useAlmaLayout } from "../../workbenchMode";
 import { useUiText } from "~/i18n/useUiText";
 import { timelineLabel } from "~/i18n/timelineLabel";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -1697,6 +1699,7 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const alma = useAlmaLayout();
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -1710,6 +1713,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   return (
     <div
       className={cn(
+        alma && CHAT_ROW_GUTTER,
         isWorkLogRow || isSubagentGroup
           ? undefined
           : row.kind === "turn-fold" || row.kind === "working"

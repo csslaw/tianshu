@@ -52,6 +52,7 @@ export * from "./dynamicWorkflow.ts";
 export * from "./swarm.ts";
 export * from "./threadPlan.ts";
 export * from "./dailyNotes.ts";
+export * from "./herdr.ts";
 export * from "./peerLink.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";

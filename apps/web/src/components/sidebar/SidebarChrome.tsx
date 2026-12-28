@@ -1,4 +1,6 @@
 import { TianshuWordmark } from "../TianshuWordmark";
+import { AlmaHeader, WorkbenchLayoutButton } from "../../alma/AlmaHeader";
+import { useAlmaLayout } from "../../workbenchMode";
 import { useUiText } from "~/i18n/useUiText";
 import { useMemoryProposalNotification } from "../settings/useMemoryProposalNotification";
 
@@ -58,10 +60,13 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  herdr,
 }: {
   isElectron: boolean;
+  herdr?: { waiting: number };
 }) {
   const stageLabel = useEnvironmentStageLabel();
+  const alma = useAlmaLayout();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
   const backdropVariant = resolveSidebarStageBackdropVariant(
@@ -72,6 +77,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     environmentIdentificationMode === "pill"
       ? resolveEnvironmentIdentificationPillLabel(stageLabel)
       : null;
+  if (alma || herdr) {
+    return (
+      <AlmaHeader electron={isElectron} backdrop={backdropVariant} pill={pillLabel} herdr={herdr} />
+    );
+  }
   return (
     <div
       className={cn(
@@ -134,7 +144,7 @@ export function SidebarBrandWidthProbe({
   );
 }
 
-function HistoryNavigationButton({
+export function HistoryNavigationButton({
   direction,
   onBackdrop,
 }: {
@@ -234,6 +244,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const legacySidebarEnabled = useLegacySidebarEnabled();
+  const alma = useAlmaLayout();
   const [moreOpen, setMoreOpen] = useState(false);
   useMemoryProposalNotification();
   const issuesSupported = useIssuesSupported();
@@ -317,51 +328,80 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         </>
       )}
       <SidebarThreadUndoNotice />
-      {legacySidebarEnabled ? (
-        <SidebarMenuItem className="shrink-0">
-          <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-            <Tooltip disabled={moreOpen}>
-              <TooltipTrigger
-                render={
-                  <PopoverTrigger
-                    render={<SidebarMenuButton aria-label={uiText("More actions")} size="icon" />}
-                  />
-                }
-              >
-                <EllipsisIcon />
-              </TooltipTrigger>
-              <TooltipPopup side="top">{uiText("More actions")}</TooltipPopup>
-            </Tooltip>
-            <PopoverPopup side="top" align="start" width="sm" padding="compact">
-              <PopoverTitle>{uiText("More actions")}</PopoverTitle>
-              <div className="mt-2 flex flex-col items-start gap-1">
+      <SidebarMenuItem className="shrink-0">
+        <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+          <Tooltip disabled={moreOpen}>
+            <TooltipTrigger
+              render={
+                <PopoverTrigger
+                  render={
+                    <SidebarMenuButton
+                      aria-label={uiText("More actions")}
+                      data-testid="workbench-more"
+                      size="icon"
+                    />
+                  }
+                />
+              }
+            >
+              <EllipsisIcon />
+            </TooltipTrigger>
+            <TooltipPopup side="top">{uiText("More actions")}</TooltipPopup>
+          </Tooltip>
+          <PopoverPopup side="top" align="start" width="sm" padding="compact">
+            <PopoverTitle>{uiText("More actions")}</PopoverTitle>
+            <div className="mt-2 flex flex-col items-start gap-1">
+              <WorkbenchLayoutButton onChange={() => setMoreOpen(false)} />
+              {alma ? (
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() => {
                     setMoreOpen(false);
-                    openRecentWork();
+                    closeMobileSidebar();
+                    void navigate({ to: "/" });
                   }}
                 >
-                  {uiText("Recent and saved for later")}
+                  {gt("T3 Code home")}
                 </Button>
-                {pullRequestsSupported ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      handlePullRequestsClick();
-                    }}
-                  >
-                    {uiText("Pull Requests")}
-                  </Button>
-                ) : null}
-              </div>
-            </PopoverPopup>
-          </Popover>
-        </SidebarMenuItem>
-      ) : null}
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setMoreOpen(false);
+                  closeMobileSidebar();
+                  void navigate({ to: "/herdr" });
+                }}
+              >
+                {gt("Herdr Core")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setMoreOpen(false);
+                  openRecentWork();
+                }}
+              >
+                {uiText("Recent and saved for later")}
+              </Button>
+              {pullRequestsSupported ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    handlePullRequestsClick();
+                  }}
+                >
+                  {uiText("Pull Requests")}
+                </Button>
+              ) : null}
+            </div>
+          </PopoverPopup>
+        </Popover>
+      </SidebarMenuItem>
       <SidebarUpdatePill />
     </SidebarMenu>
   );

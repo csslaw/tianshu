@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeUtil from "node:util";
 import { fetchLody, syncLody } from "./sync-lody.ts";
+import { fetchAlma, syncAlma } from "./sync-alma.ts";
 
 type Selection = { pick?: string; recent?: string; path?: string };
 const upstream = "refs/remotes/upstream/main";
@@ -94,6 +95,7 @@ if (import.meta.main) {
       path: { type: "string" },
       fetch: { type: "boolean" },
       lody: { type: "string" },
+      alma: { type: "string" },
     },
   });
   const root = NodePath.resolve(import.meta.dirname, "..");
@@ -115,6 +117,9 @@ if (import.meta.main) {
   }
   const lody = values.lody ?? (values.fetch ? fetchLody(root) : undefined);
   NodeProcess.stdout.write(await syncLody(root, lody));
+  NodeProcess.stdout.write(
+    await syncAlma(root, values.alma ?? (values.fetch ? fetchAlma(root) : undefined)),
+  );
   const { head, tip, base, count, checks } = inspectT3(root, values);
   const report = (line: string) => NodeProcess.stdout.write(line + "\n");
   report(

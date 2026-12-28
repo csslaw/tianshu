@@ -23,6 +23,7 @@ import {
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
+import { useWorkbenchMode } from "../../workbenchMode";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -93,6 +94,7 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
 };
 
 export function AppearanceSettingsPanel() {
+  const alma = useWorkbenchMode((state) => state.alma);
   const searchableSetting = useSearchableSetting();
   const {
     appearanceMode,
@@ -174,6 +176,19 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="appearance-interface" title={gt("Interface")}>
+        <SettingsRow
+          {...searchableSetting("alma-layout")}
+          devicePreference
+          title={gt("Alma layout")}
+          description={gt("Use Alma’s sidebar, chat column and tool rail on this device.")}
+          control={
+            <Switch
+              aria-label={gt("Alma layout")}
+              checked={alma}
+              onCheckedChange={(enabled) => useWorkbenchMode.getState().setAlma(enabled)}
+            />
+          }
+        />
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={gt("Adjust the contrast of colors and borders across the interface.")}

@@ -7,6 +7,7 @@ import { expect, it } from "vite-plus/test";
 
 import { inspectT3 } from "./check-upstream.ts";
 import { syncLody } from "./sync-lody.ts";
+import { syncAlma } from "./sync-alma.ts";
 
 function checkout() {
   const root = NodeFS.realpathSync(
@@ -71,6 +72,17 @@ it("previews each T3 change against the same committed tree and leaves local edi
   expect(source.git("rev-parse", "HEAD")).toBe(head);
   expect(source.git("status", "--porcelain")).toBe(status);
   expect(NodeFS.readFileSync(NodePath.join(source.root, "shared.txt"), "utf8")).toBe("draft\n");
+});
+
+it("keeps the Alma renderer reproducible and isolates it from workbench edits", async () => {
+  using app = checkout();
+  const root = NodePath.resolve(import.meta.dirname, "..");
+  const folder = "apps/web/src/alma/upstream";
+  NodeFS.cpSync(NodePath.join(root, folder), NodePath.join(app.root, folder), { recursive: true });
+  app.write("apps/web/src/alma/local.css", "/* a local rule */");
+  await expect(syncAlma(app.root)).resolves.toContain("match the lock");
+  app.write(`${folder}/palette.css`, "/* local edit */");
+  await expect(syncAlma(app.root)).rejects.toThrow("differ from the lock");
 });
 
 it("previews the Lody patch, pins the reviewed commit and stops on source or dependency drift", async () => {

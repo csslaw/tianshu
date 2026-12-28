@@ -1,0 +1,9 @@
+/* Adapted from yetone/alma (MIT) desktop-native/internal/app/mg_tokens.go */
+[data-alma] {
+  --alma-text: 13px;
+  --alma-text-menu: 12.5px;
+  --alma-text-sub: 11.5px;
+  --alma-row-h: 30px;
+  --alma-row-radius: 7px;
+  --alma-icon-btn: 26px;
+}

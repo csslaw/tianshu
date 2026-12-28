@@ -24,6 +24,7 @@ import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-reques
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatLearningRouteImport } from './routes/_chat.learning'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
+import { Route as ChatHerdrRouteImport } from './routes/_chat.herdr'
 import { Route as ChatDailyNotesRouteImport } from './routes/_chat.daily-notes'
 import { Route as ChatRoomsIndexRouteImport } from './routes/_chat.rooms.index'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
@@ -132,6 +133,11 @@ const ChatLearningRoute = ChatLearningRouteImport.update({
 const ChatIssuesRoute = ChatIssuesRouteImport.update({
   id: '/issues',
   path: '/issues',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatHerdrRoute = ChatHerdrRouteImport.update({
+  id: '/herdr',
+  path: '/herdr',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatDailyNotesRoute = ChatDailyNotesRouteImport.update({
@@ -328,6 +334,7 @@ export interface FileRoutesByFullPath {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/daily-notes': typeof ChatDailyNotesRoute
+  '/herdr': typeof ChatHerdrRoute
   '/issues': typeof ChatIssuesRoute
   '/learning': typeof ChatLearningRoute
   '/new': typeof ChatNewRoute
@@ -378,6 +385,7 @@ export interface FileRoutesByTo {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/daily-notes': typeof ChatDailyNotesRoute
+  '/herdr': typeof ChatHerdrRoute
   '/issues': typeof ChatIssuesRoute
   '/learning': typeof ChatLearningRoute
   '/new': typeof ChatNewRoute
@@ -431,6 +439,7 @@ export interface FileRoutesById {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/_chat/daily-notes': typeof ChatDailyNotesRoute
+  '/_chat/herdr': typeof ChatHerdrRoute
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/learning': typeof ChatLearningRoute
   '/_chat/new': typeof ChatNewRoute
@@ -485,6 +494,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/daily-notes'
+    | '/herdr'
     | '/issues'
     | '/learning'
     | '/new'
@@ -535,6 +545,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/daily-notes'
+    | '/herdr'
     | '/issues'
     | '/learning'
     | '/new'
@@ -587,6 +598,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/_chat/daily-notes'
+    | '/_chat/herdr'
     | '/_chat/issues'
     | '/_chat/learning'
     | '/_chat/new'
@@ -748,6 +760,13 @@ declare module '@tanstack/react-router' {
       path: '/issues'
       fullPath: '/issues'
       preLoaderRoute: typeof ChatIssuesRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/herdr': {
+      id: '/_chat/herdr'
+      path: '/herdr'
+      fullPath: '/herdr'
+      preLoaderRoute: typeof ChatHerdrRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/daily-notes': {
@@ -1066,6 +1085,7 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 
 interface ChatRouteChildren {
   ChatDailyNotesRoute: typeof ChatDailyNotesRoute
+  ChatHerdrRoute: typeof ChatHerdrRoute
   ChatIssuesRoute: typeof ChatIssuesRoute
   ChatLearningRoute: typeof ChatLearningRoute
   ChatNewRoute: typeof ChatNewRoute
@@ -1082,6 +1102,7 @@ interface ChatRouteChildren {
 
 const ChatRouteChildren: ChatRouteChildren = {
   ChatDailyNotesRoute: ChatDailyNotesRoute,
+  ChatHerdrRoute: ChatHerdrRoute,
   ChatIssuesRoute: ChatIssuesRoute,
   ChatLearningRoute: ChatLearningRoute,
   ChatNewRoute: ChatNewRoute,

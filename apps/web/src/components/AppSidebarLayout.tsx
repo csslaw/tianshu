@@ -1,7 +1,10 @@
 import { useUiText } from "~/i18n/useUiText";
 import LegacyThreadSidebar from "./LegacySidebar";
 import { useLegacySidebarEnabled } from "../hooks/useSettings";
-import { useWorkbenchMode } from "../workbenchMode";
+import { AlmaLayoutContext, useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
+import { HerdrProvider } from "../herdr/HerdrProvider";
+import { HerdrSidebar } from "../herdr/HerdrSidebar";
+import "../alma/workbench.css";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -327,6 +330,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const { toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
+  const alma = useAlmaLayout();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
@@ -397,7 +401,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       )}
       data-sidebar-control=""
     >
-      {showSidebar ? (
+      {showSidebar && !(alma && isSidebarVisible) ? (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -434,6 +438,7 @@ export function AppSidebarLayout({
   const sidebarArea = workspaceAreaProps("sidebar", 0, text("Threads"));
   const customSidebar = useLegacySidebarEnabled();
   const workbenchMode = useWorkbenchMode((state) => state.mode);
+  const alma = useWorkbenchMode((state) => state.alma);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -442,6 +447,7 @@ export function AppSidebarLayout({
     usePanelAnimationSettings();
   const pathname = useLocation({ select: (location) => location.pathname });
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
+  const herdr = pathname === "/herdr";
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
@@ -474,51 +480,60 @@ export function AppSidebarLayout({
   } as CSSProperties;
 
   return (
-    <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-      <SidebarProvider
-        suspended={workbenchMode === "focus" && !pathname.startsWith("/settings")}
-        onResume={() => useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode)}
-        className="h-dvh! min-h-0!"
-        data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        storageKey="chat_thread_sidebar_open"
-        style={sidebarProviderStyle}
-      >
-        {showSidebar ? (
-          <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-            <Sidebar
-              side="left"
-              collapsible="offcanvas"
-              data-app-sidebar=""
-              {...sidebarArea}
-              role="navigation"
-              aria-label={gt("Threads")}
-              resizable={{
-                maxWidth: sidebarMaximumWidth,
-                minWidth: sidebarMinimumWidth,
-                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                  nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                onResize: setSidebarWidth,
-              }}
-              style={windowControlsInsetStyle}
-            >
-              {customSidebar && workbenchMode !== "full" ? (
-                <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
-              ) : (
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              )}
-              <SidebarRail onDoubleClick={resetSidebarWidth} />
-            </Sidebar>
-          </>
-        ) : null}
-        {showSidebar ? <DailyNotesPinnedColumn /> : null}
-        {children}
-        <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} />
-        {isElectron ? <HistorySwipeNavigation /> : null}
-      </SidebarProvider>
-    </PanelAnimationSuppressionProvider>
+    <AlmaLayoutContext value={alma}>
+      <HerdrProvider active={herdr}>
+        <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
+          <SidebarProvider
+            suspended={workbenchMode === "focus" && !pathname.startsWith("/settings") && !herdr}
+            data-alma={alma ? "" : undefined}
+            onResume={() =>
+              useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode)
+            }
+            className="h-dvh! min-h-0!"
+            data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+            storageKey="chat_thread_sidebar_open"
+            style={sidebarProviderStyle}
+          >
+            {showSidebar ? (
+              <>
+                <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+                <Sidebar
+                  side="left"
+                  collapsible="offcanvas"
+                  data-app-sidebar=""
+                  {...sidebarArea}
+                  role="navigation"
+                  aria-label={gt("Threads")}
+                  resizable={{
+                    maxWidth: sidebarMaximumWidth,
+                    minWidth: sidebarMinimumWidth,
+                    shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                      nextWidth <= currentWidth ||
+                      wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                    storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                    onResize: setSidebarWidth,
+                  }}
+                  style={windowControlsInsetStyle}
+                >
+                  {herdr ? (
+                    <HerdrSidebar />
+                  ) : customSidebar && workbenchMode !== "full" ? (
+                    <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
+                  ) : (
+                    <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                  )}
+                  <SidebarRail onDoubleClick={resetSidebarWidth} />
+                </Sidebar>
+              </>
+            ) : null}
+            {showSidebar ? <DailyNotesPinnedColumn /> : null}
+            {children}
+            <BackgroundThreadAnnouncer />
+            <SidebarControl showSidebar={showSidebar} />
+            {isElectron ? <HistorySwipeNavigation /> : null}
+          </SidebarProvider>
+        </PanelAnimationSuppressionProvider>
+      </HerdrProvider>
+    </AlmaLayoutContext>
   );
 }

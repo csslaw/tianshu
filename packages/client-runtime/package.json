@@ -683,6 +683,10 @@
       "types": "./src/state/vibeLearning.ts",
       "import": "./src/state/vibeLearning.ts"
     },
+    "./state/herdr": {
+      "types": "./src/state/herdr.ts",
+      "import": "./src/state/herdr.ts"
+    },
     "./state/daily-notes": {
       "types": "./src/state/dailyNotes.ts",
       "import": "./src/state/dailyNotes.ts"

@@ -1,3 +1,5 @@
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useAlmaLayout } from "../../workbenchMode";
 import { uiText } from "../../i18n";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -47,6 +49,7 @@ import {
   sidebarRelativeTime,
 } from "../../sidebarInboxPresentation";
 import { useInboxCountBounce, useInboxExitRows } from "~/lib/workbenchMotion";
+import { collectActiveWork } from "../../sidebarActiveWork";
 import { ActiveWorkOverview } from "./ActiveWorkOverview";
 import { InboxQuickActions, InboxStatusDot } from "./InboxQuickActions";
 import { useThreadActions } from "../../hooks/useThreadActions";
@@ -82,6 +85,8 @@ export function WorkbenchInbox({
   activeKey: string | null;
   navigate: (ref: ScopedThreadRef) => void;
 }) {
+  const alma = useAlmaLayout();
+  const [expanded, setExpanded] = useState(false);
   const boardTasks = useTaskBoard((s) => (s.error ? null : s.data));
   const hidden = useResumeCardStore((state) => state.hidden);
   const selected = useResumeCardStore((state) => state.selected);
@@ -477,35 +482,77 @@ export function WorkbenchInbox({
   const exiting = useInboxExitRows(rows, allKeys);
   const displayedRows = [...rows];
   for (const row of exiting) displayedRows.splice(row.index, 0, row);
+  const collapsed = alma && !expanded;
+  const running = collapsed ? collectActiveWork(threads).length : 0;
+  const overview = (
+    <ActiveWorkOverview
+      threads={threads}
+      projects={projects}
+      activeKey={activeKey}
+      navigate={navigate}
+      incomplete={incomplete}
+    />
+  );
   return (
     <>
-      <ActiveWorkOverview
-        threads={threads}
-        projects={projects}
-        activeKey={activeKey}
-        navigate={navigate}
-        incomplete={incomplete}
-      />
+      {alma ? (
+        <Tooltip disabled={!nextShortcut || attention.length === 0}>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-expanded={expanded}
+                data-testid="alma-inbox"
+                onClick={() => setExpanded(!expanded)}
+                className="flex min-h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-sidebar-foreground hover:bg-accent"
+              />
+            }
+          >
+            {expanded ? (
+              <ChevronDownIcon className="size-3 shrink-0" />
+            ) : (
+              <ChevronRightIcon className="size-3 shrink-0" />
+            )}
+            <span className="truncate">{uiText("Needs my attention")}</span>
+            <span ref={badgeRef} className={cn("ml-auto", sidebarCountClass(badge.tone))}>
+              {badge.count}
+            </span>
+            {running > 0 ? (
+              <span className="shrink-0 text-sidebar-muted-foreground">
+                {uiText("Running")} · {running}
+              </span>
+            ) : null}
+          </TooltipTrigger>
+          <TooltipPopup side="right">
+            {uiText("Next item ")}
+            {nextShortcut}
+          </TooltipPopup>
+        </Tooltip>
+      ) : (
+        overview
+      )}
       <SidebarMenu>
         {/* Nothing listed: the row stays out of the way. */}
-        {exiting.length > 0 || allRows.length > 0 ? (
+        {!collapsed && (exiting.length > 0 || allRows.length > 0) ? (
           <SidebarMenuItem>
-            <div className={cn(SIDEBAR_CAP_CLASS, "group/inbox-cap")} data-sidebar-cap="">
-              <span>{uiText("Needs my attention")}</span>
-              {nextShortcut && attention.length > 0 ? (
-                <span className="tracking-normal opacity-0 transition-opacity group-hover/inbox-cap:opacity-85 motion-reduce:transition-none">
-                  {uiText("Next item ")}
-                  {nextShortcut}
+            {!alma ? (
+              <div className={cn(SIDEBAR_CAP_CLASS, "group/inbox-cap")} data-sidebar-cap="">
+                <span>{uiText("Needs my attention")}</span>
+                {nextShortcut && attention.length > 0 ? (
+                  <span className="tracking-normal opacity-0 transition-opacity group-hover/inbox-cap:opacity-85 motion-reduce:transition-none">
+                    {uiText("Next item ")}
+                    {nextShortcut}
+                  </span>
+                ) : null}
+                <span
+                  ref={badgeRef}
+                  aria-label={`${uiText("Needs my attention")} · ${uiText("{count} items", { count: badge.count })}`}
+                  className={cn("ml-auto", sidebarCountClass(badge.tone))}
+                >
+                  {badge.count}
                 </span>
-              ) : null}
-              <span
-                ref={badgeRef}
-                aria-label={`${uiText("Needs my attention")} · ${uiText("{count} items", { count: badge.count })}`}
-                className={cn("ml-auto", sidebarCountClass(badge.tone))}
-              >
-                {badge.count}
-              </span>
-            </div>
+              </div>
+            ) : null}
             {displayedRows.length > 0 ? (
               <ul aria-label={uiText("Conversations that need my attention")}>
                 {displayedRows.map(
@@ -622,7 +669,7 @@ export function WorkbenchInbox({
             ) : null}
           </SidebarMenuItem>
         ) : null}
-        {doneToday.length > 0 ? (
+        {!collapsed && doneToday.length > 0 ? (
           <SidebarMenuItem data-inbox-done-today="">
             <button
               type="button"
@@ -701,6 +748,7 @@ export function WorkbenchInbox({
           </Dialog>
         </SidebarMenuItem>
       </SidebarMenu>
+      {alma && expanded ? overview : null}
     </>
   );
 }

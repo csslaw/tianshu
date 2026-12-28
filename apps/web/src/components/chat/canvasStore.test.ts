@@ -31,8 +31,9 @@ const preview: ChatCanvasPreview = {
 
 describe("chat canvas model", () => {
   it("shows the details card inline only where the canvas fits it beside the chat", () => {
-    const resolve = (width: number, narrowestWidth = width) =>
+    const resolve = (width: number, narrowestWidth = width, preferPopover = false) =>
       resolveChatCanvasModel({
+        preferPopover,
         measurements: { ...measurements(width), narrowestWidth },
         detailsCardMeasurement: null,
         threadRef,
@@ -40,6 +41,7 @@ describe("chat canvas model", () => {
         detailsCardInlineOpen: true,
       }).detailsCardMode;
     expect(resolve(1400)).toBe("inline");
+    expect(resolve(1400, 1400, true)).toBe("popover");
     expect(resolve(900)).toBe("popover");
     expect(resolve(1400, 900)).toBe("popover");
   });

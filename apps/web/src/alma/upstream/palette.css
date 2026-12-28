@@ -1,0 +1,37 @@
+/* Adapted from yetone/alma (MIT) desktop-native/internal/theme/theme.go */
+[data-alma] {
+  --alma-background: #f4f4f6;
+  --alma-foreground: #1c1c21;
+  --alma-card: #ffffff;
+  --alma-popover: #ffffff;
+  --alma-primary: #45474e;
+  --alma-primary-foreground: #ffffff;
+  --alma-secondary: #f1f1f4;
+  --alma-secondary-fg: #4b4b53;
+  --alma-muted-foreground: #85858d;
+  --alma-accent: #e9e9ee;
+  --alma-border: #e3e3e8;
+  --alma-sidebar: #f4f4f6;
+  --alma-sidebar-accent: #ffffff;
+  --alma-sidebar-acc-fg: #1c1c21;
+  --alma-row-fg: #4b4b53;
+  --alma-composer-bg: #ffffff;
+}
+.dark [data-alma] {
+  --alma-background: #1a1a1e;
+  --alma-foreground: #ededf1;
+  --alma-card: #232327;
+  --alma-popover: #26262b;
+  --alma-primary: #c6c8ce;
+  --alma-primary-foreground: #17181b;
+  --alma-secondary: #2d2d33;
+  --alma-secondary-fg: #b9b9c1;
+  --alma-muted-foreground: #8b8b94;
+  --alma-accent: #36363d;
+  --alma-border: #333339;
+  --alma-sidebar: #1a1a1e;
+  --alma-sidebar-accent: #232327;
+  --alma-sidebar-acc-fg: #ededf1;
+  --alma-row-fg: #b9b9c1;
+  --alma-composer-bg: #232327;
+}
