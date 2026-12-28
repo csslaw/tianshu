@@ -1,3 +1,4 @@
+import { AlmaReadingSurface, type ReadingOptions } from "../../alma/AlmaReader";
 import { CHAT_ROW_GUTTER } from "../../alma/upstream/chatColumn";
 import { useAlmaLayout } from "../../workbenchMode";
 import { useUiText } from "~/i18n/useUiText";
@@ -349,7 +350,22 @@ interface MessagesTimelineProps {
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
 }
-export function MessagesTimeline(props: MessagesTimelineProps) {
+export function MessagesTimeline({
+  reader,
+  ...props
+}: MessagesTimelineProps & { reader?: ReadingOptions | undefined }) {
+  return (
+    <AlmaReadingSurface
+      reader={reader}
+      entries={props.timelineEntries}
+      threadKey={props.routeThreadKey}
+    >
+      <TimelineWithFind {...props} />
+    </AlmaReadingSurface>
+  );
+}
+
+function TimelineWithFind(props: MessagesTimelineProps) {
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
   return (

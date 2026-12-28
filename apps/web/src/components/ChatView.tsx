@@ -2118,17 +2118,16 @@ export default function ChatView(props: ChatViewProps) {
   );
   // Selects only the mode, so canvas resizes rerender the chat view only when the
   // card switches presentation.
-  const threadPanelPresentation = useStore(
-    chatCanvasStore,
-    (state) =>
-      resolveChatCanvasModel({
-        preferPopover: alma,
-        measurements: state.measurements,
-        detailsCardMeasurement: state.detailsCardMeasurement,
-        threadRef: activeThreadRef,
-        preview: canvasPreview,
-        detailsCardInlineOpen: threadPanelInlineOpen,
-      }).detailsCardMode,
+  const threadPanelPresentation = useStore(chatCanvasStore, (state) =>
+    alma
+      ? "popover"
+      : resolveChatCanvasModel({
+          measurements: state.measurements,
+          detailsCardMeasurement: state.detailsCardMeasurement,
+          threadRef: activeThreadRef,
+          preview: canvasPreview,
+          detailsCardInlineOpen: threadPanelInlineOpen,
+        }).detailsCardMode,
   );
   const threadPanelOpen = useRightPanelStore(
     (state) =>
@@ -3817,7 +3816,7 @@ export default function ChatView(props: ChatViewProps) {
               enabled: threadFindEnabled,
             }}
             store={chatCanvasStore}
-            threadRef={activeThreadRef}
+            threadRef={alma ? null : activeThreadRef}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}

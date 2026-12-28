@@ -20,12 +20,14 @@
 
 ```sh
 vp run upstream:check --fetch
+vp run upstream:check --compare "$(git rev-parse HEAD^)"
 vp run upstream:check --recent 8 --path packages/shared/src
 vp run upstream:check --pick 35bb4790b5
 ```
 
 - `--fetch` 获取官方 T3 的 main，以及 Git 公共目录 `tianshu-upstreams/` 下独立的 `alma.git` 和 `lody.git` 裸仓缓存。也可传 `--alma <目录>` 或 `--lody <目录>`，读取自备仓已提交的 HEAD。
 - 无参数时先核对本地 Lody 和 Alma 文件，再用当前 `upstream/main` 试合并。部分克隆仍可能按需获取缺失对象。T3 只比较已提交的 HEAD，忽略本地草稿。Git 会写临时对象，工作区、索引和本地分支保持原样。
+- `--compare` 传入改版前的天枢提交号。它将这个提交和当前 HEAD 分别跟同一个 T3 版本试合并，列出新增和消失的冲突路径。示例对照上一提交。两次冲突总数相同时，具体文件也可能发生变化。
 - `--recent` 每次检查 1 至 20 个非合并提交，逐个对照同一 HEAD。`--path` 筛选涉及该目录的提交，仍按整个提交试合并。`--pick` 接受上游历史中的单父提交。示例提交仅用于演示。
 - `clean` 表示三方合并能产生有变化的结果，`unchanged` 表示结果和 HEAD 相同，`conflict` 表示需要人工处理。冲突返回非零，故障也会返回非零，须读具体报告。无匹配时不会列出候选。依赖前置提交、缺失测试和语义变化仍须审查。
 

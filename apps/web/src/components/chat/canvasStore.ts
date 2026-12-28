@@ -87,7 +87,6 @@ export function resolveChatCanvasModel({
   threadRef,
   preview,
   detailsCardInlineOpen,
-  preferPopover = false,
 }: {
   measurements: ChatCanvasMeasurements;
   detailsCardMeasurement: DetailsCardMeasurement | null;
@@ -95,7 +94,6 @@ export function resolveChatCanvasModel({
   threadRef: ScopedThreadRef | null;
   preview: ChatCanvasPreview | null;
   detailsCardInlineOpen: boolean;
-  preferPopover?: boolean;
 }) {
   const container = { width: measurements.width, height: measurements.height };
   const { findBar } = measurements;
@@ -103,15 +101,13 @@ export function resolveChatCanvasModel({
   const lane = { padding: measurements.padding, minChatWidth: measurements.minChatWidth };
   // The preview avoids where an open inline card would sit, whether or not a
   // preview overlap has pushed the card itself into popover mode.
-  const preferredDetailsCard = preferPopover
-    ? null
-    : resolveThreadDetailsCardLayout({
-        container,
-        narrowestWidth: measurements.narrowestWidth ?? measurements.width,
-        lane,
-        frame: null,
-        topInset: detailsCardTopInset,
-      });
+  const preferredDetailsCard = resolveThreadDetailsCardLayout({
+    container,
+    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+    lane,
+    frame: null,
+    topInset: detailsCardTopInset,
+  });
   // The canvas outlives thread switches, so a measurement only counts for the
   // thread whose card is shown now.
   const detailsCardMeasured =
@@ -144,16 +140,14 @@ export function resolveChatCanvasModel({
     detailsCard,
     findBar,
   });
-  const detailsCardPlacement = preferPopover
-    ? null
-    : resolveThreadDetailsCardLayout({
-        container,
-        narrowestWidth: measurements.narrowestWidth ?? measurements.width,
-        lane,
-        frame: layout.frame,
-        overlapsDetailsCard: layout.overlapsDetailsCard,
-        topInset: detailsCardTopInset,
-      });
+  const detailsCardPlacement = resolveThreadDetailsCardLayout({
+    container,
+    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+    lane,
+    frame: layout.frame,
+    overlapsDetailsCard: layout.overlapsDetailsCard,
+    topInset: detailsCardTopInset,
+  });
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
   return {
     container,

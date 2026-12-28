@@ -1,5 +1,5 @@
 import { useGT, useLocale } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
@@ -8,14 +8,36 @@ import { readingRows } from "./reader.logic";
 import { readerAssets } from "./readerAssets";
 import { readerFrame } from "./readerFrame";
 
-type Props = {
-  entries: ReadonlyArray<TimelineEntry>;
+export interface ReadingOptions {
   bottom: number;
   dark: boolean;
   onClose: () => void;
-};
+}
 
-export function AlmaReader({ entries, bottom, dark, onClose }: Props) {
+type Entries = ReadonlyArray<TimelineEntry>;
+
+export function AlmaReadingSurface({
+  reader,
+  entries,
+  threadKey,
+  children,
+}: {
+  reader: ReadingOptions | undefined;
+  entries: Entries;
+  threadKey: string;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <div className="contents" inert={reader ? true : undefined}>
+        {children}
+      </div>
+      {reader ? <AlmaReader key={threadKey} {...reader} entries={entries} /> : null}
+    </>
+  );
+}
+
+function AlmaReader({ entries, bottom, dark, onClose }: ReadingOptions & { entries: Entries }) {
   const gt = useGT();
   const language = useLocale();
   const rows = readingRows(entries);

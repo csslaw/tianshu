@@ -52,16 +52,28 @@ it("previews each T3 change against the same committed tree and leaves local edi
   source.commit("base");
   source.git("switch", "-qc", "other");
   source.write("shared.txt", "upstream\n");
+  source.write("new feature.txt", "upstream feature\n");
   const conflict = source.commit("conflict");
   source.write("new.txt", "extra\n");
   const clean = source.commit("clean");
   source.git("update-ref", "refs/remotes/upstream/main", clean);
   source.git("switch", "-q", "local");
+  source.write("new feature.txt", "local feature\n");
+  const before = source.commit("local implementation");
+  source.write("new feature.txt", "upstream feature\n");
   source.write("shared.txt", "fork\n");
   const head = source.commit("fork");
   source.write("shared.txt", "draft\n");
   const status = source.git("status", "--porcelain");
   expect(inspectT3(source.root, {}).checks[0]?.conflicts).toEqual(["shared.txt"]);
+  expect(inspectT3(source.root, { compare: before }).comparison).toEqual({
+    revision: before,
+    count: 1,
+    added: ["shared.txt"],
+    removed: ["new feature.txt"],
+  });
+  expect(() => inspectT3(source.root, { compare: clean })).toThrow();
+  expect(() => inspectT3(source.root, { compare: before, recent: "2" })).toThrow();
   expect(inspectT3(source.root, { recent: "2" }).checks).toMatchObject([
     { revision: clean, status: "clean" },
     { revision: conflict, status: "conflict" },

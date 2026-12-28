@@ -58,6 +58,11 @@ test(
     await expect(screen.getByTestId("alma-tools")).toBeVisible();
     await expect(screen.getByText("Keep this unsent draft")).toBeVisible();
     await app.screenshot("restored");
+    await browser.locator('[data-alma-switch] [role="radio"]').last().tap();
+    await expect(screen.getByTestId("herdr-page")).toBeVisible();
+    await browser.locator('[data-alma-switch] [role="radio"]').first().tap();
+    await expect(screen.getByTestId("herdr-page")).not.toBeVisible();
+    await expect(screen.getByText("Keep this unsent draft")).toBeVisible();
     await browser.locator('[data-testid="alma-tools"] [data-thread-panel-toggle]').tap();
     await expect(browser.locator("[data-thread-details-card]")).toBeVisible();
     await app.screenshot("details");

@@ -6,7 +6,7 @@ import * as NodeUtil from "node:util";
 import { fetchLody, syncLody } from "./sync-lody.ts";
 import { fetchAlma, syncAlma } from "./sync-alma.ts";
 
-type Selection = { pick?: string; recent?: string; path?: string };
+type Selection = { pick?: string; recent?: string; path?: string; compare?: string };
 const upstream = "refs/remotes/upstream/main";
 
 function git(root: string, ...args: string[]) {
@@ -41,7 +41,18 @@ function preview(root: string, head: string, revision: string, single: boolean) 
   return { revision, status, conflicts, subject: git(root, "log", "-1", "--format=%s", revision) };
 }
 
-export function inspectT3(root: string, { pick, recent, path }: Selection) {
+function compareConflicts(root: string, revision: string, check: ReturnType<typeof preview>) {
+  const previous = new Set(preview(root, revision, check.revision, false).conflicts);
+  const current = new Set(check.conflicts);
+  return {
+    revision,
+    count: previous.size,
+    added: [...current.difference(previous)],
+    removed: [...previous.difference(current)],
+  };
+}
+
+export function inspectT3(root: string, { pick, recent, path, compare }: Selection) {
   if (pick !== undefined && recent !== undefined) throw new Error("Choose --pick or --recent.");
   if (path !== undefined && recent === undefined) throw new Error("--path requires --recent.");
   if (recent !== undefined && !/^([1-9]|1[0-9]|20)$/.test(recent))
@@ -49,6 +60,15 @@ export function inspectT3(root: string, { pick, recent, path }: Selection) {
   const head = git(root, "rev-parse", "--verify", "HEAD");
   const tip = git(root, "rev-parse", "--verify", upstream);
   const base = git(root, "merge-base", head, tip);
+  let previous: string | undefined;
+  if (compare !== undefined) {
+    if (pick !== undefined || recent !== undefined)
+      throw new Error("--compare requires a full merge preview.");
+    if (!/^[a-f0-9]{7,40}$/.test(compare))
+      throw new Error("Use a Tianshu commit id with --compare.");
+    previous = git(root, "rev-parse", "--verify", `${compare}^{commit}`);
+    git(root, "merge-base", "--is-ancestor", previous, head);
+  }
   let revisions = [tip];
   if (pick !== undefined) {
     if (!/^[a-f0-9]{7,40}$/.test(pick)) throw new Error("Use a T3 commit id with --pick.");
@@ -76,14 +96,16 @@ export function inspectT3(root: string, { pick, recent, path }: Selection) {
       .filter(Boolean);
   }
   const count = git(root, "rev-list", "--count", `${head}..${tip}`);
+  const checks = revisions.map((rev) =>
+    preview(root, head, rev, pick !== undefined || recent !== undefined),
+  );
   return {
     head,
     tip,
     base,
     count,
-    checks: revisions.map((rev) =>
-      preview(root, head, rev, pick !== undefined || recent !== undefined),
-    ),
+    checks,
+    comparison: previous && checks[0] ? compareConflicts(root, previous, checks[0]) : undefined,
   };
 }
 
@@ -92,6 +114,7 @@ if (import.meta.main) {
     options: {
       pick: { type: "string" },
       recent: { type: "string" },
+      compare: { type: "string" },
       path: { type: "string" },
       fetch: { type: "boolean" },
       lody: { type: "string" },
@@ -120,7 +143,7 @@ if (import.meta.main) {
   NodeProcess.stdout.write(
     await syncAlma(root, values.alma ?? (values.fetch ? fetchAlma(root) : undefined)),
   );
-  const { head, tip, base, count, checks } = inspectT3(root, values);
+  const { head, tip, base, count, checks, comparison } = inspectT3(root, values);
   const report = (line: string) => NodeProcess.stdout.write(line + "\n");
   report(
     `Tianshu HEAD ${head} (committed files only)\nT3 main ${tip}\nBase ${base} · ${count} upstream commits outside HEAD`,
@@ -136,6 +159,14 @@ if (import.meta.main) {
       report(`  ${check.conflicts.length} conflicting paths. Showing up to 12.`);
       for (const path of check.conflicts.slice(0, 12)) report(`  ${JSON.stringify(path)}`);
     }
+  }
+  if (comparison) {
+    const { revision, count: prior, added, removed } = comparison;
+    report(
+      `Compared with Tianshu ${revision} (same T3 tip, ${prior} conflicting paths): +${added.length} -${removed.length}`,
+    );
+    for (const path of added) report(`  + ${JSON.stringify(path)}`);
+    for (const path of removed) report(`  - ${JSON.stringify(path)}`);
   }
   if (checks.some((check) => check.status === "conflict")) process.exitCode = 1;
 }
