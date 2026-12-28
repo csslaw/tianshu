@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import { useUiText } from "~/i18n/useUiText";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ShieldCheckIcon, FilePenIcon, TerminalIcon } from "lucide-react";
@@ -50,6 +51,7 @@ function ApprovalCard({
   input: TrailApprovalInput;
 }) {
   const uiText = useUiText();
+  const m = useMessages();
   const ref = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
@@ -220,7 +222,9 @@ function ApprovalCard({
             aria-description={option.warning}
             onClick={() => void respond(option.decision)}
           >
-            {approvalOptionLabel(option.label)}
+            {options === DEFAULT_APPROVAL_OPTIONS
+              ? m(option.label)
+              : approvalOptionLabel(option.label)}
             {option.warning ? <small>{uiText(option.warning)}</small> : null}
           </button>
         ))}

@@ -106,6 +106,10 @@ it("opens for a pending approval, uses only provider options, and advances the q
   await expect.element(screen.getByText("✕ 已拒绝")).toBeVisible();
   expect(screen.container.querySelector(".trail-approval")).toBeNull();
   await expect.element(screen.getByRole("button", { name: "撤销" })).not.toBeInTheDocument();
+  const { options: _options, ...defaults } = request("builtin");
+  await screen.rerender(trail({ ...data, pending: [defaults] }));
+  await screen.getByRole("button", { name: "批准", exact: true }).click();
+  expect(data.onRespond).toHaveBeenLastCalledWith(defaults.requestId, "accept");
 });
 it("does not infer success, double-submit, or enable held, disconnected and unavailable requests", async () => {
   let finish!: (result: unknown) => void;
