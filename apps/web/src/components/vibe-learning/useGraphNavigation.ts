@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 import { observeResize } from "~/lib/observeResize";
-import type { Point } from "./knowledgeGraphLayout";
+import type { KnowledgeGraph, Point } from "./knowledgeGraphLayout";
+import { useGraphMotion } from "./useGraphMotion";
 import { fit, zoomAt, type Camera, type GraphPoint } from "./knowledgeGraphView";
 
 interface Pointer extends Point {
@@ -14,13 +15,17 @@ function nodeTarget(target: EventTarget) {
     : null;
 }
 
-export function useGraphNavigation(onPick: (id: string | null) => void, local: boolean) {
+export function useGraphNavigation(
+  onPick: (id: string | null) => void,
+  local: boolean,
+  graph: KnowledgeGraph,
+) {
   const ref = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hover, setHover] = useState<string | null>(null);
   const [camera, setCamera] = useState(fit);
-  const saved = useRef<{ camera: Camera; moved: ReadonlyMap<string, Point> } | null>(null);
-  const [moved, setMoved] = useState<ReadonlyMap<string, Point>>(new Map());
+  const saved = useRef<Camera | null>(null);
+  const motion = useGraphMotion(graph, size.width > 0 && size.height > 0);
   const pointers = useRef(new Map<number, Pointer>());
   const dragging = useRef(false);
 
@@ -49,11 +54,10 @@ export function useGraphNavigation(onPick: (id: string | null) => void, local: b
       const { width, height } = svg.getBoundingClientRect();
       if (!width || !height) return;
       if (lastWidth && lastHeight) {
-        const sx = width / lastWidth,
-          sy = height / lastHeight;
-        const resize = (c: Camera) => ({ ...c, x: c.x * sx, y: c.y * sy });
+        const scale = Math.min(width, height) / Math.min(lastWidth, lastHeight);
+        const resize = (c: Camera) => ({ ...c, x: c.x * scale, y: c.y * scale });
         setCamera(resize);
-        if (saved.current) saved.current.camera = resize(saved.current.camera);
+        if (saved.current) saved.current = resize(saved.current);
       }
       lastWidth = width;
       lastHeight = height;
@@ -76,7 +80,10 @@ export function useGraphNavigation(onPick: (id: string | null) => void, local: b
       (event.target instanceof Element ? event.target.getAttribute("data-graph-label") : null);
     pointers.current.set(event.pointerId, { ...start, id, start });
     svg.setPointerCapture(event.pointerId);
-    if (pointers.current.size > 1) dragging.current = true;
+    if (pointers.current.size > 1) {
+      dragging.current = true;
+      motion.reset();
+    }
   }
   function onPointerMove(event: PointerEvent<SVGSVGElement>) {
     const pointer = pointers.current.get(event.pointerId);
@@ -112,10 +119,7 @@ export function useGraphNavigation(onPick: (id: string | null) => void, local: b
     } else if (pointer.id) {
       const id = pointer.id;
       setHover(id);
-      setMoved((prev) => {
-        const p = prev.get(id) ?? { x: 0, y: 0 };
-        return new Map(prev).set(id, { x: p.x + dx / camera.zoom, y: p.y + dy / camera.zoom });
-      });
+      motion.move(id, dx / camera.zoom, dy / camera.zoom);
     } else {
       setHover(null);
       setCamera((c) => ({ ...c, x: c.x + dx, y: c.y + dy }));
@@ -124,22 +128,23 @@ export function useGraphNavigation(onPick: (id: string | null) => void, local: b
   function reset() {
     setHover(null);
     setCamera(fit);
-    setMoved(new Map());
+    motion.reset();
   }
   function save() {
-    saved.current = { camera, moved };
+    saved.current = camera;
     reset();
   }
   function restore() {
     setHover(null);
-    setCamera(saved.current?.camera ?? fit);
-    setMoved(saved.current?.moved ?? new Map());
+    setCamera(saved.current ?? fit);
+    motion.reset();
     saved.current = null;
   }
   function release(event: PointerEvent<SVGSVGElement>) {
     const p = pointers.current.get(event.pointerId);
     if (!p) return;
     pointers.current.delete(event.pointerId);
+    if (p.id && dragging.current) motion.release();
     if (!dragging.current && event.type === "pointerup") {
       if (local) {
         if (p.id) reset();
@@ -152,6 +157,7 @@ export function useGraphNavigation(onPick: (id: string | null) => void, local: b
     setHover(null);
   }
   function frame(points: readonly Point[]) {
+    motion.reset();
     const xs = points.map((p) => p.x),
       ys = points.map((p) => p.y);
     const left = Math.min(...xs),
@@ -169,10 +175,6 @@ export function useGraphNavigation(onPick: (id: string | null) => void, local: b
     setCamera({ x: (-(left + right) * zoom) / 2, y: (-(top + bottom) * zoom) / 2, zoom });
     setHover(null);
   }
-  function project(point: GraphPoint) {
-    const shift = moved.get(point.id);
-    return { ...point, x: point.x + (shift?.x ?? 0), y: point.y + (shift?.y ?? 0) };
-  }
   return {
     size,
     camera,
@@ -182,7 +184,9 @@ export function useGraphNavigation(onPick: (id: string | null) => void, local: b
     save,
     restore,
     frame,
-    project,
+    project: motion.project,
+    moving: motion.running,
+    displaced: motion.displaced,
     bind: {
       ref,
       onPointerDown,

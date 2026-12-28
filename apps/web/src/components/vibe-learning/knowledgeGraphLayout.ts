@@ -11,6 +11,7 @@ export interface Point {
 
 interface NodeData extends Point {
   readonly node: VibeLearningKnowledgeNode;
+  readonly overview: Point;
   readonly domainIndex: number;
   readonly clusterId: number;
   readonly incoming: number;
@@ -150,6 +151,50 @@ function compareKeys(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+// Relax the overview in a unit disk once. Keep the original cluster coordinates for local views.
+function arrangeOverview(graph: KnowledgeGraph) {
+  const points = graph.mapNodes((id, { x, y }) => ({ id, x, y, dx: 0, dy: 0 }));
+  const count = points.length;
+  const cx = points.reduce((sum, p) => sum + p.x, 0) / count;
+  const cy = points.reduce((sum, p) => sum + p.y, 0) / count;
+  const radius = Math.max(1, ...points.map((p) => Math.hypot(p.x - cx, p.y - cy)));
+  for (const p of points) {
+    p.x = (p.x - cx) / radius;
+    p.y = (p.y - cy) / radius;
+  }
+  // Rotate the repulsion sample on large graphs to bound work per note.
+  const stride = Math.ceil(count / 512);
+  const steps = count > 25 ? 12 : 0;
+  for (let step = 0; step < steps; step++) {
+    const start = step % stride;
+    const samples = Math.ceil((count - start) / stride);
+    for (const p of points) {
+      let dx = 0,
+        dy = 0;
+      for (let i = start; i < count; i += stride) {
+        const q = points[i]!;
+        const x = p.x - q.x,
+          y = p.y - q.y;
+        const force = 1 / (0.007 + x * x + y * y);
+        dx += x * force;
+        dy += y * force;
+      }
+      p.dx = dx / samples - p.x;
+      p.dy = dy / samples - p.y;
+    }
+    for (const p of points) {
+      p.x += p.dx * 0.18;
+      p.y += p.dy * 0.18;
+    }
+  }
+  const limit = Math.max(0.01, ...points.map((p) => Math.hypot(p.x, p.y)));
+  for (const { id, x, y } of points) {
+    // Give the outer branches more space without scaling the two axes independently.
+    const scale = (count <= 25 ? 0.9 : 0.56 + (0.44 * (x * x + y * y)) / (limit * limit)) / limit;
+    graph.setNodeAttribute(id, "overview", { x: x * scale, y: y * scale });
+  }
+}
+
 export function buildKnowledgeGraphAnalysis(input: {
   readonly nodes: ReadonlyArray<VibeLearningKnowledgeNode>;
   readonly edges: ReadonlyArray<VibeLearningKnowledgeEdge>;
@@ -174,6 +219,7 @@ export function buildKnowledgeGraphAnalysis(input: {
     const radius = Math.sqrt(index + 1) * 4;
     const domainIndex = domainIds.get(node.domain || "General knowledge")!;
     graph.addNode(node.id, {
+      overview: { x: 0, y: 0 },
       x: Math.cos(angle) * radius,
       y: Math.sin(angle) * radius,
       node,
@@ -224,6 +270,7 @@ export function buildKnowledgeGraphAnalysis(input: {
         barnesHutOptimize: graph.order > 80,
       },
     });
+    arrangeOverview(graph);
   }
   // Isolated notes must not set the camera bounds for the connected graph.
   for (const node of isolated) {

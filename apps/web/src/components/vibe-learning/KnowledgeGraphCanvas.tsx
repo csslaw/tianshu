@@ -22,7 +22,13 @@ import {
   type Direction,
   type KnowledgeGraph,
 } from "./knowledgeGraphLayout";
-import { graphLabels, graphScene, type GraphPoint, type GraphSize } from "./knowledgeGraphView";
+import {
+  followLabels,
+  graphLabels,
+  graphScene,
+  type GraphPoint,
+  type GraphSize,
+} from "./knowledgeGraphView";
 import { projectToScreen, useGraphNavigation } from "./useGraphNavigation";
 
 interface Selection {
@@ -145,10 +151,14 @@ function GraphSurface({
   const selected = selectedNodeId && graph.hasNode(selectedNodeId) ? selectedNodeId : null;
   const root = localRoot && graph.hasNode(localRoot) ? localRoot : null;
   const local = !!root;
-  const nav = useGraphNavigation((id) => {
-    if (local) setLocalRoot(id);
-    onSelectNode(id);
-  }, local);
+  const nav = useGraphNavigation(
+    (id) => {
+      if (local) setLocalRoot(id);
+      onSelectNode(id);
+    },
+    local,
+    graph,
+  );
   if (local && selected && root !== selected) {
     setLocalRoot(selected);
     nav.reset();
@@ -163,7 +173,10 @@ function GraphSurface({
     nodeSize,
     orphans,
   );
-  const points = scene.points.map(nav.project).map((p) => projectToScreen(p, camera));
+  const anchors = scene.points.map((p) => projectToScreen(p, camera));
+  const points = nav.displaced
+    ? scene.points.map((p) => projectToScreen(nav.project(p), camera))
+    : anchors;
   const byId = new Map(points.map((p) => [p.id, p]));
   const focus =
     nav.hover ?? (selected && byId.has(selected) && (!local || depth === 1) ? selected : null);
@@ -176,8 +189,8 @@ function GraphSurface({
     }
   }
   const title = (id: string) => graph.getNodeAttribute(id, "node").title;
-  const labels = graphLabels(
-    points,
+  const restingLabels = graphLabels(
+    anchors,
     size,
     focus,
     near,
@@ -186,6 +199,7 @@ function GraphSurface({
     title,
     measure,
   );
+  const labels = nav.displaced ? followLabels(restingLabels, byId, size) : restingLabels;
   const count = gt("{nodes} nodes · {links} connections", {
     nodes: points.length,
     links: scene.links.length,
@@ -243,7 +257,7 @@ function GraphSurface({
               const neighborhood = scene.points.filter(
                 (n) => n.id === id || graph.areNeighbors(id, n.id),
               );
-              nav.frame(neighborhood.map(nav.project));
+              nav.frame(neighborhood);
               onSelectNode(id);
             }}
           />
@@ -309,6 +323,7 @@ function GraphSurface({
       </div>
       <svg
         {...nav.bind}
+        data-graph-moving={nav.moving || undefined}
         className="min-h-0 w-full flex-1 cursor-grab touch-none select-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
         tabIndex={0}
         role="group"
@@ -355,11 +370,12 @@ function GraphSurface({
               data-graph-node={p.id}
               className="cursor-pointer"
               transform={`translate(${p.x} ${p.y})`}
-              opacity={active || ring ? 1 : focus ? 0.18 : p.degree ? 0.96 : 0.64}
+              opacity={active || ring ? 1 : focus ? 0.18 : 0.96}
             >
               <circle r={Math.max(p.r + 2, 8)} fill="transparent" />
               {ring && <circle r={p.r + 3.2} fill="none" stroke={accent} strokeWidth={1.3} />}
               <circle
+                className="motion-safe:transition-[r] motion-safe:duration-200 motion-safe:ease-out"
                 r={p.r + (primary ? 1 : 0)}
                 fill={
                   active && !primary && !ring && preferences.mode === "plain"
@@ -391,7 +407,9 @@ function GraphSurface({
               x={l.x}
               y={l.y}
               fill={l.id === focus ? accent : "var(--foreground)"}
-              fillOpacity={focus || !crowded ? 1 : 0.88}
+              fillOpacity={
+                focus || !crowded ? 1 : local ? 0.88 : Math.min(0.88, camera.zoom * 0.72)
+              }
             >
               {l.text}
             </text>

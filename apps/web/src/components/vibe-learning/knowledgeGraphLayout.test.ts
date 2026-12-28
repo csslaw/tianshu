@@ -123,7 +123,44 @@ describe("buildKnowledgeGraphAnalysis", () => {
     const all = graphScene(graph, size, { ...options, allLinks: true });
     expect(all.links).toHaveLength(4);
     expect(all.points).toEqual(view.points);
+    expect(graphScene(graph, { width: size.height, height: size.width }, options).points).toEqual(
+      view.points,
+    );
     expect(view.points.find((n) => n.id === "a")).toMatchObject({ x: 0, y: 0 });
+  });
+
+  it("fits a round overview without stretching the graph to the longer axis", () => {
+    const nodes = Array.from({ length: 72 }, (_, i) => makeNode(String(i), String(i), "test"));
+    const { graph } = buildKnowledgeGraphAnalysis({
+      nodes,
+      edges: nodes.slice(0, 50).map(({ id }, i) => ({
+        id,
+        fromId: id,
+        toId: String((i + 1) % 50),
+        kind: "related",
+        reason: "",
+        createdAt: "",
+      })),
+    });
+    for (const orphans of [true, false]) {
+      const scene = (width: number, height: number) =>
+        graphScene(
+          graph,
+          { width, height },
+          {
+            orphans,
+            nodeSize: 1,
+            local: null,
+            measure: (s) => s.length * 8,
+          },
+        );
+      const { points } = scene(1400, 520);
+      expect(points).toHaveLength(orphans ? 72 : 50);
+      expect(Math.max(...points.map((p) => Math.hypot(p.x, p.y) + p.r))).toBeLessThan(260);
+      expect(Math.max(...points.map((p) => Math.abs(p.x)))).toBeGreaterThan(205);
+      expect(Math.max(...points.map((p) => Math.abs(p.y)))).toBeGreaterThan(205);
+      expect(scene(520, 1400).points).toEqual(points);
+    }
   });
 });
 
@@ -157,6 +194,21 @@ it("places the focused label before crowded neighbors, leaving nodes and text cl
   );
   expect(labels[0]?.id).toBe("18");
   expect(labels.length).toBeGreaterThan(3);
+  const neighbors = graphLabels(
+    [
+      { id: "topic", x: 0, y: 0, r: 6, degree: 2 },
+      { id: "same", x: 0, y: -40, r: 6, degree: 2 },
+      { id: "a longer title", x: 20, y: 50, r: 6, degree: 2 },
+    ],
+    { width: 245, height: 156 },
+    "topic",
+    new Set(["same", "a longer title"]),
+    1,
+    1,
+    (id) => id,
+    (s) => s.length * 9,
+  );
+  expect(neighbors.map((l) => l.text).toSorted()).toEqual(["a longer title", "same", "topic"]);
   for (const l of labels) {
     expect(Math.abs(l.x) + l.halfWidth).toBeLessThan(180);
     expect(Math.abs(l.y) + l.halfHeight).toBeLessThan(130);

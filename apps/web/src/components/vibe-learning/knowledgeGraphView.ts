@@ -24,15 +24,13 @@ export interface GraphPoint extends Point {
   readonly degree: number;
 }
 
-function spread(
-  points: GraphPoint[],
-  width: number,
-  height: number,
-  pinned = 0,
-  reserved: readonly Rect[] = [],
-) {
+function spread(points: GraphPoint[], radius: number, pinned = 0, reserved: readonly Rect[] = []) {
   // Resolve collisions in screen pixels once, before zoom and pan.
-  const padding = Math.min(19, Math.sqrt((width * height * 3) / points.length) * 0.38);
+  const padding = Math.min(19, radius * Math.sqrt(3 / points.length) * 0.38);
+  function place(p: GraphPoint, x: number, y: number) {
+    const scale = radius / Math.max(radius, Math.hypot(x, y));
+    return { ...p, x: x * scale, y: y * scale };
+  }
   const cell = 56;
   for (let k = 0; k < 17; k++) {
     const gap = padding * Math.min(1, (17 - k) / 6);
@@ -50,8 +48,7 @@ function spread(
           if (px <= 0 || py <= 0) continue;
           const x = p.x + Math.sign(dx || 1) * px;
           const y = p.y + Math.sign(dy || 1) * py;
-          if ((px < py || Math.abs(y) > height) && Math.abs(x) < width) points[i] = { ...p, x };
-          else points[i] = { ...p, y: Math.max(-height, Math.min(height, y)) };
+          points[i] = px < py ? place(p, x, p.y) : place(p, p.x, y);
           overlap = true;
         }
       }
@@ -73,11 +70,7 @@ function spread(
             const distance = Math.hypot(dx, dy);
             const shift = (min - distance) / (2 * distance);
             if (min - distance > 0.1) overlap = true;
-            const move = (p: GraphPoint, t: number) => ({
-              ...p,
-              x: Math.max(-width, Math.min(width, p.x + t * dx)),
-              y: Math.max(-height, Math.min(height, p.y + t * dy)),
-            });
+            const move = (p: GraphPoint, t: number) => place(p, p.x + t * dx, p.y + t * dy);
             points[i] = move(left, j < pinned ? shift * 2 : shift);
             if (j >= pinned) points[j] = move(right, -shift);
           }
@@ -104,55 +97,38 @@ export function graphScene(
   const { local, orphans, nodeSize, measure } = settings;
   const root = local?.points[0]?.id;
   if (!size.width || !size.height) return { points: [], links: [] };
-  const visibleCount = local?.points.length ?? graph.order;
-  const small = visibleCount <= 15;
-  const width = Math.max(
-    1,
-    size.width * 0.5 -
-      (small ? Math.min(size.width * 0.17, 108) : Math.min(size.width * 0.085, 41)),
-  );
-  const height = Math.max(
-    1,
-    size.height * 0.5 -
-      (small ? Math.min(50, size.height * 0.16) : Math.min(30, size.height * 0.08)),
-  );
-  const points: GraphPoint[] = [];
+  const linked = local ? [] : graph.filterNodes((id) => graph.degree(id) > 0);
+  const showLoose = orphans || !linked.length;
+  const visibleCount = local?.points.length ?? (showLoose ? graph.order : linked.length);
   const sparse = visibleCount < 30;
+  const side = Math.min(size.width, size.height);
+  const margin = Math.min(32, side * (local && sparse ? 0.03 : 0.08));
+  const radius = Math.max(1, side / 2 - margin);
+  const points: GraphPoint[] = [];
   const base = sparse ? 5.1 : 2.5;
   const density = Math.min(
     1,
-    sparse ? Math.max(0.6, Math.min(size.width, size.height) / 600) : 1,
-    Math.max(0.3, Math.sqrt((size.width * size.height) / visibleCount) / 32),
+    sparse ? Math.max(0.6, side / 600) : 1,
+    Math.max(0.3, (Math.sqrt(Math.PI / visibleCount) * radius) / 32),
   );
   function place(id: string, u: number, v: number) {
     const degree = graph.degree(id);
     const weight = (degree + graph.getNodeAttribute(id, "incoming")) / 2;
-    const r = (base + Math.min(7, Math.sqrt(weight) * 1.38)) * nodeSize * density;
-    points.push({ id, x: width * u, y: height * v, r, degree });
+    const scale = !local && !sparse ? 0.78 : 1;
+    const r =
+      Math.max(2.85, (base + Math.min(7, Math.sqrt(weight) * 1.38)) * scale) * nodeSize * density;
+    points.push({ id, x: radius * u, y: radius * v, r, degree });
   }
   if (local) {
     for (const p of local.points) place(p.id, p.x, p.y);
   } else {
-    const linked = graph.filterNodes((id) => graph.degree(id) > 0);
-    const loose =
-      orphans || !linked.length ? graph.filterNodes((id) => graph.degree(id) === 0) : [];
+    const loose = showLoose ? graph.filterNodes((id) => graph.degree(id) === 0) : [];
     const extent = loose.length
       ? Math.max(0.52, Math.min(0.91, Math.sqrt(linked.length / graph.order) * 0.96))
       : 1;
-    if (linked.length) {
-      const axis = (key: "x" | "y") => {
-        const values = linked.map((id) => graph.getNodeAttribute(id, key));
-        const low = Math.min(...values),
-          high = Math.max(...values);
-        return (value: number) => (2 * value - high - low) / Math.max(high - low, 0.001);
-      };
-      const x = axis("x"),
-        y = axis("y");
-      for (const id of linked) {
-        const node = graph.getNodeAttributes(id);
-        const density = linked.length < 12 ? 0.82 : 1;
-        place(id, x(node.x) * extent * density, y(node.y) * extent * density);
-      }
+    for (const id of linked) {
+      const p = graph.getNodeAttribute(id, "overview");
+      place(id, p.x * extent, p.y * extent);
     }
     loose.forEach((id, i) => {
       const angle = i * 2.399963 + 0.57;
@@ -164,16 +140,13 @@ export function graphScene(
       place(id, Math.cos(angle) * radius, Math.sin(angle) * radius);
     });
   }
-  spread(points, width, height, root ? 1 : 0);
+  spread(points, radius, root ? 1 : 0);
   points.sort(
     (a, b) => Number(b.id === root) - Number(a.id === root) || b.r - a.r || b.degree - a.degree,
   );
   if (points.length > 25) {
     // Reserve names for hubs once at fit zoom. Pan and hover must never shift the nodes.
-    const anchors = points.slice(
-      0,
-      Math.min(16, Math.ceil((size.width * size.height) / 48000) + 3),
-    );
+    const anchors = points.slice(0, Math.min(16, Math.ceil((side * side) / 48000) + 3));
     const reserved = graphLabels(
       anchors,
       size,
@@ -184,7 +157,7 @@ export function graphScene(
       (id) => graph.getNodeAttribute(id, "node").title,
       measure,
     );
-    spread(points, width, height, anchors.length, reserved);
+    spread(points, radius, anchors.length, reserved);
   }
   const links = local
     ? settings.allLinks
@@ -201,6 +174,7 @@ interface Rect extends Point {
 interface Label extends Rect {
   readonly id: string;
   readonly text: string;
+  readonly anchor: Point;
 }
 const intersects = (a: Rect, b: Rect) =>
   Math.abs(a.x - b.x) < a.halfWidth + b.halfWidth &&
@@ -223,15 +197,22 @@ export function graphLabels(
   const obstacles = visible
     .filter((p) => !focus || p.id === focus || near.has(p.id))
     .map((p) => ({ x: p.x, y: p.y, halfWidth: p.r + 2, halfHeight: p.r + 2 }));
+  const side = Math.min(size.width, size.height);
+  const area = Math.min(
+    size.width * size.height,
+    (side * zoom) ** 2 * Math.min(1, 120 / points.length),
+  );
   const budget = Math.round(
-    (points.length < 25
-      ? points.length
-      : ((size.width * size.height) / 20600) * Math.pow(zoom, 1.18)) * density,
+    (points.length < 25 ? points.length : (area / 20600) * Math.pow(zoom, 1.18)) * density,
   );
   const ordered = focus
     ? visible
         .filter((p) => p.id === focus || near.has(p.id))
-        .sort((a, b) => Number(b.id === focus) - Number(a.id === focus))
+        .sort(
+          (a, b) =>
+            Number(b.id === focus) - Number(a.id === focus) ||
+            measure(title(b.id)) - measure(title(a.id)),
+        )
     : visible;
   for (const p of ordered) {
     const primary = p.id === focus;
@@ -241,7 +222,7 @@ export function graphLabels(
       Math.max(12, size.width - 24),
       primary ? 310 : focus || zoom > 1.5 ? 190 : 148,
     );
-    const widths = primary || (!focus && labels.length < 12) ? [maxWidth, 96, 66] : [maxWidth];
+    const widths = focus || labels.length < 12 ? [maxWidth, 96, 66] : [maxWidth];
     for (const width of widths) {
       let short = text;
       if (measure(text) > width) {
@@ -251,21 +232,30 @@ export function graphLabels(
         short = chars.slice(0, n).join("") + "…";
       }
       const halfWidth = measure(short) / 2 + 3;
-      const halfHeight = 9;
+      const halfHeight = focus ? 8 : 9;
       const dx = p.r + halfWidth + 4,
-        dy = p.r + halfHeight + 4;
+        dy = p.r + halfHeight + (focus ? 3 : 4);
+      const diagonal = dx * (focus ? 0.6 : 0.86);
       const positions = [
         [0, dy],
         [0, -dy],
         [dx, 0],
         [-dx, 0],
-        [dx * 0.86, dy],
-        [-dx * 0.86, dy],
-        [dx * 0.86, -dy],
-        [-dx * 0.86, -dy],
+        [diagonal, dy],
+        [-diagonal, dy],
+        [diagonal, -dy],
+        [-diagonal, -dy],
       ] as const;
       for (const [x, y] of positions) {
-        const label = { id: p.id, text: short, x: p.x + x, y: p.y + y, halfWidth, halfHeight };
+        const label = {
+          id: p.id,
+          text: short,
+          anchor: p,
+          x: p.x + x,
+          y: p.y + y,
+          halfWidth,
+          halfHeight,
+        };
         if (
           Math.abs(label.x) + halfWidth > size.width / 2 - 2 ||
           Math.abs(label.y) + halfHeight > size.height / 2 - 2
@@ -280,4 +270,26 @@ export function graphLabels(
     }
   }
   return labels;
+}
+
+// Preserve each label's side during a spring, yielding to the focused note if paths cross.
+export function followLabels(
+  labels: readonly Label[],
+  moved: ReadonlyMap<string, Point>,
+  size: GraphSize,
+) {
+  const visible: Label[] = [];
+  for (const label of labels) {
+    const p = moved.get(label.id)!;
+    if (Math.abs(p.x) > size.width / 2 || Math.abs(p.y) > size.height / 2) continue;
+    const w = size.width / 2 - label.halfWidth - 2;
+    const h = size.height / 2 - label.halfHeight - 2;
+    const next = {
+      ...label,
+      x: Math.max(-w, Math.min(w, label.x + (p.x - label.anchor.x))),
+      y: Math.max(-h, Math.min(h, label.y + (p.y - label.anchor.y))),
+    };
+    if (!visible.some((l) => intersects(l, next))) visible.push(next);
+  }
+  return visible;
 }
