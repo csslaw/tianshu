@@ -1,0 +1,11 @@
+{
+  "commit": "d7ae63cd62c920afd19a3acac81ecee363f36406",
+  "files": {
+    "caret-geometry.ts": "b0b0517b79f8a5eea61c3cd6eafe492356ad2a647b4fdc875233a695b3d8847d",
+    "mention-keys.ts": "15bf354716cfdf709f256456d1ee441417f75d3e6eaa80dc270280233be5df50",
+    "outline-keys.ts": "12162580e353d66c0989c08808924ae8226f35d5c85451fa3adb7614cf8189f5",
+    "today-dnd.ts": "0bd3fbdc969b022d1fd28b7654d7afe292d2357e00dd4e67c1e8f9adb437434b",
+    "today-dnd.test.ts": "9632301261f12334bf3c0d9b1395c7f8965157d95661825b73494c1b5b3a82f1",
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  }
+}

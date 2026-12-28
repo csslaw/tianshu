@@ -1,14 +1,8 @@
-/**
- * Adapted from LodyAI/Lody (Apache License 2.0): packages/components/src/components/today/editor/mention-keys.ts.
- * Modified for Tianshu (thread mentions, local storage, repo conventions).
- */
+// Adapted from LodyAI/Lody (Apache-2.0): packages/components/src/components/today/editor/mention-keys.ts
+// Tianshu adjusts imports, exports, comments and formatting.
 import { isImeKey, type OutlineKeyEvent } from "./outline-keys";
 
-/**
- * Keys around a mention (one character in the node text): ← / → select it, then collapse past
- * it; Backspace / Delete select it, then delete it; Enter opens it, Alt+Enter opens its status
- * menu. Returns null when the key is the editor's.
- */
+/** See specs/today-outline.md in Lody. */
 export type MentionKeyIntent =
   | { type: "select"; anchor: number; focus: number }
   | { type: "collapse"; offset: number }

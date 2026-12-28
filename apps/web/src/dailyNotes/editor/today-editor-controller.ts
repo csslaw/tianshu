@@ -37,7 +37,7 @@ import {
   $readSelectionOffsets,
   $setSelectionOffsets,
 } from "./composer-document";
-import { caretEdgeLines, offsetFromPoint } from "./caret-geometry";
+import { caretEdgeLines, offsetFromPoint } from "../lody/caret-geometry";
 import {
   TODAY_CLIPBOARD_MIME,
   TODAY_CLIPBOARD_VERSION,
@@ -54,12 +54,12 @@ import {
   topLevelSelection,
   type TodayMentionText,
 } from "./block-selection";
-import { MENTION_KEYS, resolveMentionKey } from "./mention-keys";
+import { MENTION_KEYS, resolveMentionKey } from "../lody/mention-keys";
 import { ROOM_MENTION_KIND, THREAD_MENTION_KIND, readPastedMentionTarget } from "../thread-mention";
 import { getInFlightThreadMentionPreviewOffsetX } from "../thread-mention-drag";
-import { projectTodayDrop, type TodayDropRow, type TodayDropTarget } from "../dnd";
+import { projectTodayDrop, type TodayDropRow, type TodayDropTarget } from "../lody/today-dnd";
 import { $readTodayEditorRich, bindLoroText } from "./loro-lexical-binding";
-import { isImeKey, resolveOutlineKey, type OutlineIntent } from "./outline-keys";
+import { isImeKey, resolveOutlineKey, type OutlineIntent } from "../lody/outline-keys";
 import { isMacPlatform } from "~/lib/utils";
 
 const isMac = () => isMacPlatform(navigator.platform);
@@ -363,8 +363,9 @@ export class TodayEditorController {
   private dayRows(store: TodayPageStore, day: Element) {
     const nodes = new Map(this.rowsOf(store).map((node) => [node.id, node] as const));
     const rows: TodayDropRow[] = [];
-    let contentLeft = day.getBoundingClientRect().left;
-    let right = day.getBoundingClientRect().right;
+    const dayRect = day.getBoundingClientRect();
+    let contentLeft = dayRect.left;
+    let right = dayRect.right;
     const root = this.zoomRoot(store);
     for (const element of day.querySelectorAll<HTMLElement>("[data-today-node]")) {
       const node = nodes.get(element.dataset.todayNode as TodayNodeId);
@@ -383,7 +384,16 @@ export class TodayEditorController {
         collapsed: node.collapsed && node.hasChildren,
       });
     }
-    return { rows, contentLeft, right };
+    if (rows.length === 0) {
+      const placeholder = day.querySelector<HTMLElement>(
+        "[data-today-empty-row], [data-today-add-child]",
+      );
+      if (placeholder) {
+        const rect = placeholder.getBoundingClientRect();
+        return { rows, contentLeft: rect.left, right: rect.right, emptyLineTop: rect.top };
+      }
+    }
+    return { rows, contentLeft, right, emptyLineTop: rows[0]?.top ?? dayRect.top };
   }
 
   /**
@@ -397,14 +407,14 @@ export class TodayEditorController {
     excluded: ReadonlySet<string>,
     depthOrigin: number | { previewOffsetX: number | null },
   ): TodayDropTarget | null {
-    const { rows, contentLeft, right } = this.dayRows(store, day);
+    const { rows, contentLeft, right, emptyLineTop } = this.dayRows(store, day);
     const origin =
       typeof depthOrigin === "number"
         ? depthOrigin
         : depthOrigin.previewOffsetX === null
           ? contentLeft + TODAY_BULLET_CENTER_PX
           : contentLeft + depthOrigin.previewOffsetX;
-    const target = projectTodayDrop(rows, point, origin, TODAY_INDENT_PX, excluded);
+    const target = projectTodayDrop(rows, point, origin, TODAY_INDENT_PX, excluded, emptyLineTop);
     if (!target) {
       this.dropIndicator = null;
       return null;
