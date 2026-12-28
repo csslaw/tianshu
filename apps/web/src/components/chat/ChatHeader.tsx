@@ -20,6 +20,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ReactNode,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -53,6 +54,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { QuotaTopbar } from "../usage/QuotaTopbar";
 interface ChatHeaderProps {
+  children?: ReactNode;
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
@@ -78,6 +80,7 @@ function resolveRenameCommit(input: {
 }
 
 export const ChatHeader = memo(function ChatHeader({
+  children,
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
@@ -490,6 +493,7 @@ export const ChatHeader = memo(function ChatHeader({
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
       <QuotaTopbar />
+      {children}
     </div>
   );
 });

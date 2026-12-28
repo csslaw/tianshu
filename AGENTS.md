@@ -5,7 +5,7 @@
 ```text
 apps/web/src/ · apps/desktop/               工作台和 Electron 外壳，交互与本机能力分开
   alma/ · herdr/                            可切换布局、独立的终端观察页。alma/upstream/ 由 sync:alma 生成
-integrations/alma/                          锁定上游 Go/MyGo，build:alma 在临时源码副本上编译只读消息视图
+integrations/alma/                          锁定上游 Go/MyGo，生成工作台设计数据，另可编译只读消息视图
 apps/mobile/ · tianshu-pocket/              React Native 客户端、独立的安卓随行与连接服务
 packages/client-runtime/src/                客户端共享命令、状态和连接
 packages/contracts/src/                     跨端协议和权限声明，tianshuRpc.ts 收纳天枢扩展
@@ -22,6 +22,7 @@ scripts/ · docs/operations/                 验证、上游检查和操作指�
 ```
 
 客户端经 client-runtime 调用 contracts，服务端在目标环境鉴权后交给业务服务。MCP 与 WebSocket 共用服务。界面不直接改服务端数据，协议包不依赖客户端或服务端实现。
+Alma Go 布局只改展示。用 `vp run build:alma --check-design` 复核 `workbench.json`，工具操作统一在 `alma/ConversationTools.tsx` 绑定，不在上游目录接业务。
 新增扩展从 `tianshuRpc.ts` 进入，核对两端权限、`TianshuRpc.ts`、`observability/RpcInstrumentation.ts`、服务与客户端。原生执行从 provider 进入。笔记、终端、各层输入输出、持久化和回退见[分层文档](docs/architecture.md)。
 执行 `vp test run <受影响的测试文件>` 和 `vp run check:changed <基线>`。界面变更验证实际交互，权限变更覆盖允许与拒绝。结构变化同步这两个入口和分层文档。
 使用隔离工作树和测试数据。不得向上游或公开制品传出真实会话、凭据、配对链接或私有配置。上游更新先预览，分别验证，再单独合入。

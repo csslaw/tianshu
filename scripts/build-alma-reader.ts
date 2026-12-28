@@ -6,13 +6,20 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
+import { format } from "vite-plus/fmt";
 
 import source from "../integrations/alma/source.json" with { type: "json" };
 import { fetchAlma } from "./sync-alma.ts";
 
 const { values } = NodeUtil.parseArgs({
-  options: { from: { type: "string" }, update: { type: "string" } },
+  options: {
+    from: { type: "string" },
+    update: { type: "string" },
+    "check-design": { type: "boolean" },
+  },
 });
+if (values["check-design"] && values.update)
+  throw new Error("Check and update the design separately.");
 const root = NodePath.resolve(import.meta.dirname, "..");
 const project = NodePath.join(root, "integrations/alma");
 const target = NodePath.join(root, "apps/web/src/alma");
@@ -99,11 +106,64 @@ function notices(overlay: string) {
   return sections.join("\n\n");
 }
 
-try {
-  const archive = NodePath.join(temp, "src.tar");
-  // Path filters still prefetch every blob at the commit in a partial clone. Archive the tree itself.
-  git("archive", "--format=tar", "--prefix=desktop-native/", "--output=" + archive, desktopTree);
-  NodeChildProcess.execFileSync("tar", ["-xf", archive], { cwd: temp });
+// Only run a reviewed revision. Compile the native controls in an overlay,
+// without launching a client or giving the renderer access to real preferences.
+async function renderDesign() {
+  const overlay = NodePath.join(temp, "design-overlay.json");
+  const binary = NodePath.join(temp, NodeProcess.platform === "win32" ? "design.exe" : "design");
+  NodeFS.writeFileSync(
+    overlay,
+    JSON.stringify({
+      Replace: {
+        [NodePath.join(desktop, "main.go")]: NodePath.join(project, "cmd/design.go"),
+        [NodePath.join(desktop, "internal/app/tianshu_design.go")]: NodePath.join(
+          project,
+          "design.go",
+        ),
+      },
+    }),
+  );
+  NodeChildProcess.execFileSync(
+    "go",
+    [
+      "build",
+      "-mod=readonly",
+      "-buildvcs=false",
+      "-trimpath",
+      "-tags",
+      "mygo_noinspector",
+      "-overlay",
+      overlay,
+      "-o",
+      binary,
+      ".",
+    ],
+    {
+      cwd: desktop,
+      env: { ...NodeProcess.env, GOWORK: "off", GOMAXPROCS: env.GOMAXPROCS },
+      stdio: "inherit",
+    },
+  );
+  const data: unknown = JSON.parse(
+    NodeChildProcess.execFileSync(binary, [], {
+      cwd: temp,
+      encoding: "utf8",
+      env: {
+        HOME: temp,
+        USERPROFILE: temp,
+        CFFIXED_USER_HOME: temp,
+        XDG_CONFIG_HOME: temp,
+        XDG_STATE_HOME: temp,
+        LANG: "C",
+      },
+    }),
+  );
+  const { code, errors } = await format("workbench.json", JSON.stringify({ commit, design: data }));
+  if (errors.length) throw new Error("Alma design is not a valid manifest.");
+  return code;
+}
+
+function buildReader() {
   const overlay = NodePath.join(temp, "overlay.json");
   NodeFS.writeFileSync(
     overlay,
@@ -147,14 +207,32 @@ try {
   NodeFS.writeFileSync(NodePath.join(output, "licenses.txt"), attribution);
   NodeFS.writeFileSync(NodePath.join(output, "reader.bin"), compressed);
   NodeFS.writeFileSync(NodePath.join(output, "version.txt"), commit);
-  if (values.update)
-    NodeFS.writeFileSync(
-      NodePath.join(project, "source.json"),
-      JSON.stringify({ commit, desktopTree }, null, 2) + "\n",
-    );
   NodeProcess.stdout.write(
     `Alma ${commit}: ${bytes.length} bytes, ${compressed.length} gzipped.\n`,
   );
+}
+
+try {
+  const archive = NodePath.join(temp, "src.tar");
+  // Path filters still prefetch every blob at the commit in a partial clone. Archive the tree itself.
+  git("archive", "--format=tar", "--prefix=desktop-native/", "--output=" + archive, desktopTree);
+  NodeChildProcess.execFileSync("tar", ["-xf", archive], { cwd: temp });
+  const designPath = NodePath.join(project, "workbench.json");
+  const design = values.update || values["check-design"] ? await renderDesign() : null;
+  if (values["check-design"]) {
+    if (design !== NodeFS.readFileSync(designPath, "utf8"))
+      throw new Error("Alma Go workbench changed. Review the native controls before updating.");
+    NodeProcess.stdout.write("Alma Go workbench matches " + commit + "\n");
+  } else {
+    buildReader();
+    if (values.update && design) {
+      NodeFS.writeFileSync(designPath, design);
+      NodeFS.writeFileSync(
+        NodePath.join(project, "source.json"),
+        JSON.stringify({ commit, desktopTree }, null, 2) + "\n",
+      );
+    }
+  }
 } finally {
   NodeFS.rmSync(temp, { recursive: true, force: true });
 }

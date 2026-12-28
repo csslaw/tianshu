@@ -1,6 +1,7 @@
-import { useNavigate } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { Columns2Icon, SearchIcon, SquarePenIcon } from "lucide-react";
+import { ChevronDownIcon, Columns2Icon, SearchIcon, SquarePenIcon } from "lucide-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import {
@@ -8,39 +9,111 @@ import {
   type SidebarStageBackdropVariant,
 } from "../components/SidebarStageBackdrop";
 import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { SidebarTrigger, useSidebar } from "../components/ui/sidebar";
 import { useUiText } from "../i18n/useUiText";
-import { cn } from "../lib/utils";
-import { useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
+import { cn, isMacPlatform } from "../lib/utils";
+import { useAlmaGo, useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
+import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { AlmaSideToggle } from "./upstream/AlmaSideToggle";
 
 export function WorkbenchLayoutButton({ onChange }: { onChange: () => void }) {
   const alma = useWorkbenchMode((state) => state.alma);
+  const go = useWorkbenchMode((state) => state.almaGo);
   const gt = useGT();
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      data-testid="workbench-layout-toggle"
-      onClick={() => {
-        onChange();
-        useWorkbenchMode.getState().setAlma(!alma);
-      }}
-    >
-      <Columns2Icon />
-      {alma ? gt("Switch to classic layout") : gt("Switch to Alma layout")}
-    </Button>
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        data-testid="workbench-go-toggle"
+        onClick={() => {
+          onChange();
+          useWorkbenchMode.getState().setAlmaGo(!go);
+        }}
+      >
+        <Columns2Icon />
+        {go ? gt("Return to previous layout") : gt("Try Alma Go layout")}
+      </Button>
+      {!go ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid="workbench-layout-toggle"
+          onClick={() => {
+            onChange();
+            useWorkbenchMode.getState().setAlma(!alma);
+          }}
+        >
+          <Columns2Icon />
+          {alma ? gt("Switch to classic layout") : gt("Switch to Alma layout")}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
+function MachineLink({ close, pill }: { close: () => void; pill: string | null }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const route = useThreadRouteTarget();
+  const linked = useParams({ strict: false, select: (params) => params.linkedEnvironmentId });
+  const draft = useComposerDraftStore((store) =>
+    route?.kind === "draft" ? store.getDraftSession(route.draftId)?.environmentId : null,
+  );
+  const primary = usePrimaryEnvironmentId();
+  // A linked conversation can belong to a machine we have no direct connection to.
+  const environmentId =
+    route?.kind === "server"
+      ? route.threadRef.environmentId
+      : route?.kind === "draft"
+        ? (draft ?? null)
+        : linked
+          ? null
+          : primary;
+  const environment = useEnvironment(environmentId);
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-go-machine=""
+            aria-label={
+              environment?.label ? gt("Connections") + " · " + environment.label : gt("Connections")
+            }
+            onClick={() => {
+              close();
+              void navigate({ to: "/settings/connections" });
+            }}
+          >
+            <span className="truncate">{environment?.label ?? gt("Connections")}</span>
+            <ChevronDownIcon aria-hidden="true" />
+            {pill ? (
+              <Badge data-environment-identification="pill" size="sm" variant="secondary">
+                {pill}
+              </Badge>
+            ) : null}
+          </button>
+        }
+      />
+      <TooltipPopup side="right">{gt("Connections")}</TooltipPopup>
+    </Tooltip>
   );
 }
 
 export function AlmaHeader({
+  children,
   electron,
   backdrop,
   pill,
   herdr,
 }: {
+  children?: ReactNode;
   electron: boolean;
   backdrop: SidebarStageBackdropVariant | null;
   pill: string | null;
@@ -52,6 +125,7 @@ export function AlmaHeader({
   const back = useNavigateToMainApp();
   const { isMobile, setOpenMobile } = useSidebar();
   const alma = useAlmaLayout();
+  const go = useAlmaGo();
   const mobileClose = () => {
     if (isMobile) setOpenMobile(false);
   };
@@ -63,9 +137,10 @@ export function AlmaHeader({
           electron && "drag-region",
         )}
         data-alma-header=""
+        data-native-mac={go && electron && isMacPlatform(navigator.platform) ? "" : undefined}
       >
-        {backdrop ? <SidebarStageBackdrop variant={backdrop} /> : null}
-        {pill && (
+        {backdrop && !go ? <SidebarStageBackdrop variant={backdrop} /> : null}
+        {pill && (!go || herdr) && (
           <div className="mr-auto ml-(--workspace-controls-left) min-w-0 overflow-hidden">
             <Badge data-environment-identification="pill" size="sm" variant="secondary">
               {pill}
@@ -75,14 +150,21 @@ export function AlmaHeader({
         <div
           className={cn(
             "relative flex items-center gap-0.5 [-webkit-app-region:no-drag]",
-            backdrop && "rounded-lg bg-sidebar",
+            backdrop && !go && "rounded-lg bg-sidebar",
           )}
         >
-          {alma || isMobile ? <SidebarTrigger aria-label={gt("Toggle main sidebar")} /> : null}
+          {alma || isMobile ? (
+            <SidebarTrigger
+              data-go-nav={go ? "toggle" : undefined}
+              aria-label={gt("Toggle main sidebar")}
+            />
+          ) : null}
+          {children}
           <Button
             size="icon-sm"
             variant="ghost-muted"
             data-testid="command-palette-trigger"
+            data-go-nav={go ? "search" : undefined}
             title={gt("Search projects, threads…")}
             aria-label={gt("Search projects, threads…")}
             onClick={() => {
@@ -95,6 +177,7 @@ export function AlmaHeader({
           <Button
             size="icon-sm"
             variant="ghost-muted"
+            data-go-nav={go ? "new" : undefined}
             title={gt("New thread")}
             aria-label={gt("New thread")}
             onClick={() => {
@@ -106,6 +189,7 @@ export function AlmaHeader({
           </Button>
         </div>
       </div>
+      {go && !herdr ? <MachineLink close={mobileClose} pill={pill ?? backdrop} /> : null}
       <AlmaSideToggle
         agents={!!herdr}
         waiting={herdr?.waiting}
@@ -113,6 +197,7 @@ export function AlmaHeader({
         label={gt("Conversations and terminals")}
         name={t("Tianshu")}
         onChange={(herdr) => {
+          mobileClose();
           if (herdr) void navigate({ to: "/herdr" });
           else void back();
         }}

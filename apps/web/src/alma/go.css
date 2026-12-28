@@ -1,0 +1,334 @@
+/* Go supplies control metrics, measured breakpoints and paint. Theme choices
+   and all interactions belong to the existing Tianshu clients. */
+:root:has([data-alma-go]),
+[data-alma][data-alma-go] {
+  --alma-text: var(--ag-body);
+  --alma-text-sub: var(--ag-sub);
+  --alma-text-menu: var(--ag-menu);
+  --alma-row-h: var(--ag-row-height);
+  --alma-row-radius: var(--ag-row-radius);
+  --alma-chat-standard: var(--ag-standard);
+  --alma-chat-wide: var(--ag-wide);
+  --workspace-topbar-height: max(var(--ag-topbar), env(titlebar-area-height, 0px));
+}
+
+html:not([data-theme-id]):has([data-alma-go])
+  :is([data-alma-go], [data-base-ui-portal], [data-slot="sidebar"][data-mobile]) {
+  --background: var(--ag-canvas);
+  --foreground: var(--ag-ink);
+  --sidebar: var(--ag-sidebar);
+  --sidebar-row-hover: var(--ag-row-hover);
+  --sidebar-row-active: var(--ag-row-selected);
+  --sidebar-border: var(--ag-border);
+  --sidebar-foreground: var(--ag-row);
+  --card: var(--ag-panel);
+  --muted: var(--ag-hover);
+  --muted-foreground: var(--ag-muted-fg);
+  --border: var(--ag-border);
+  --input: var(--ag-border);
+  --accent: var(--ag-selection);
+  --popover: var(--ag-panel);
+  --popover-foreground: var(--ag-ink);
+}
+
+html [data-alma][data-alma-go] {
+  --workspace-titlebar-control-size: var(--ag-nav);
+}
+
+:root[data-theme-id]:has([data-alma-go]) {
+  --ag-row: var(--sidebar-foreground);
+  --ag-hover: var(--muted);
+  --ag-row-selected: var(--sidebar-accent);
+  --ag-user: var(--secondary);
+  --ag-user-fg: var(--foreground);
+  --ag-rule: var(--border);
+  --ag-control: var(--muted-foreground);
+}
+:root:has([data-alma-go]) [data-alma-header] {
+  padding-inline: var(--ag-nav-end);
+  justify-content: flex-start;
+}
+:root:has([data-alma-go]) [data-alma-header] > div:last-child {
+  gap: var(--ag-nav-gap);
+  flex: 1;
+}
+:root:has([data-alma-go]) [data-alma-header] button {
+  width: var(--ag-nav);
+  height: var(--ag-nav);
+  color: var(--foreground);
+  opacity: 0.6;
+  border-radius: var(--ag-card);
+}
+:root:has([data-alma-go]) [data-alma-header] button:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+:root:has([data-alma-go]) [data-alma-header] button:disabled {
+  opacity: 0.2;
+}
+:root:has([data-alma-go]) [data-alma-header] button > svg {
+  width: var(--ag-icon);
+  height: var(--ag-icon);
+}
+:root:has([data-alma-go])
+  [data-alma-header]:not([data-native-mac])
+  [data-testid="command-palette-trigger"] {
+  margin-inline-start: auto;
+}
+:root:has([data-alma-go]) [data-alma-header][data-native-mac] > div:last-child {
+  justify-content: flex-end;
+  flex: 0 0 var(--ag-nav-width);
+  margin-inline-start: auto;
+}
+@media (forced-colors: none) {
+  [data-alma-header] [data-go-nav] > svg {
+    display: none;
+  }
+  [data-alma-header] [data-go-nav]::before {
+    content: "";
+    flex: none;
+    width: var(--ag-nav);
+    height: var(--ag-nav);
+    background: currentColor;
+    mask: var(--ag-glyph) center / contain no-repeat;
+  }
+}
+[data-go-machine] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline: var(--ag-nav-end);
+  padding: 5px 9px;
+  border-radius: var(--ag-row-radius);
+  font-weight: 560;
+  font-size: var(--ag-body);
+  color: var(--foreground);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+[data-go-machine]:hover {
+  background: var(--sidebar-row-hover);
+}
+[data-go-machine] > svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+[data-go-machine] [data-environment-identification] {
+  margin-inline-start: auto;
+}
+:root:has([data-alma-go]) [data-alma-switch] {
+  margin-inline: 6px;
+  background: none;
+  box-shadow: none;
+  gap: var(--ag-tab-gap);
+}
+:root:has([data-alma-go]) [data-alma-switch] > span {
+  display: none;
+}
+:root:has([data-alma-go]) [data-alma-switch] [role="radio"] {
+  height: var(--ag-tab);
+  justify-content: flex-start;
+  padding-inline: 6px;
+  gap: 6px;
+  font-size: var(--ag-menu);
+  transition:
+    background-color 0.18s ease-out,
+    color 0.18s ease-out;
+}
+:root:has([data-alma-go]) [data-alma-switch] [aria-checked="true"] {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+:root:has([data-alma-go]) [data-alma-switch] [role="radio"]:hover {
+  color: var(--foreground);
+}
+[data-alma-go] [data-sidebar="content"] {
+  padding-inline: 6px;
+}
+[data-alma-go] [data-alma-thread] [data-testid^="thread-title-"] {
+  font-weight: var(--ag-normal);
+}
+[data-alma-go] [data-alma-thread][data-active="true"] [data-testid^="thread-title-"] {
+  font-weight: var(--ag-weight);
+}
+[data-go-project] {
+  max-width: 34%;
+  font-size: var(--ag-label);
+  color: var(--muted-foreground);
+  font-weight: var(--ag-normal);
+}
+[data-alma-go] [data-sidebar="menu-sub-button"][data-active="true"] {
+  background: var(--ag-row-selected);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 7%);
+}
+.dark [data-alma-go] [data-sidebar="menu-sub-button"][data-active="true"] {
+  box-shadow:
+    inset 0 0.5px 0 rgb(255 255 255 / 8%),
+    0 1px 2px rgb(0 0 0 / 30%);
+}
+
+[data-alma-go][data-sidebar-state="expanded"] [data-main-history] {
+  display: none;
+}
+[data-go-column] {
+  container: go-column / inline-size;
+}
+[data-go-column]:has([data-go-strip]) [data-chat-header] {
+  padding-inline-end: max(12px, var(--workspace-native-controls-inset));
+}
+[data-go-column] [data-liquid-chat-header]:has([data-go-strip]) {
+  padding-inline-end: 0;
+  gap: 6px;
+}
+[data-go-column] [data-liquid-chat-header] nav {
+  flex: 1 0 min(var(--ag-crumb-min), 33%);
+  margin-inline-end: auto;
+}
+[data-go-column] [data-liquid-chat-header] nav ol {
+  gap: 6px;
+  font-size: var(--ag-crumb);
+}
+[data-go-column] [data-liquid-chat-header] nav ol > li:first-child:not([aria-current]) {
+  max-width: min(45%, var(--ag-project-max));
+}
+[data-go-column] [data-liquid-chat-header] nav [data-slot="workspace-breadcrumb-text"] {
+  font-size: var(--ag-crumb);
+}
+[data-go-column]
+  [data-liquid-chat-header]
+  :is([data-chat-header-start-collab-room], [data-chat-header-collab-room], nav) {
+  -webkit-app-region: no-drag;
+}
+[data-alma-go] [data-quota-topbar] {
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+[data-alma-go] [data-quota-topbar]:not([data-has-chips]) {
+  gap: 0;
+}
+[data-go-count] {
+  font-size: var(--ag-menu);
+  white-space: nowrap;
+  flex: none;
+}
+[data-go-strip] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ag-tool-gap);
+  min-width: var(--ag-tool);
+  flex-grow: 0;
+  flex-shrink: 1;
+  -webkit-app-region: no-drag;
+}
+[data-go-strip]:has(> button:nth-child(2))::before {
+  content: "";
+  width: 1px;
+  height: 13px;
+  flex: none;
+  background: var(--border);
+  margin-inline-end: 6px;
+}
+[data-go-strip] button {
+  width: var(--ag-tool);
+  height: var(--ag-tool);
+  border-radius: var(--ag-row-radius);
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: pointer;
+  color: var(--muted-foreground);
+}
+[data-go-strip] button:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
+  color: var(--foreground);
+  background: var(--muted);
+}
+[data-go-strip] button:focus-visible {
+  outline: 2px solid var(--ring);
+}
+[data-go-strip] button:active {
+  transform: scale(0.95);
+}
+[data-go-glyph] {
+  display: inline-block;
+  flex: none;
+  width: var(--ag-tool);
+  height: var(--ag-tool);
+  background: currentColor;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  forced-color-adjust: none;
+}
+[data-go-column] [data-user-message-bubble] {
+  background: var(--ag-user);
+  color: var(--ag-user-fg);
+}
+[data-alma][data-alma-go] [data-chat-composer-overlay]:not([data-new-chat]) .chat-composer-lane {
+  --ag-lane-start: var(--chat-lane-inset-start, 0px);
+  --ag-lane-end: var(--chat-lane-inset-end, 0px);
+  --ag-center: calc(
+    (100% - var(--ag-lane-start) - var(--ag-lane-end) - var(--chat-content-max-width)) / 2
+  );
+  padding-inline-start: calc(
+    env(safe-area-inset-left) + var(--ag-lane-start) + var(--ag-inset-start) +
+      max(0px, var(--ag-center) - var(--ag-list-start))
+  );
+  padding-inline-end: calc(
+    env(safe-area-inset-right) + var(--ag-lane-end) + var(--ag-inset-end) +
+      max(0px, var(--ag-center) - var(--ag-list-end))
+  );
+  padding-bottom: var(--ag-inset-bottom);
+}
+[data-alma-go] [data-slot="composer-host"] {
+  border-radius: 18.875px;
+  box-shadow: none;
+}
+[data-alma-go] [data-chat-canvas],
+[data-alma-go] [data-slot="composer-shell"] {
+  --chat-composer-glass-surface: var(--background);
+  --chat-composer-outline: var(--border);
+}
+[data-go-column] [data-chat-composer-form] {
+  --alma-icon-btn: var(--ag-send);
+}
+[data-go-column] [data-chat-composer-body] {
+  padding: 13px 10px 5px;
+}
+[data-go-column] [data-chat-composer-footer] {
+  --control-radius: var(--ag-row-radius);
+}
+[data-go-column] [data-alma-send] {
+  border-radius: 50%;
+}
+@container go-column (max-width:740px) {
+  [data-go-count] {
+    display: none;
+  }
+  [data-chat-header-collab-room] span {
+    max-width: 68px;
+  }
+}
+@container go-column (max-width:520px) {
+  [data-chat-header-collab-room] span {
+    display: none;
+  }
+  [data-liquid-chat-header] nav ol > li:not([aria-current]) {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  [data-go-strip] {
+    flex-basis: 0 !important;
+    min-width: 36px;
+  }
+  [data-go-strip] button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  :root:has([data-alma-go]) [data-alma-switch] [role="radio"] {
+    height: 34px;
+  }
+}

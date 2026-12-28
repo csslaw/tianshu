@@ -2,6 +2,7 @@ import { secondaryCollectionRank } from "./workspaceCollections";
 import { uiText } from "./i18n";
 import { useSyncExternalStore } from "react";
 import type { SidebarProjectSnapshot } from "./sidebarProjectGrouping";
+import type { WorkbenchLayout } from "./workbenchMode";
 
 /** How the sidebar groups threads. "none" is no grouping at all: one flat list of every thread. */
 export type SidebarGrouping = "category" | "project" | "model" | "none";
@@ -227,20 +228,22 @@ function writeItem(key: string, value: string) {
   emit();
 }
 
-const ALMA_GROUPING_KEY = "tianshu:alma-sidebar-grouping:v1";
+const groupingKeys: Record<WorkbenchLayout, string> = {
+  classic: SIDEBAR_GROUPING_STORAGE_KEY,
+  alma: "tianshu:alma-sidebar-grouping:v1",
+  go: "tianshu:alma-go-sidebar-grouping:v1",
+};
 
-export function useSidebarGrouping(alma = false): SidebarGrouping {
+export function useSidebarGrouping(layout: WorkbenchLayout): SidebarGrouping {
+  const initial = layout === "classic" ? "category" : "none";
   return useSyncExternalStore(
     subscribe,
-    () =>
-      parseSidebarGrouping(
-        alma ? (readItem(ALMA_GROUPING_KEY) ?? "none") : readItem(SIDEBAR_GROUPING_STORAGE_KEY),
-      ),
-    () => "category",
+    () => parseSidebarGrouping(readItem(groupingKeys[layout]) ?? initial),
+    () => initial,
   );
 }
-export function setSidebarGrouping(grouping: SidebarGrouping, alma = false) {
-  writeItem(alma ? ALMA_GROUPING_KEY : SIDEBAR_GROUPING_STORAGE_KEY, grouping);
+export function setSidebarGrouping(grouping: SidebarGrouping, layout: WorkbenchLayout) {
+  writeItem(groupingKeys[layout], grouping);
 }
 
 let pinnedRaw: string | null | undefined;

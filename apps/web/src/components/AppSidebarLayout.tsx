@@ -1,10 +1,17 @@
 import { useUiText } from "~/i18n/useUiText";
 import LegacyThreadSidebar from "./LegacySidebar";
 import { useLegacySidebarEnabled } from "../hooks/useSettings";
-import { AlmaLayoutContext, useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
+import {
+  AlmaLayoutContext,
+  useAlmaLayout,
+  selectWorkbenchLayout,
+  useWorkbenchMode,
+} from "../workbenchMode";
 import { HerdrProvider } from "../herdr/HerdrProvider";
 import { HerdrSidebar } from "../herdr/HerdrSidebar";
 import "../alma/workbench.css";
+import { goDesign } from "../alma/goDesign";
+import "../alma/go.css";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -438,7 +445,9 @@ export function AppSidebarLayout({
   const sidebarArea = workspaceAreaProps("sidebar", 0, text("Threads"));
   const customSidebar = useLegacySidebarEnabled();
   const workbenchMode = useWorkbenchMode((state) => state.mode);
-  const alma = useWorkbenchMode((state) => state.alma);
+  const layout = useWorkbenchMode(selectWorkbenchLayout);
+  const almaGo = layout === "go";
+  const alma = layout !== "classic";
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -480,12 +489,14 @@ export function AppSidebarLayout({
   } as CSSProperties;
 
   return (
-    <AlmaLayoutContext value={alma}>
+    <AlmaLayoutContext value={layout}>
+      {almaGo ? <style>{goDesign}</style> : null}
       <HerdrProvider active={herdr}>
         <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
           <SidebarProvider
             suspended={workbenchMode === "focus" && !pathname.startsWith("/settings") && !herdr}
             data-alma={alma ? "" : undefined}
+            data-alma-go={almaGo ? "" : undefined}
             onResume={() =>
               useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode)
             }

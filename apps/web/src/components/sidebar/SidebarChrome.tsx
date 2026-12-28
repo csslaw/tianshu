@@ -1,6 +1,6 @@
 import { TianshuWordmark } from "../TianshuWordmark";
 import { AlmaHeader, WorkbenchLayoutButton } from "../../alma/AlmaHeader";
-import { useAlmaLayout } from "../../workbenchMode";
+import { useAlmaGo, useAlmaLayout } from "../../workbenchMode";
 import { useUiText } from "~/i18n/useUiText";
 import { useMemoryProposalNotification } from "../settings/useMemoryProposalNotification";
 
@@ -66,6 +66,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   herdr?: { waiting: number };
 }) {
   const stageLabel = useEnvironmentStageLabel();
+  const go = useAlmaGo();
   const alma = useAlmaLayout();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
@@ -79,7 +80,14 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       : null;
   if (alma || herdr) {
     return (
-      <AlmaHeader electron={isElectron} backdrop={backdropVariant} pill={pillLabel} herdr={herdr} />
+      <AlmaHeader electron={isElectron} backdrop={backdropVariant} pill={pillLabel} herdr={herdr}>
+        {go ? (
+          <>
+            <HistoryNavigationButton direction="back" onBackdrop={false} />
+            <HistoryNavigationButton direction="forward" onBackdrop={false} />
+          </>
+        ) : null}
+      </AlmaHeader>
     );
   }
   return (
@@ -153,6 +161,7 @@ export function HistoryNavigationButton({
 }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const enabled = useCanNavigateHistory(direction);
+  const go = useAlmaGo();
   const gt = useGT();
   const label = direction === "back" ? gt("Go back") : gt("Go forward");
   const shortcutLabel = shortcutLabelForCommand(
@@ -171,6 +180,7 @@ export function HistoryNavigationButton({
               onBackdrop && "relative top-auto translate-y-0",
             )}
             disabled={!enabled}
+            data-go-nav={go ? direction : undefined}
             onClick={() => navigateHistory(direction)}
             size="icon-sm"
             variant={onBackdrop ? "media-navigation" : "ghost"}

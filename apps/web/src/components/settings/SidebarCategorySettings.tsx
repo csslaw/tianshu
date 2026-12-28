@@ -45,10 +45,10 @@ function withText(
   };
 }
 
-import { useWorkbenchMode } from "../../workbenchMode";
+import { selectWorkbenchLayout, useWorkbenchMode } from "../../workbenchMode";
 
 export function SidebarCategorySettingsSection() {
-  const alma = useWorkbenchMode((state) => state.alma);
+  const layout = useWorkbenchMode(selectWorkbenchLayout);
   const text = useUiText();
   const { settings, overrides, auto, categories } = useSidebarCategories();
   const threads = useThreadShells();
@@ -121,7 +121,7 @@ export function SidebarCategorySettingsSection() {
             className="max-w-full rounded-md border bg-background px-2 py-1 text-xs outline-primary"
             onChange={(event) => {
               const preset = event.target.value as SidebarCategoryPreset;
-              setSidebarGrouping(preset === "project" ? "project" : "category", alma);
+              setSidebarGrouping(preset === "project" ? "project" : "category", layout);
               save({ preset });
             }}
           >

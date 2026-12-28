@@ -525,6 +525,7 @@ function OpenCommandPaletteDialog(props: {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const rooms = useCollabRooms(primaryEnvironmentId);
   const alma = useWorkbenchMode((state) => state.alma);
+  const almaGo = useWorkbenchMode((state) => state.almaGo);
   const vibeLearningKnowledge = useVibeLearningKnowledge(primaryEnvironmentId);
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
@@ -1923,13 +1924,23 @@ function OpenCommandPaletteDialog(props: {
     },
     {
       kind: "action",
+      value: "action:workbench-go",
+      title: almaGo ? gt("Return to previous layout") : gt("Try Alma Go layout"),
+      searchTerms: ["Alma Go", uiText("Tianshu"), gt("Appearance")],
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => useWorkbenchMode.getState().setAlmaGo(!almaGo),
+    },
+  );
+  if (!almaGo) {
+    actionItems.push({
+      kind: "action",
       value: "action:workbench-layout",
       title: alma ? gt("Switch to classic layout") : gt("Switch to Alma layout"),
       searchTerms: ["Alma", uiText("Tianshu")],
       icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
       run: async () => useWorkbenchMode.getState().setAlma(!alma),
-    },
-  );
+    });
+  }
 
   if (dailyNotesEnabled) {
     actionItems.push({

@@ -8,9 +8,10 @@ import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSele
 import { SimilarThreadsHint } from "./chat/SimilarThreadsHint";
 import { CHAT_PANE_INSET, CHAT_COMPOSER_INSET } from "../alma/upstream/chatColumn";
 import { AlmaRail } from "../alma/AlmaRail";
+import { GoTitleTools } from "../alma/GoTitleTools";
 import { readerAssets } from "../alma/readerAssets";
 import { HistoryNavigationButton } from "./sidebar/SidebarChrome";
-import { useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
+import { useAlmaGo, useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
 import { NewChatStart, NewChatSky } from "./chat/NewChatStart";
 import { ContextHandoffNotice } from "./chat/ContextHandoffNotice";
 import { SessionStatsBar } from "./chat/SessionStatsBar";
@@ -1174,6 +1175,7 @@ export default function ChatView(props: ChatViewProps) {
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
   const alma = useAlmaLayout();
+  const go = useAlmaGo();
   const preferReader = useWorkbenchMode((state) => state.preferAlmaReader);
   const workbenchMode = useWorkbenchMode((state) => state.mode);
   const rightPanelOpen = rightPanelState.isOpen && workbenchMode !== "focus";
@@ -3673,15 +3675,17 @@ export default function ChatView(props: ChatViewProps) {
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
     />
   );
-  const showAlmaRail =
+  const showAlmaTools =
     alma &&
     !embedded &&
     !rightPanelPresent &&
-    !shouldUsePlanSidebarSheet &&
-    workbenchMode !== "focus";
+    (go || !shouldUsePlanSidebarSheet) &&
+    workbenchMode !== "focus" &&
+    (!go || activeThreadRef !== null);
+  const showAlmaRail = showAlmaTools && !go;
   const readable =
     readerAssets &&
-    showAlmaRail &&
+    showAlmaTools &&
     isServerThread &&
     !isWorking &&
     !isThreadFindActive &&
@@ -3705,6 +3709,20 @@ export default function ChatView(props: ChatViewProps) {
   const toggleReader = () => {
     if (currentReading) setReaderChoice({ key: currentReading, open: !readerOpen });
   };
+  const almaTools = showAlmaTools
+    ? {
+        ...panelToggleControlProps,
+        terminalAvailable:
+          panelToggleControlProps.terminalAvailable &&
+          (!go || canOperateTerminal || panelToggleControlProps.terminalOpen),
+        reader: readable ? { open: readerOpen, toggle: toggleReader } : undefined,
+        files: addFilesSurfaceStable,
+        changes: diffAvailable && isServerThread ? addDiffSurfaceStable : undefined,
+        plan: addPlanSurfaceStable,
+        browser:
+          canOperatePreview && browserAvailable ? () => createBrowserSurfaceStable() : undefined,
+      }
+    : null;
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
@@ -3744,6 +3762,7 @@ export default function ChatView(props: ChatViewProps) {
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
         data-alma-rail={showAlmaRail || undefined}
+        data-go-column={go && !embedded ? "" : undefined}
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
@@ -3770,11 +3789,11 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!showAlmaRail && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
+            {!showAlmaTools && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
               ? panelLayoutControls
               : null}
             {alma && !shouldUsePlanSidebarSheet ? (
-              <div className="mr-2 flex shrink-0 items-center">
+              <div data-main-history="" className="mr-2 flex shrink-0 items-center">
                 <HistoryNavigationButton direction="back" onBackdrop={false} />
                 <HistoryNavigationButton direction="forward" onBackdrop={false} />
               </div>
@@ -3803,7 +3822,18 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
-            />
+            >
+              {go && almaTools ? (
+                <>
+                  {activeMessageCount > 0 ? (
+                    <span data-go-count="" className="text-muted-foreground tabular-nums">
+                      {gt("{count} messages", { count: activeMessageCount })}
+                    </span>
+                  ) : null}
+                  <GoTitleTools {...almaTools} />
+                </>
+              ) : null}
+            </ChatHeader>
           </header>
         )}
 
@@ -4497,25 +4527,7 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
         </div>
 
-        {showAlmaRail ? (
-          <AlmaRail
-            {...panelToggleControlProps}
-            reader={
-              readable
-                ? {
-                    open: readerOpen,
-                    toggle: toggleReader,
-                  }
-                : undefined
-            }
-            files={addFilesSurfaceStable}
-            changes={diffAvailable && isServerThread ? addDiffSurfaceStable : undefined}
-            plan={addPlanSurfaceStable}
-            browser={
-              canOperatePreview && browserAvailable ? () => createBrowserSurfaceStable() : undefined
-            }
-          />
-        ) : null}
+        {showAlmaRail && almaTools ? <AlmaRail {...almaTools} /> : null}
         {embedded ? null : (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}

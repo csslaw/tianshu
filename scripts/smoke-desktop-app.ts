@@ -134,6 +134,23 @@ try {
     step = "opening the thread";
     await thread.click();
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    const verifyGo = process.env.T3_REQUIRE_ALMA_GO === "1";
+    const switchLayout = async () => {
+      await page.getByTestId("workbench-more").click({ timeout: STEP_TIMEOUT_MS });
+      await page.getByTestId("workbench-go-toggle").click({ timeout: STEP_TIMEOUT_MS });
+    };
+    const draft = "Unsent desktop draft";
+    if (verifyGo) {
+      step = "checking the original layout and switching to Alma Go";
+      await page.locator("[data-alma-rail]").waitFor({ timeout: STEP_TIMEOUT_MS });
+      const editor = page.locator('[data-chat-composer-body] [contenteditable="true"]').first();
+      await editor.click();
+      await page.keyboard.type(draft);
+      await switchLayout();
+      await page.locator('[data-go-tool="details"]').waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page.getByText(draft).waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    }
     const reader = page.getByTestId("alma-reader-toggle");
     if (process.env.T3_REQUIRE_ALMA_READER === "1" || (await reader.isVisible())) {
       step = "painting the first Alma frame";
@@ -144,6 +161,14 @@ try {
       await reader.click({ timeout: STEP_TIMEOUT_MS });
       await viewport.waitFor({ state: "detached", timeout: STEP_TIMEOUT_MS });
       await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    }
+    if (verifyGo) {
+      step = "returning from Alma Go with the same conversation and draft";
+      await switchLayout();
+      await page.locator("[data-alma-rail]").waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page.getByText(draft).waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+      console.log("Desktop Alma Go check passed with the original conversation and draft.");
     }
   } catch (error) {
     try {
@@ -178,9 +203,12 @@ try {
     // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
     const exited = new Promise((resolve) => child?.once("exit", resolve));
     child.kill("SIGTERM");
-    await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
+    const graceMs = platform === "darwin" ? 30_000 : 10_000;
+    await Promise.race([exited, NodeTimersPromises.setTimeout(graceMs, undefined, { ref: false })]);
     child.kill("SIGKILL");
   }
+  // Electron's network helper can inherit stderr and outlive the main process.
+  child?.stderr?.destroy();
   // Closing while the app still runs can wait 30s for a reply that never comes.
   await browser?.close().catch(() => {});
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });

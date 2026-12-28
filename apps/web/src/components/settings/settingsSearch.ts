@@ -382,6 +382,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["macOS Mac Apple current standard appearance 界面 风格 苹果 毛玻璃"],
   },
   {
+    id: "alma-go-layout",
+    title: msg("Alma Go layout"),
+    to: "/settings/appearance",
+    searchTerms: [msg("Try Alma Go layout"), msg("Return to previous layout")],
+  },
+  {
     id: "alma-layout",
     title: msg("Alma layout"),
     to: "/settings/appearance",

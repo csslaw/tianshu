@@ -29,9 +29,11 @@
 
 ## 实际调用路径
 
-**切换工作台。** [布局偏好](../apps/web/src/workbenchMode.ts)和侧栏分组保存在本地。默认用 Alma 布局，两套布局共用同一个聊天页、草稿、会话和工具。Web 与 Electron 共用渲染层，独立移动客户端沿用各自的布局。切换时无需转换用户数据。Alma 的[锁定文件](../apps/web/src/alma/upstream/)由同步工具生成，天枢的路由、翻译、工具栏绑定和主题适配留在外面。
+**切换工作台。** [布局偏好](../apps/web/src/workbenchMode.ts)和侧栏分组保存在本地。现有 Alma 布局和经典布局保留。试用 Alma Go 时单独记住开关，关闭即恢复此前选择。三种布局共用聊天页、草稿、会话和工具。Web 与 Electron 共用渲染层，独立移动客户端沿用各自的布局。切换时无需转换用户数据。Alma 的[锁定文件](../apps/web/src/alma/upstream/)由同步工具生成，天枢的路由、翻译、工具栏绑定和主题适配留在外面。
 
-**复用 Alma 的 Go 界面。** [阅读模式](../apps/web/src/alma/AlmaReader.tsx)按需加载从 [Alma 原生源码编译的 WebAssembly](../integrations/alma/)。界面复用上游的消息气泡、Markdown、日期分隔、主题和虚拟列表。Go 端接收当前会话已完成的用户与助手文字，最多 200 条，合计最多 100 万个 UTF-16 代码单元。独立的沙箱窗口只接收正文、角色、时间、界面语言和明暗偏好，不连接 Alma 服务或天枢 RPC。上游读不到工作台的浏览器存储。
+**Alma Go 工作台。** 在构建时通过 [Go overlay](../integrations/alma/design.go) 调用上游 MyGo 控件。只把图标、配色、尺寸和按窗口宽度测出的布局规则存入[设计数据](../integrations/alma/workbench.json)。天枢用这些数据排版，保留 Web 和 Electron 的完整交互与无障碍语义。[标题栏](../apps/web/src/alma/GoTitleTools.tsx)与原工具栏共用[动作和权限状态](../apps/web/src/alma/ConversationTools.tsx)，折叠菜单沿用同一回调。新增能力接入天枢的命令或服务，避免引入 Alma 的账户、存储、路由或后台运行时。
+
+**可选的 Go 阅读模式。** [阅读模式](../apps/web/src/alma/AlmaReader.tsx)按需加载从 [Alma 原生源码编译的 WebAssembly](../integrations/alma/)。界面复用上游的消息气泡、Markdown、日期分隔、主题和虚拟列表。Go 端接收当前会话已完成的用户与助手文字，最多 200 条，合计最多 100 万个 UTF-16 代码单元。独立的沙箱窗口只接收正文、角色、时间、界面语言和明暗偏好，不连接 Alma 服务或天枢 RPC。上游读不到工作台的浏览器存储。
 
 草稿、实时输出、工具和审批仍由原聊天页管理。工作进行中或等待用户处理时始终显示完整时间线。构建时缺少模块或版本不符则隐藏入口，运行中加载失败仍可返回原会话。为避免升级牵连主应用，[Go 模块和外层布局分别升级](operations/upstream.md#编译-alma-阅读模式)。
 
@@ -57,4 +59,4 @@ Herdr 拥有进程和终端历史。观察结果只在页面内显示，服务�
 
 对外只交付已核准的代码、构建产物和对应第三方声明。开发数据、缓存、真实会话、配对凭据、用户配置和测试录像都留在本机。修改存储或协议时，先验证旧客户端读写和旧版数据恢复，再安排升级。只要数据格式已经变化，单独回退程序可能无法恢复数据。
 
-工作台改动用 `vp run scenarios scenarios/alma-workbench.e2e.ts --target web` 验证新旧布局和草稿。终端改动需在隔离的 Core 中验证重连、只读权限与地址复用。详见[上游更新和复核方法](operations/upstream.md)。
+工作台改动按[上游复核步骤](operations/upstream.md#更新-alma-布局)验证布局往返、草稿、审批、协作和工具入口。终端改动需在隔离的 Core 中验证重连、只读权限与地址复用。详见[上游更新和复核方法](operations/upstream.md)。

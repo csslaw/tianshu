@@ -2,14 +2,24 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createContext, useContext } from "react";
 
-export const AlmaLayoutContext = createContext(false);
-export const useAlmaLayout = () => useContext(AlmaLayoutContext);
+export type WorkbenchLayout = "classic" | "alma" | "go";
+
+export function selectWorkbenchLayout(state: { alma: boolean; almaGo: boolean }): WorkbenchLayout {
+  return state.almaGo ? "go" : state.alma ? "alma" : "classic";
+}
+
+export const AlmaLayoutContext = createContext<WorkbenchLayout>("classic");
+export const useWorkbenchLayout = () => useContext(AlmaLayoutContext);
+export const useAlmaLayout = () => useWorkbenchLayout() !== "classic";
+export const useAlmaGo = () => useWorkbenchLayout() === "go";
 
 export type WorkbenchMode = "custom" | "full" | "focus";
 export const useWorkbenchMode = create<{
   mode: WorkbenchMode;
   alma: boolean;
   setAlma: (enabled: boolean) => void;
+  almaGo: boolean;
+  setAlmaGo: (enabled: boolean) => void;
   preferAlmaReader: boolean;
   setPreferAlmaReader: (enabled: boolean) => void;
   resumeMode: "custom" | "full";
@@ -19,7 +29,9 @@ export const useWorkbenchMode = create<{
     (set) => ({
       mode: "custom",
       alma: true,
-      setAlma: (alma) => set({ alma }),
+      setAlma: (alma) => set({ alma, almaGo: false }),
+      almaGo: false,
+      setAlmaGo: (almaGo) => set({ almaGo }),
       preferAlmaReader: false,
       setPreferAlmaReader: (preferAlmaReader) => set({ preferAlmaReader }),
       resumeMode: "custom",
@@ -28,10 +40,11 @@ export const useWorkbenchMode = create<{
     }),
     {
       name: "t3code:workbench-mode:v1",
-      partialize: ({ mode, resumeMode, alma, preferAlmaReader }) => ({
+      partialize: ({ mode, resumeMode, alma, almaGo, preferAlmaReader }) => ({
         mode,
         resumeMode,
         alma,
+        almaGo,
         preferAlmaReader,
       }),
       merge: (stored, current) => {
@@ -39,6 +52,7 @@ export const useWorkbenchMode = create<{
         const resumeMode = (stored as { resumeMode?: unknown } | null)?.resumeMode;
         return {
           ...current,
+          almaGo: (stored as { almaGo?: unknown } | null)?.almaGo === true,
           alma: (stored as { alma?: unknown } | null)?.alma !== false,
           preferAlmaReader:
             (stored as { preferAlmaReader?: unknown } | null)?.preferAlmaReader === true,

@@ -96,6 +96,7 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
 
 export function AppearanceSettingsPanel() {
   const alma = useWorkbenchMode((state) => state.alma);
+  const go = useWorkbenchMode((state) => state.almaGo);
   const preferReader = useWorkbenchMode((state) => state.preferAlmaReader);
   const searchableSetting = useSearchableSetting();
   const {
@@ -179,18 +180,36 @@ export function AppearanceSettingsPanel() {
 
       <SettingsSection id="appearance-interface" title={gt("Interface")}>
         <SettingsRow
-          {...searchableSetting("alma-layout")}
+          {...searchableSetting("alma-go-layout")}
           devicePreference
-          title={gt("Alma layout")}
-          description={gt("Use Alma’s sidebar, chat column and tool rail on this device.")}
+          title={gt("Alma Go layout")}
+          description={gt(
+            "Keep Tianshu’s tools and conversations. Turn this off to restore your previous layout.",
+          )}
           control={
             <Switch
-              aria-label={gt("Alma layout")}
-              checked={alma}
-              onCheckedChange={(enabled) => useWorkbenchMode.getState().setAlma(enabled)}
+              aria-label={gt("Alma Go layout")}
+              data-testid="alma-go-layout"
+              checked={go}
+              onCheckedChange={(enabled) => useWorkbenchMode.getState().setAlmaGo(enabled)}
             />
           }
         />
+        {!go ? (
+          <SettingsRow
+            {...searchableSetting("alma-layout")}
+            devicePreference
+            title={gt("Alma layout")}
+            description={gt("Use Alma’s sidebar, chat column and tool rail on this device.")}
+            control={
+              <Switch
+                aria-label={gt("Alma layout")}
+                checked={alma}
+                onCheckedChange={(enabled) => useWorkbenchMode.getState().setAlma(enabled)}
+              />
+            }
+          />
+        ) : null}
         {readerAssets ? (
           <SettingsRow
             devicePreference
@@ -202,8 +221,8 @@ export function AppearanceSettingsPanel() {
               <Switch
                 aria-label={gt("Prefer the Alma reader")}
                 data-testid="prefer-alma-reader"
-                disabled={!alma}
-                checked={alma && preferReader}
+                disabled={!alma && !go}
+                checked={(alma || go) && preferReader}
                 onCheckedChange={(enabled) =>
                   useWorkbenchMode.getState().setPreferAlmaReader(enabled)
                 }

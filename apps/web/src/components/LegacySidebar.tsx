@@ -338,7 +338,7 @@ import {
 import { ThreadCategoryPickerDialog } from "./sidebar/ThreadCategoryPicker";
 import { THREAD_PLACEMENT_DRAG_TYPE, useThreadPlacementStore } from "../sidebarThreadPlacement";
 import { DailyNotesNavRow } from "../dailyNotes/ui/DailyNotesNavRow";
-import { useAlmaLayout } from "../workbenchMode";
+import { useAlmaGo, useAlmaLayout, useWorkbenchLayout } from "../workbenchMode";
 import {
   ThreadMoveProvider,
   ThreadProjectDropTarget,
@@ -572,6 +572,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const threadKey = scopedThreadKey(threadRef);
   const providerChipLabel = useContext(ThreadProviderLabelContext)?.get(threadKey);
   const projectTagOfThread = useContext(ThreadProjectTagContext)?.get(threadKey);
+  const go = useAlmaGo();
   // A subtask sits under its root conversation, which already names the project.
   const projectTag = props.indent || alma ? undefined : projectTagOfThread;
   const movedTo = useThreadPlacementStore((state) => state.placements[threadKey]);
@@ -979,6 +980,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </TooltipPopup>
               </Tooltip>
             )}
+            {go && !props.indent && projectTagOfThread && renamingThreadKey !== threadKey ? (
+              <span data-go-project="" className="truncate">
+                {projectTagOfThread.label}
+              </span>
+            ) : null}
           </div>
           {projectTag ? (
             <Tooltip>
@@ -4187,8 +4193,8 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       ],
     });
   })();
-  const alma = useAlmaLayout();
-  const storedGrouping = useSidebarGrouping(alma);
+  const layout = useWorkbenchLayout();
+  const storedGrouping = useSidebarGrouping(layout);
   const sidebarGrouping =
     categorySettings.preset === "project" && storedGrouping === "category"
       ? "project"
@@ -5053,7 +5059,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                       sidebarCategories: { ...categorySettings, preset: "general" },
                     });
                   }
-                  setSidebarGrouping(grouping, alma);
+                  setSidebarGrouping(grouping, layout);
                 }}
                 expandedThreadListsByProject={expandedThreadListsByProject}
                 routeThreadKey={routeThreadKey}

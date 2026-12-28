@@ -11,59 +11,33 @@ import {
   SlidersHorizontalIcon,
   TerminalIcon,
 } from "lucide-react";
-import { useState, type ReactElement } from "react";
-
-import type { PanelLayoutControlsProps } from "../components/chat/PanelLayoutControls";
+import { useState } from "react";
 import { Button } from "../components/ui/button";
-import { PopoverTrigger } from "../components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
+import {
+  type ConversationToolsProps,
+  ConversationToolButton,
+  useConversationTools,
+} from "./ConversationTools";
 
-interface RailProps extends PanelLayoutControlsProps {
-  reader: { open: boolean; toggle: () => void } | undefined;
-  files: () => void;
-  browser: (() => void) | undefined;
-  plan: () => void;
-  changes: (() => void) | undefined;
-}
+const icons = {
+  reader: BookOpenTextIcon,
+  files: FilesIcon,
+  changes: GitBranchIcon,
+  plan: ListChecksIcon,
+  details: SlidersHorizontalIcon,
+  terminal: TerminalIcon,
+  browser: GlobeIcon,
+  panel: PanelRightIcon,
+};
+const order = Object.keys(icons);
 
-function Tool({ label, children }: { label: string; children: ReactElement }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={children} />
-      <TooltipPopup side="left">{label}</TooltipPopup>
-    </Tooltip>
-  );
-}
-
-export function AlmaRail(props: RailProps) {
+export function AlmaRail(props: ConversationToolsProps) {
   const gt = useGT();
   const [pinned, pin] = useState(true);
-  const details = gt("Toggle thread details panel");
-  const terminal = gt("Toggle terminal drawer");
-  const panel = gt("Toggle right panel");
-  const reader = props.reader?.open ? gt("Return to full timeline") : gt("Alma reader");
-  const tools = [
-    {
-      label: gt("Files"),
-      Icon: FilesIcon,
-      action: props.files,
-      disabled: !props.rightPanelAvailable,
-    },
-    { label: gt("Changes"), Icon: GitBranchIcon, action: props.changes },
-    { label: gt("Plan"), Icon: ListChecksIcon, action: props.plan },
-  ];
-  const toggle = (
-    <Button
-      aria-label={details}
-      aria-pressed={props.threadPanelOpen}
-      variant={props.threadPanelOpen ? "secondary" : "ghost-muted"}
-      size="icon-sm"
-      data-thread-panel-toggle=""
-      onClick={props.threadPanelPresentation === "popover" ? undefined : props.onToggleThreadPanel}
-    >
-      <SlidersHorizontalIcon className="size-3.5" />
-    </Button>
+  const tools = useConversationTools(props).sort(
+    (a, b) => order.indexOf(a.id) - order.indexOf(b.id),
   );
   const pinLabel = pinned ? gt("Collapse tool rail") : gt("Expand tool rail");
   return (
@@ -78,93 +52,33 @@ export function AlmaRail(props: RailProps) {
     >
       {pinned ? (
         <>
-          {props.reader ? (
-            <Tool label={reader}>
-              <Button
-                size="icon-sm"
-                variant={props.reader.open ? "secondary" : "ghost-muted"}
-                aria-label={reader}
-                aria-pressed={props.reader.open}
-                data-testid="alma-reader-toggle"
-                onClick={props.reader.toggle}
-              >
-                <BookOpenTextIcon className="size-3.5" />
-              </Button>
-            </Tool>
-          ) : null}
-          {tools.map(({ label, Icon, action, disabled }) =>
-            action ? (
-              <Tool key={label} label={label}>
-                <Button
-                  size="icon-sm"
-                  variant="ghost-muted"
-                  aria-label={label}
-                  disabled={disabled}
-                  onClick={action}
-                >
-                  <Icon className="size-3.5" />
-                </Button>
-              </Tool>
-            ) : null,
-          )}
-          <Tool label={details}>
-            {props.threadPanelPresentation === "popover" ? (
-              <PopoverTrigger handle={props.threadPanelPopoverHandle} render={toggle} />
-            ) : (
-              toggle
-            )}
-          </Tool>
-          <Tool label={terminal}>
-            <Button
-              variant={props.terminalOpen ? "secondary" : "ghost-muted"}
-              size="icon-sm"
-              aria-label={terminal}
-              aria-pressed={props.terminalOpen}
-              disabled={!props.terminalAvailable}
-              onClick={props.onToggleTerminal}
-            >
-              <TerminalIcon className="size-3.5" />
-            </Button>
-          </Tool>
-          {props.browser ? (
-            <Tool label={gt("Browser")}>
-              <Button
-                variant="ghost-muted"
-                size="icon-sm"
-                aria-label={gt("Browser")}
-                onClick={props.browser}
-              >
-                <GlobeIcon className="size-3.5" />
-              </Button>
-            </Tool>
-          ) : null}
-          <Tool label={panel}>
-            <Button
-              variant="ghost-muted"
-              size="icon-sm"
-              aria-label={panel}
-              aria-pressed={props.rightPanelOpen}
-              data-right-panel-toggle=""
-              disabled={!props.rightPanelAvailable}
-              onClick={props.onToggleRightPanel}
-            >
-              <PanelRightIcon className="size-3.5" />
-            </Button>
-          </Tool>
+          {tools.map((tool) => {
+            const Icon = icons[tool.id];
+            return (
+              <ConversationToolButton key={tool.id} controls={props} placement="rail" tool={tool}>
+                <Icon className="size-3.5" />
+              </ConversationToolButton>
+            );
+          })}
           <div className="my-0.5 h-px w-4 shrink-0 bg-border" />
         </>
       ) : null}
-      <Tool label={pinLabel}>
-        <Button
-          variant="ghost-muted"
-          size="icon-sm"
-          aria-label={pinLabel}
-          aria-expanded={pinned}
-          onClick={() => pin(!pinned)}
-        >
-          {pinned ? <PinOffIcon className="size-3.5" /> : <PinIcon className="size-3.5" />}
-        </Button>
-      </Tool>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost-muted"
+              size="icon-sm"
+              aria-label={pinLabel}
+              aria-expanded={pinned}
+              onClick={() => pin(!pinned)}
+            >
+              {pinned ? <PinOffIcon className="size-3.5" /> : <PinIcon className="size-3.5" />}
+            </Button>
+          }
+        />
+        <TooltipPopup side="left">{pinLabel}</TooltipPopup>
+      </Tooltip>
     </aside>
   );
 }
