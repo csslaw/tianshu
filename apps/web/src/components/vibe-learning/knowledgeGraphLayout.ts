@@ -261,7 +261,7 @@ export function buildKnowledgeGraphAnalysis(input: {
     forceAtlas2.assign(graph, {
       iterations: graph.order > 80 ? 120 : 65,
       getEdgeWeight: (_key, _attrs, from, to) =>
-        !groupLargeGraphs || communities[from] === communities[to] ? 1 : 0.35,
+        !groupLargeGraphs || communities[from] === communities[to] ? 1 : 0.6,
       settings: {
         gravity: groupLargeGraphs ? 0.08 : 1.2,
         scalingRatio: 6,

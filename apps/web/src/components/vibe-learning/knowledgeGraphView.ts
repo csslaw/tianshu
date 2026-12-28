@@ -233,6 +233,7 @@ export function graphLabels(
       }
       const halfWidth = measure(short) / 2 + 3;
       const halfHeight = focus ? 8 : 9;
+      const edge = size.width / 2 - halfWidth - 3;
       const dx = p.r + halfWidth + 4,
         dy = p.r + halfHeight + (focus ? 3 : 4);
       const diagonal = dx * (focus ? 0.6 : 0.86);
@@ -251,7 +252,7 @@ export function graphLabels(
           id: p.id,
           text: short,
           anchor: p,
-          x: p.x + x,
+          x: focus && y ? Math.max(-edge, Math.min(edge, p.x + x)) : p.x + x,
           y: p.y + y,
           halfWidth,
           halfHeight,

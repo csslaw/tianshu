@@ -194,21 +194,28 @@ it("places the focused label before crowded neighbors, leaving nodes and text cl
   );
   expect(labels[0]?.id).toBe("18");
   expect(labels.length).toBeGreaterThan(3);
-  const neighbors = graphLabels(
-    [
-      { id: "topic", x: 0, y: 0, r: 6, degree: 2 },
-      { id: "same", x: 0, y: -40, r: 6, degree: 2 },
-      { id: "a longer title", x: 20, y: 50, r: 6, degree: 2 },
-    ],
-    { width: 245, height: 156 },
-    "topic",
-    new Set(["same", "a longer title"]),
-    1,
-    1,
-    (id) => id,
-    (s) => s.length * 9,
-  );
-  expect(neighbors.map((l) => l.text).toSorted()).toEqual(["a longer title", "same", "topic"]);
+  for (const [x, y] of [
+    [20, 50],
+    [110, 0],
+    [-110, 0],
+  ] as const) {
+    const neighbors = graphLabels(
+      [
+        { id: "topic", x: 0, y: 0, r: 6, degree: 2 },
+        { id: "same", x: 0, y: -40, r: 6, degree: 2 },
+        { id: "a longer title", x, y, r: 6, degree: 2 },
+      ],
+      { width: 245, height: 156 },
+      "topic",
+      new Set(["same", "a longer title"]),
+      1,
+      1,
+      (id) => id,
+      (s) => s.length * 9,
+    );
+    expect(neighbors.map((l) => l.text).toSorted()).toEqual(["a longer title", "same", "topic"]);
+    for (const label of neighbors) expect(Math.abs(label.x) + label.halfWidth).toBeLessThan(122.5);
+  }
   for (const l of labels) {
     expect(Math.abs(l.x) + l.halfWidth).toBeLessThan(180);
     expect(Math.abs(l.y) + l.halfHeight).toBeLessThan(130);
