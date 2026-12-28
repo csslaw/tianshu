@@ -47,11 +47,12 @@ export function AlmaReader({ entries, bottom, dark, onClose }: Props) {
           {gt("Return to full timeline")}
         </Button>
       </div>
+      {/* Electron suspends MyGo's first animation frame in a hidden iframe. */}
       <iframe
         ref={ref}
         title={gt("Alma reader")}
         className="min-h-0 w-full flex-1 border-0 bg-background"
-        style={{ visibility: theme ? "visible" : "hidden" }}
+        inert={theme === null}
         sandbox="allow-scripts"
         data-ready={theme !== null}
         data-scheme={theme ?? undefined}

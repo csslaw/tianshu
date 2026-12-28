@@ -53,7 +53,10 @@ vp run scenarios scenarios/alma-workbench.e2e.ts --target web
 ```sh
 vp run build:alma
 T3_REQUIRE_ALMA_READER=1 vp run scenarios scenarios/alma-workbench.e2e.ts --target web
+T3_REQUIRE_ALMA_READER=1 node scripts/smoke-desktop-app.ts --executable "$TIANSHU_EXECUTABLE"
 ```
+
+桌面包要单独验收。Electron 会暂停隐藏窗口里的首次绘制，即使网页测试通过，桌面版仍可能无法显示。打包后将 `TIANSHU_EXECUTABLE` 指向桌面程序的可执行文件，再运行最后一行。测试用独立目录打开旧版示例库，进入阅读模式并等到 Go 完成绘制，再返回原会话。
 
 [构建脚本](../../scripts/build-alma-reader.ts)核对[独立版本](../../integrations/alma/source.json)和许可，从 Git 归档取出 `desktop-native`，用 Go 的 `-overlay` 指定阅读入口和消息适配。生成的压缩模块、运行时、第三方声明和版本标记在 `apps/web/src/alma/compiled/`，不进 Git。修改 Go 适配后要重建。跳过这一步仍可使用两套布局、完整会话和 Herdr。
 
