@@ -1,4 +1,5 @@
 import { format } from "vite-plus/fmt";
+import reader from "../integrations/alma/source.json" with { type: "json" };
 import { defineUpstreamSource } from "./lib/upstream-source.ts";
 
 // Alma retired its React renderer in f642304e4. Its last React files stay pinned
@@ -37,6 +38,34 @@ function cssVariables(text: string, keys: string[], geometry = false) {
       return `--alma${variable}: ${value}${geometry ? "px" : ""};`;
     })
     .join("\n");
+}
+
+function measurements(home: string, bubble: string, rail: string) {
+  function px(name: string, input: string, pattern: RegExp) {
+    const values = pattern.exec(input)?.slice(1);
+    if (!values || values.some((v) => !/^\d+(?:\.\d+)?$/.test(v) || Number(v) > 1024))
+      throw new Error(`Review Alma layout near ${name}`);
+    return `--alma-${name}: ${values.map((value) => value + "px").join(" ")};`;
+  }
+  const hero = between(home, "func (a *App) home(", "\n}");
+  const title = between(hero, '"main.heroTitle"', '"main.heroSubtitle"');
+  const tools = between(rail, "rail.Absolute()", "Background(");
+  return [
+    px("home-icon", hero, /theme\.AlmaIcon\(\)\)\.Size\(([\d.]+), \1\)/),
+    px("home-width", hero, /\.MaxWidth\(([\d.]+)\)\.MinWidth/),
+    px("home-title", title, /\.FontSize\(([\d.]+)\)/),
+    px("home-line", title, /LineHeight\(([\d.]+)\//),
+    px("home-gap", title, /\.Margin\(([\d.]+),/),
+    px(
+      "bubble-radius",
+      bubble,
+      /\.Radius\(([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+)\)\.Background\(p\.ChatUserBg\)/,
+    ),
+    px("rail-right", tools, /Right\(panelW\+([\d.]+)\)/),
+    px("rail-top", tools, /Top\(([\d.]+)\)/),
+    px("rail-padding", tools, /Padding\(([\d.]+), ([\d.]+)\)/),
+    px("rail-gap", tools, /\.Gap\(([\d.]+)\)/),
+  ].join("\n");
 }
 
 function palettes(source: string) {
@@ -120,12 +149,15 @@ function sideToggle(source: string) {
 
 const alma = defineUpstreamSource({
   name: "Alma",
+  relatedTree: { path: "desktop-native", id: reader.desktopTree, label: "Alma Go/MyGo" },
   folder: "apps/web/src/alma/upstream",
   url: "https://github.com/yetone/alma.git",
   sources,
   async adapt(name, source, read) {
     const historical = source.startsWith("src/");
-    const origin = `Adapted from yetone/alma (MIT) ${historical ? react + "/" : ""}${source}`;
+    const origin =
+      `Adapted from yetone/alma (MIT) ${historical ? react + "/" : ""}${source}` +
+      (name === "geometry.css" ? ", mainpane.go, mz_user.go, artifacts_rail.go" : "");
     let body;
     if (name === "herdrIcon.ts") {
       const png = read(source, undefined, "base64");
@@ -135,8 +167,19 @@ const alma = defineUpstreamSource({
     } else {
       body = read(source, historical ? react : undefined);
       if (name === "palette.css") body = palettes(body);
-      if (name === "geometry.css")
-        body = `[data-alma] { ${cssVariables(body, ["Text", "TextMenu", "TextSub", "RowH", "RowRadius", "IconBtn"], true)} }`;
+      if (name === "geometry.css") {
+        const geometry = cssVariables(
+          body,
+          ["Text", "TextMenu", "TextSub", "RowH", "RowRadius", "IconBtn", "CardRadius"],
+          true,
+        );
+        const sizes = measurements(
+          read(`${native}/app/mainpane.go`),
+          read(`${native}/app/mz_user.go`),
+          read(`${native}/app/artifacts_rail.go`),
+        );
+        body = `[data-alma] { ${geometry}\n${sizes} }`;
+      }
       if (name === "AlmaSideToggle.tsx") body = sideToggle(body);
       if (name === "chatColumn.ts") body = between(body, "/** The pane's own inset");
       if (name === "screenFollow.ts") body = between(body, "/** The first and last rows");

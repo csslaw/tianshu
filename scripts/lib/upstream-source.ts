@@ -14,6 +14,7 @@ export function defineUpstreamSource(options: {
   url: string;
   folder: string;
   sources: Record<string, string>;
+  relatedTree?: { path: string; id: string; label: string };
   adapt: (name: string, source: string, read: ReadSource) => Promise<string>;
 }) {
   const { name: project, url: repositoryUrl, folder, sources, adapt } = options;
@@ -170,11 +171,16 @@ export function defineUpstreamSource(options: {
       ).toString(encoding);
     };
     const files: Files = {};
+    const tree = options.relatedTree;
+    const relatedChange =
+      tree && git("rev-parse", commit + ":" + tree.path).trim() !== tree.id
+        ? `${tree.label} changed at ${commit}. Review and build it separately.\n`
+        : "";
     for (const [name, source] of Object.entries(sources)) {
       files[name] = name === "LICENSE" ? read(source) : await adapt(name, source, read);
     }
     if (lockText(local.commit, files) === local.lock)
-      return `No changes in the tracked files at ${commit}.\n`;
+      return relatedChange + `No changes in the tracked files at ${commit}.\n`;
     if (commit === local.commit)
       throw new Error(`Pinned ${project} revision no longer reproduces the lock.`);
     const patch = diff(
@@ -193,7 +199,7 @@ export function defineUpstreamSource(options: {
       apply();
       readLocal(root);
     }
-    return patch;
+    return relatedChange + patch;
   }
 
   async function run() {

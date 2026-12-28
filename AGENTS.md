@@ -5,6 +5,7 @@
 ```text
 apps/web/src/ · apps/desktop/               工作台和 Electron 外壳，交互与本机能力分开
   alma/ · herdr/                            可切换布局、独立的终端观察页。alma/upstream/ 由 sync:alma 生成
+integrations/alma/                          锁定上游 Go/MyGo，build:alma 在临时源码副本上编译只读消息视图
 apps/mobile/ · tianshu-pocket/              React Native 客户端、独立的安卓随行与连接服务
 packages/client-runtime/src/                客户端共享命令、状态和连接
 packages/contracts/src/                     跨端协议和权限声明，tianshuRpc.ts 收纳天枢扩展

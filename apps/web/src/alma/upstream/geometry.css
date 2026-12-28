@@ -1,4 +1,4 @@
-/* Adapted from yetone/alma (MIT) desktop-native/internal/app/mg_tokens.go */
+/* Adapted from yetone/alma (MIT) desktop-native/internal/app/mg_tokens.go, mainpane.go, mz_user.go, artifacts_rail.go */
 [data-alma] {
   --alma-text: 13px;
   --alma-text-menu: 12.5px;
@@ -6,4 +6,15 @@
   --alma-row-h: 30px;
   --alma-row-radius: 7px;
   --alma-icon-btn: 26px;
+  --alma-card-radius: 12px;
+  --alma-home-icon: 78px;
+  --alma-home-width: 494px;
+  --alma-home-title: 29.25px;
+  --alma-home-line: 32.5px;
+  --alma-home-gap: 19.5px;
+  --alma-bubble-radius: 24px 4px 24px 24px;
+  --alma-rail-right: 12px;
+  --alma-rail-top: 45.5px;
+  --alma-rail-padding: 4.875px 3.25px;
+  --alma-rail-gap: 1.625px;
 }

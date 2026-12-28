@@ -140,7 +140,23 @@ html[data-theme-id] [data-alma] {
 [data-alma] [data-user-message-bubble] {
   color: var(--foreground);
   background: var(--alma-secondary);
-  border-radius: 18px 4px 18px 18px;
+  border-radius: var(--alma-bubble-radius);
+}
+
+[data-alma] [data-alma-tools] {
+  --rail-top: max(var(--workspace-topbar-height), var(--alma-rail-top));
+  top: var(--rail-top);
+  right: var(--alma-rail-right);
+  max-height: calc(100% - var(--rail-top) - 1rem);
+  gap: var(--alma-rail-gap);
+  padding: var(--alma-rail-padding);
+  border-radius: var(--alma-card-radius);
+}
+
+[data-alma] [data-new-chat-heading] h1 {
+  margin-top: var(--alma-home-gap);
+  font-size: var(--alma-home-title);
+  line-height: var(--alma-home-line);
 }
 
 [data-alma] [data-chat-canvas] {
@@ -155,7 +171,7 @@ html[data-theme-id] [data-alma] {
 }
 
 [data-alma] [data-chat-composer-overlay][data-new-chat] {
-  --chat-content-max-width: 494px;
+  --chat-content-max-width: var(--alma-home-width);
 }
 
 [data-alma] [data-chat-composer-overlay]:not([data-new-chat]) .chat-composer-lane {
@@ -203,9 +219,9 @@ html[data-theme-id] [data-alma] {
 }
 
 html:root [data-alma] [data-chat-composer-form] button[data-alma-send] {
-  height: 26px;
-  width: 26px;
-  min-width: 26px;
+  height: var(--alma-icon-btn);
+  width: var(--alma-icon-btn);
+  min-width: var(--alma-icon-btn);
   background: var(--alma-primary);
   color: var(--alma-primary-foreground);
   box-shadow: none;

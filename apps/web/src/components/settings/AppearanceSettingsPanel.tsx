@@ -24,6 +24,7 @@ import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useWorkbenchMode } from "../../workbenchMode";
+import { readerAssets } from "../../alma/readerAssets";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -95,6 +96,7 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
 
 export function AppearanceSettingsPanel() {
   const alma = useWorkbenchMode((state) => state.alma);
+  const preferReader = useWorkbenchMode((state) => state.preferAlmaReader);
   const searchableSetting = useSearchableSetting();
   const {
     appearanceMode,
@@ -189,6 +191,26 @@ export function AppearanceSettingsPanel() {
             />
           }
         />
+        {readerAssets ? (
+          <SettingsRow
+            devicePreference
+            title={gt("Prefer the Alma reader")}
+            description={gt(
+              "Use Alma for recent text in idle chats. Show the full timeline during replies and approvals.",
+            )}
+            control={
+              <Switch
+                aria-label={gt("Prefer the Alma reader")}
+                data-testid="prefer-alma-reader"
+                disabled={!alma}
+                checked={alma && preferReader}
+                onCheckedChange={(enabled) =>
+                  useWorkbenchMode.getState().setPreferAlmaReader(enabled)
+                }
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={gt("Adjust the contrast of colors and borders across the interface.")}

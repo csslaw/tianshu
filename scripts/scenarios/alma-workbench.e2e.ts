@@ -30,6 +30,22 @@ test(
     const editor = browser.locator('[data-chat-composer-body] [contenteditable="true"]').first();
     await editor.tap();
     await browser.keyboard.type("Keep this unsent draft");
+    const reader = screen.getByTestId("alma-reader-toggle");
+    const frame = browser.locator('iframe[data-ready="true"]');
+    const native = await reader.isVisible();
+    if (native || process.env.T3_REQUIRE_ALMA_READER === "1") {
+      await expect(reader).toBeVisible();
+      await browser.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+      await reader.tap();
+      await expect(frame).toBeVisible({ timeout: 45_000 });
+      await expect(screen.getByText("Keep this unsent draft")).toBeVisible();
+      await browser.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+      await expect(browser.locator('iframe[data-scheme="dark"]')).toBeVisible();
+      await app.screenshot("reader-dark");
+      await reader.tap();
+      await expect(frame).not.toBeVisible();
+      await browser.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    }
     const more = screen.getByTestId("workbench-more");
     const switcher = screen.getByTestId("workbench-layout-toggle");
     await more.tap();
@@ -55,7 +71,12 @@ test(
       await browser.keyboard.press("Escape");
       await expect(dialog).not.toBeVisible();
     }
+    if (native) {
+      await reader.tap();
+      await expect(frame).toBeVisible({ timeout: 45_000 });
+    }
     await browser.locator("button[data-alma-send]").tap();
+    await expect(frame).not.toBeVisible();
     await expect(screen.getByText("second fixture turn complete", { exact: false })).toBeVisible();
     await browser.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await expect(screen.getByText("Keep this unsent draft")).toBeVisible();

@@ -1,8 +1,8 @@
 {
-  "commit": "10eaa9559c7e9d26bf11708cf0fa1fddc3ec5237",
+  "commit": "698bccd831ddca27d2008a01b0c5f6498385c1b3",
   "files": {
     "palette.css": "1821e2984e1755bb459296232ab5954ba9ae6650cc92506e04ae5434582ef48b",
-    "geometry.css": "8f70b326b7a678332fc27cd4eba90a135e545b6f28a13f0d451166279301d060",
+    "geometry.css": "34ddf1c1041cb1d33d6f432927739b8368795545a78e4083b1c0103351c5527a",
     "herdrIcon.ts": "51da432afedab83109552e30f8bd3015e2b29e51e1aab66f3fda40e70cad0189",
     "AlmaSideToggle.tsx": "f311ce27541509b8756e49575af0cbcf5b71a0960d826c06e0beacb2c69f0f6d",
     "chatColumn.ts": "aae30e00b5ecbcc0ae14f9bf1899410c57aa0184b57cddb3354cf7f44eafe407",

@@ -63,6 +63,7 @@
     "release:smoke": "node scripts/release-smoke.ts",
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .vite-plus apps/*/.vite-plus packages/*/.vite-plus",
     "sync:alma": "node scripts/sync-alma.ts",
+    "build:alma": "node scripts/build-alma-reader.ts",
     "check:herdr": "node apps/server/scripts/check-herdr.ts",
     "sync:lody": "node scripts/sync-lody.ts",
     "upstream:check": "node scripts/check-upstream.ts",

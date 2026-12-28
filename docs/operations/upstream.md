@@ -33,7 +33,7 @@ vp run upstream:check --pick 35bb4790b5
 
 ## 更新 Alma 布局
 
-当前 Alma 桌面使用原生实现。配色、尺寸与 Herdr 图标从 [alma.lock.json](../../apps/web/src/alma/upstream/alma.lock.json) 所指版本提取。切换条、消息边距、终端状态排序和输出跟随逻辑来自[移除 React 前的版本](https://github.com/yetone/alma/tree/0638cf75e8b56e1f0549473e4e60572a103a3b91)，后续原生版更新不会替换这部分。组件保留上游结构，路由、键盘操作、翻译和部分样式按天枢接口适配。
+当前 Alma 桌面使用 Go 和 MyGo。配色、首页、气泡和工具栏尺寸及 Herdr 图标从 [alma.lock.json](../../apps/web/src/alma/upstream/alma.lock.json) 所指版本提取。切换条、消息边距、终端状态排序和输出跟随逻辑来自[移除 React 前的版本](https://github.com/yetone/alma/tree/0638cf75e8b56e1f0549473e4e60572a103a3b91)，后续原生版更新不会替换这部分。组件保留上游结构，路由、键盘操作、翻译和部分样式按天枢接口适配。
 
 `vp run sync:alma` 校验本地摘要。`vp run sync:alma --fetch` 预览上游变更。使用已有仓可改为 `vp run sync:alma --from <目录> --ref <提交或分支>`，该仓须同时有上述历史版本。上游只有无关变化时保留原锁。审查差异、授权文件、导入和调用方后，在干净的独立工作树中用预览里的 40 位提交号更新。使用自备仓时写入和复核都加相同的 `--from <目录>`。
 
@@ -45,6 +45,19 @@ vp run scenarios scenarios/alma-workbench.e2e.ts --target web
 ```
 
 同步工具只写清单内的文件及锁。天枢的本地样式和行为放在 `upstream/` 之外。遇到令牌缺失、许可变化或本地摘要不一致，先核对来源和转换脚本。验收时确认明暗主题、窄屏、经典布局、草稿和原有协作面板均可用。
+
+### 编译 Alma 阅读模式
+
+阅读器直接使用 [Alma 桌面版](https://github.com/yetone/alma/tree/main/desktop-native)的 Go 代码和它随附的 MyGo。需要 Go 工具链、Git 和 tar。首次构建会取源码和 Go 依赖，已备好仓库时用 `--from <目录>` 指向含锁定提交的 Git 仓库。实际读取已提交的源文件。先编译，再启动开发服务器或打包 Web 与桌面端。
+
+```sh
+vp run build:alma
+T3_REQUIRE_ALMA_READER=1 vp run scenarios scenarios/alma-workbench.e2e.ts --target web
+```
+
+[构建脚本](../../scripts/build-alma-reader.ts)核对[独立版本](../../integrations/alma/source.json)和许可，从 Git 归档取出 `desktop-native`，用 Go 的 `-overlay` 指定阅读入口和消息适配。生成的压缩模块、运行时、第三方声明和版本标记在 `apps/web/src/alma/compiled/`，不进 Git。修改 Go 适配后要重建。跳过这一步仍可使用两套布局、完整会话和 Herdr。
+
+`vp run sync:alma --fetch` 还会检查 `desktop-native` 目录的 Git 对象。该目录变化时，单独审查 Go 依赖、许可及适配接口，即使外层布局文件没变。用 `vp run build:alma --update <已审查的完整提交号>` 编译后更新独立版本。重新运行上面的场景，确认两种主题都已绘制，草稿和发送链路正常。遇到不兼容，恢复上一版 `source.json` 并重新编译，无需回退外层布局或迁移数据。
 
 ## 验证 Herdr Core 升级
 

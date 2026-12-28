@@ -8,6 +8,7 @@ import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSele
 import { SimilarThreadsHint } from "./chat/SimilarThreadsHint";
 import { CHAT_PANE_INSET, CHAT_COMPOSER_INSET } from "../alma/upstream/chatColumn";
 import { AlmaRail } from "../alma/AlmaRail";
+import { readerAssets } from "../alma/readerAssets";
 import { HistoryNavigationButton } from "./sidebar/SidebarChrome";
 import { useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
 import { NewChatStart, NewChatSky } from "./chat/NewChatStart";
@@ -797,6 +798,7 @@ export default function ChatView(props: ChatViewProps) {
   ] = useState<Record<string, boolean>>({});
   const legendListRef = useRef<LegendListRef | null>(null);
   const conversationArea = workspaceAreaProps("conversation", 1, gt("Conversation"));
+  const [readerChoice, setReaderChoice] = useState<{ key: string; open: boolean } | null>(null);
   const [composerOverlayElement, setComposerOverlayElement] = useState<HTMLDivElement | null>(null);
   const [composerTimelineInset, setComposerTimelineInset] = useState(0);
   const composerTimelineInsetRef = useRef(0);
@@ -1172,6 +1174,7 @@ export default function ChatView(props: ChatViewProps) {
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
   const alma = useAlmaLayout();
+  const preferReader = useWorkbenchMode((state) => state.preferAlmaReader);
   const workbenchMode = useWorkbenchMode((state) => state.mode);
   const rightPanelOpen = rightPanelState.isOpen && workbenchMode !== "focus";
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
@@ -3677,6 +3680,32 @@ export default function ChatView(props: ChatViewProps) {
     !rightPanelPresent &&
     !shouldUsePlanSidebarSheet &&
     workbenchMode !== "focus";
+  const readable =
+    readerAssets &&
+    showAlmaRail &&
+    isServerThread &&
+    !isWorking &&
+    !isThreadFindActive &&
+    !threadDetailLoading &&
+    pendingApprovals.length === 0 &&
+    pendingUserInputs.length === 0 &&
+    !activePendingApproval &&
+    !activePendingUserInput &&
+    !activeThreadShell?.hasPendingApprovals &&
+    !activeThreadShell?.hasPendingUserInput &&
+    !timelineThreadError &&
+    !isRevertingCheckpoint &&
+    activeMessageCount > 0 &&
+    routeThreadDetailRef !== null;
+  const currentReading = readable
+    ? JSON.stringify([activeThreadKey, activeMessageCount, activeThread.updatedAt, preferReader])
+    : null;
+  const readerOpen =
+    currentReading !== null &&
+    (currentReading === readerChoice?.key ? readerChoice.open : preferReader);
+  const toggleReader = () => {
+    if (currentReading) setReaderChoice({ key: currentReading, open: !readerOpen });
+  };
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
@@ -3824,6 +3853,15 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  reader={
+                    readerOpen
+                      ? {
+                          dark: resolvedTheme === "dark",
+                          bottom: composerTimelineInset,
+                          onClose: toggleReader,
+                        }
+                      : undefined
+                  }
                   approvalsInTaskTrail={taskTrail !== null}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
@@ -4463,6 +4501,14 @@ export default function ChatView(props: ChatViewProps) {
         {showAlmaRail ? (
           <AlmaRail
             {...panelToggleControlProps}
+            reader={
+              readable
+                ? {
+                    open: readerOpen,
+                    toggle: toggleReader,
+                  }
+                : undefined
+            }
             files={addFilesSurfaceStable}
             changes={diffAvailable && isServerThread ? addDiffSurfaceStable : undefined}
             plan={addPlanSurfaceStable}

@@ -381,12 +381,12 @@ export function DraftHeroHeadline({
       {alma ? (
         <>
           <img
-            className="size-19.5 rounded-2xl"
+            className="size-(--alma-home-icon) rounded-2xl"
             alt={uiText("Tianshu")}
             src="/icon-192x192.png"
             draggable={false}
           />
-          <h1 className="mt-4.75 text-center font-serif text-3xl leading-8.25 font-semibold tracking-tight">
+          <h1 className="text-center font-serif font-semibold tracking-tight">
             {gt("Where shall we begin?")}
           </h1>
           <div className="mt-2.5 flex max-w-full flex-wrap items-baseline justify-center gap-x-2 gap-y-1 text-center text-ui-body text-muted-foreground">

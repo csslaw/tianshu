@@ -12556,5 +12556,12 @@
   "3fcb556494c46678": "Par où commencer ?",
   "a3e0b547c8334ca7": "Confiez à Tianshu une idée, quelques mots ou un passage.",
   "7c68111f2e6ca05c": "Disposition Alma",
-  "7c26079ae2dfb7bb": "Utiliser la barre latérale, la colonne de discussion et la barre d’outils d’Alma sur cet appareil."
+  "7c26079ae2dfb7bb": "Utiliser la barre latérale, la colonne de discussion et la barre d’outils d’Alma sur cet appareil.",
+  "94662cab7815cfab": "Revenir à l’historique complet",
+  "7af74ede88e47ddd": "Mode lecture Alma",
+  "594445a5e930caba": "Alma · Messages texte récents : {count}",
+  "4e7e1843c51404de": "Aucun message texte à afficher.",
+  "88425c74772bd3f2": "Impossible d’ouvrir le mode lecture Alma.",
+  "acc0f910066ac3e3": "Privilégier le mode lecture Alma",
+  "522b5fe76f977219": "Affiche les textes récents des discussions inactives dans Alma et l’historique complet pendant les réponses et les demandes d’approbation."
 }

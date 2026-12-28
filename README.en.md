@@ -37,6 +37,8 @@ Tianshu builds on [T3 Code](https://github.com/pingdotgg/t3code). It adds collab
 
 Desktop and web open in the Alma layout. Switch between Tianshu and Herdr at the top of the sidebar. Open files, changes, the plan, a terminal or the browser from the tool rail. Use **… → Switch to classic layout** or **Settings → Appearance → Alma layout** to switch back. Both layouts share threads and drafts and remember their own grouping preferences.
 
+In builds with the [Alma reader](docs/operations/upstream.md#编译-alma-阅读模式), select the book icon after a reply finishes. Alma’s own message bubbles and Markdown renderer show up to 200 recent text messages. Enable **Settings → Appearance → Prefer the Alma reader** to use it automatically for idle threads. Select **Return to full timeline** to see tools, attachments and older messages. The full timeline appears during replies and approval requests. The reader loads on first use.
+
 To observe [Herdr Core](https://github.com/herdrdev/herdr-core), run `hc server start` on the machine hosting the Tianshu server. Open Herdr, choose a machine and select a terminal to see its status and recent output. This view requires terminal read permission on that machine. Use the original tool to send input or control a process. Herdr is optional.
 
 ## 🤝&nbsp;Choose a collaboration mode

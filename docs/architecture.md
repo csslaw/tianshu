@@ -31,6 +31,10 @@
 
 **切换工作台。** [布局偏好](../apps/web/src/workbenchMode.ts)和侧栏分组保存在本地。默认用 Alma 布局，两套布局共用同一个聊天页、草稿、会话和工具。Web 与 Electron 共用渲染层，独立移动客户端沿用各自的布局。切换时无需转换用户数据。Alma 的[锁定文件](../apps/web/src/alma/upstream/)由同步工具生成，天枢的路由、翻译、工具栏绑定和主题适配留在外面。
 
+**复用 Alma 的 Go 界面。** [阅读模式](../apps/web/src/alma/AlmaReader.tsx)按需加载从 [Alma 原生源码编译的 WebAssembly](../integrations/alma/)。界面复用上游的消息气泡、Markdown、日期分隔、主题和虚拟列表。Go 端接收当前会话已完成的用户与助手文字，最多 200 条，合计最多 100 万个 UTF-16 代码单元。独立的沙箱窗口只接收正文、角色、时间、界面语言和明暗偏好，不连接 Alma 服务或天枢 RPC。上游读不到工作台的浏览器存储。
+
+草稿、实时输出、工具和审批仍由原聊天页管理。工作进行中或等待用户处理时始终显示完整时间线。构建时缺少模块或版本不符则隐藏入口，运行中加载失败仍可返回原会话。为避免升级牵连主应用，[Go 模块和外层布局分别升级](operations/upstream.md#编译-alma-阅读模式)。
+
 **观察终端。** [Herdr 页](../apps/web/src/herdr/)经[共享命令](../packages/client-runtime/src/state/herdr.ts)请求 [herdr.snapshot](../packages/contracts/src/herdr.ts)。目标环境检查 `terminal:read` 后，由[服务](../apps/server/src/herdr/)连接同一台机器上的 Core。先列出本地终端，选中后才读最近输出。每次读取都核对 Core 标识、地址与创建时间，防止旧地址被复用。视图隐藏或离开时停止刷新。
 
 Herdr 拥有进程和终端历史。观察结果只在页面内显示，服务不把它写进会话、运行事件、笔记或知识库。工作区名只用于筛选，授权范围是整台目标环境，不能用同名目录区分访问权。这里不开放 MCP 工具，协作室、编排和蜂群继续走原生执行链。

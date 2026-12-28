@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import {
+  BookOpenTextIcon,
   FilesIcon,
   GitBranchIcon,
   GlobeIcon,
@@ -19,6 +20,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip"
 import { cn } from "../lib/utils";
 
 interface RailProps extends PanelLayoutControlsProps {
+  reader: { open: boolean; toggle: () => void } | undefined;
   files: () => void;
   browser: (() => void) | undefined;
   plan: () => void;
@@ -40,6 +42,7 @@ export function AlmaRail(props: RailProps) {
   const details = gt("Toggle thread details panel");
   const terminal = gt("Toggle terminal drawer");
   const panel = gt("Toggle right panel");
+  const reader = props.reader?.open ? gt("Return to full timeline") : gt("Alma reader");
   const tools = [
     {
       label: gt("Files"),
@@ -67,13 +70,28 @@ export function AlmaRail(props: RailProps) {
     <aside
       aria-label={gt("Conversation tools")}
       data-testid="alma-tools"
+      data-alma-tools=""
       className={cn(
-        "absolute top-(--workspace-topbar-height) right-3 z-30 flex max-h-[calc(100%-var(--workspace-topbar-height)-1rem)] w-8 flex-col items-center gap-0.5 overflow-y-auto scrollbar-gutter-both rounded-xl [scrollbar-width:none] border border-border bg-sidebar py-1 [-webkit-app-region:no-drag]",
+        "absolute z-30 flex flex-col items-center overflow-y-auto [scrollbar-width:none] border border-border bg-sidebar/95 [-webkit-app-region:no-drag]",
         !pinned && "border-transparent bg-transparent",
       )}
     >
       {pinned ? (
         <>
+          {props.reader ? (
+            <Tool label={reader}>
+              <Button
+                size="icon-sm"
+                variant={props.reader.open ? "secondary" : "ghost-muted"}
+                aria-label={reader}
+                aria-pressed={props.reader.open}
+                data-testid="alma-reader-toggle"
+                onClick={props.reader.toggle}
+              >
+                <BookOpenTextIcon className="size-3.5" />
+              </Button>
+            </Tool>
+          ) : null}
           {tools.map(({ label, Icon, action, disabled }) =>
             action ? (
               <Tool key={label} label={label}>

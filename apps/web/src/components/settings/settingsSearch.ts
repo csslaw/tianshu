@@ -385,7 +385,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "alma-layout",
     title: msg("Alma layout"),
     to: "/settings/appearance",
-    searchTerms: [msg("Switch to classic layout"), msg("Switch to Alma layout")],
+    searchTerms: [
+      msg("Switch to classic layout"),
+      msg("Switch to Alma layout"),
+      msg("Alma reader"),
+    ],
   },
   {
     // Prefixed because the slider control already owns the `appearance-contrast` id.
