@@ -1,10 +1,20 @@
-import { usePrimaryEnvironmentId } from "~/state/environments";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useState } from "react";
+
+import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "~/state/environments";
 
 import { getDailyNotesCache } from "../store/cache-registry";
 import type { TodayPageStoreCache } from "../store/page-cache";
 
-/** The open-page cache of the primary environment's notes; null until that environment is known. */
 export function useDailyNotesCache(): TodayPageStoreCache | null {
-  const environmentId = usePrimaryEnvironmentId();
-  return environmentId === null ? null : getDailyNotesCache(environmentId);
+  const primary = usePrimaryEnvironmentId();
+  const connected = useConnectedEnvironmentIds();
+  const [opened, setOpened] = useState<EnvironmentId | null>(null);
+
+  // The catalog can restore the ID before RPC is ready. Keep the editor and its unsaved
+  // changes mounted on a later disconnect, but never carry them to another environment.
+  const target =
+    primary !== null && (opened === primary || connected.includes(primary)) ? primary : null;
+  if (target !== opened) setOpened(target);
+  return target === null ? null : getDailyNotesCache(target);
 }

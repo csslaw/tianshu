@@ -2,7 +2,8 @@
  * Adapted from LodyAI/Lody (Apache License 2.0): packages/components/src/components/today/today-view.tsx.
  * Modified for Tianshu (Tailwind, Base UI, one local author, no members or windows).
  */
-import { useLocale } from "gt-react";
+import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { useLocale, useMessages } from "gt-react";
 import { MoreHorizontalIcon, PinIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -12,6 +13,7 @@ import { Toggle } from "~/components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "~/components/ui/tooltip";
 import { useUiText } from "~/i18n/useUiText";
 import { cn } from "~/lib/utils";
+import { usePrimaryEnvironment } from "~/state/environments";
 
 import { TodayEditorContext, useTodayEditor } from "../editor/today-editor-context";
 import { todayMentionMarkdown } from "../editor/block-selection";
@@ -270,7 +272,7 @@ export function TodayView(props: {
     return restoreScrollAnchor(controller?.getSurface() ?? null, saved);
   }, [controller, focusDate]);
 
-  if (!cache) return null;
+  if (!cache) return <NotesConnectionStatus />;
   const pinControlLabel = uiText("Pin to sidebar");
   const pinTooltip = pinnedColumn ? uiText("Unpin") : pinControlLabel;
   const moreLabel = uiText("More");
@@ -389,6 +391,17 @@ export function TodayView(props: {
         ) : null}
       </div>
     </TodayEditorContext.Provider>
+  );
+}
+
+function NotesConnectionStatus() {
+  const environment = usePrimaryEnvironment();
+  const messages = useMessages();
+  if (!environment) return null;
+  return (
+    <div role="status" className="m-auto p-4 text-sm text-muted-foreground">
+      {connectionStatusTitle(environment.connection, messages)}
+    </div>
   );
 }
 
