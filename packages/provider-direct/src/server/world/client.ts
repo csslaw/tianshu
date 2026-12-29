@@ -46,7 +46,7 @@ interface Active {
 export function worldClient(options: WorldOptions): DirectClient {
   const { read, resolve, call, legacy } = access(options);
   let current: Active | undefined;
-  let following: Cursor | undefined;
+  let following: { id: string; cursor: Cursor } | undefined;
   const stop = async (state: Active, signal: AbortSignal) => {
     state.stop = true;
     if (!state.address) return;
@@ -110,10 +110,11 @@ export function worldClient(options: WorldOptions): DirectClient {
     if (sessionId) {
       resident = await residentId(sessionId, world, target, legacy);
       cursor =
-        following?.target.resident === resident && following.target.machine === target.node
-          ? following
+        following?.id === sessionKey(target, resident) &&
+        following.cursor.target.machine === target.node
+          ? following.cursor
           : new Cursor(call, { machine: target.node, resident });
-      if (cursor !== following) await cursor.begin(signal);
+      if (cursor !== following?.cursor) await cursor.begin(signal);
       if (input.resume) throw new DirectError({ reason: "unsupported" });
       const live = { target, resident };
       const info = await call(
@@ -181,7 +182,7 @@ export function worldClient(options: WorldOptions): DirectClient {
     if (delivery) state.delivery = delivery;
     if (state.stop) await stop(state, signal);
     await watch(cursor, state, reader, signal);
-    following = cursor;
+    following = { id: sessionKey(target, resident), cursor };
   };
   return {
     async canonicalSessionId(id, signal) {
@@ -258,11 +259,13 @@ export function worldClient(options: WorldOptions): DirectClient {
         throw new DirectError({ reason: "unconfirmed" });
     },
     async next(signal) {
-      const cursor = following;
-      if (!cursor) throw new DirectError({ reason: "missing" });
+      const pending = following;
+      if (!pending) throw new DirectError({ reason: "missing" });
       const events: DirectEvent[] = [];
       const reader = new TurnReader((e) => events.push(e));
-      while (!reader.record(await cursor.take(signal))) signal.throwIfAborted();
+      while (!reader.record(await pending.cursor.take(signal))) signal.throwIfAborted();
+      // A continuation can be buffered before logout or revocation and arrive afterwards.
+      await resolve(pending.id, signal);
       return events;
     },
   };

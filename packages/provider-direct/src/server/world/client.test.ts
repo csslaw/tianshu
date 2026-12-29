@@ -390,6 +390,16 @@ describe("remote native client", () => {
     expect(events.filter((e) => e.kind === "assistant")).toHaveLength(2);
     expect(events.at(-1)).toMatchObject({ kind: "end", status: "completed" });
   });
+  it("does not surface a queued continuation after the owner revokes access", async () => {
+    for (const revoked of [false, true]) {
+      const { client, hub } = fixture();
+      await client.run({ cwd: "/", message, signal, emit: () => {} });
+      if (revoked) hub.assists.length = 0;
+      const result = client.next?.(signal);
+      if (revoked) await expect(result).rejects.toMatchObject({ reason: "account" });
+      else expect(await result).toContainEqual(expect.objectContaining({ kind: "assistant" }));
+    }
+  });
   it("never sends a prompt after an attachment receipt mismatch", async () => {
     const { options, calls } = fixture();
     const client = worldClient({
