@@ -283,4 +283,50 @@ describe("native conversation runtime", () => {
       );
     }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("forwards runtimeMode and preserves native session ids upgraded from acpRegistry", () =>
+    Effect.gen(function* () {
+      let captured: {
+        sessionId?: string | undefined;
+        runtimeMode?: string | undefined;
+      } = {};
+      const { input, until, providerThread, runtime } = yield* harness({
+        canonicalSessionId: async (id) => `canonical:${id}`,
+        run: async ({ sessionId, runtimeMode, emit }) => {
+          captured = { sessionId, runtimeMode };
+          if (sessionId) emit({ kind: "bound", id: sessionId });
+          emit({ kind: "assistant", id: "out", text: '{"ok":true}' });
+          emit({ kind: "end", status: "completed" });
+        },
+      });
+      const upgradedThread = yield* runtime.ensureThread({
+        threadId,
+        title: "Upgraded room member",
+        modelSelection,
+        runtimePolicy,
+        providerSessionId: ProviderSessionId.make("session-native"),
+        existingProviderThread: {
+          ...providerThread,
+          driver: ProviderDriverKind.make("acpRegistry"),
+          status: "idle",
+          nativeThreadRef: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            nativeId: "legacy-session-42",
+            strength: "strong",
+          },
+        },
+      });
+      expect(upgradedThread.nativeThreadRef?.nativeId).toBe("canonical:legacy-session-42");
+      const base = input(upgradedThread, 1);
+      yield* runtime.startTurn({
+        ...base,
+        runtimePolicy,
+      });
+      yield* until("turn.terminal");
+      expect(captured).toEqual({
+        sessionId: "canonical:legacy-session-42",
+        runtimeMode: "full-access",
+      });
+    }).pipe(Effect.provide(layer)),
+  );
 });

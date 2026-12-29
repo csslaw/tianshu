@@ -12627,5 +12627,8 @@
   "87ca25db117e0a29": "Mensagem para {agent}…",
   "576bec7694406a27": "Mais modelos e ferramentas",
   "2b6b04c3a1a1c721": "Remova tabulações ou caracteres de controle antes de enviar.",
-  "6b3aaee92a867b20": "Atribuir uma tarefa a {agent}…"
+  "6b3aaee92a867b20": "Atribuir uma tarefa a {agent}…",
+  "ab611949d0894afd": "Terminais nativos",
+  "0782b317e0f96d2a": "O serviço de terminal nativo está offline. Clique em Tentar novamente ou reinicie o Tianshu.",
+  "3f2be49b73798903": "Nenhum terminal ativo. Inicie uma sessão nativa ou mostre os terminais concluídos."
 }

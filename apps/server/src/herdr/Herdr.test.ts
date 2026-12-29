@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
@@ -10,6 +11,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Herdr from "./Herdr.ts";
+import { observeCore } from "./core.ts";
+import { discoverNativeAgents, resolveDesktopSocket, startDesktopCore } from "./desktopCore.ts";
 
 const acceptsControl = Schema.is(HerdrControlInput);
 const decodeControl = Schema.decodeUnknownSync(HerdrControlInput);
@@ -400,4 +403,131 @@ it.live("never auto-forwards an unverified, timed out or mismatched child turn",
       waits.map(() => ({ terminal: "t8", caller: "t7", text: "check", wait: true, timeout: 90 })),
     );
   }).pipe(Effect.scoped),
+);
+
+it.live(
+  "auto-starts managed Core without desktop.json, persists owner, and recovers after stop",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const tmp = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ts-hc-auto-")),
+      );
+      try {
+        const stateDir = NodePath.join(tmp, "state");
+        const home = NodePath.join(tmp, "home");
+        const fakeBin = NodePath.join(tmp, "fake-hc");
+        NodeFS.mkdirSync(home, { recursive: true });
+        NodeFS.writeFileSync(
+          fakeBin,
+          `#!${process.execPath}
+const fs = require("node:fs");
+const net = require("node:net");
+const path = require("node:path");
+const socketPath = process.env.HC_SOCKET;
+const pidFile = socketPath + ".pid";
+const cmd = process.argv[3];
+if (cmd === "start") {
+  fs.mkdirSync(path.dirname(socketPath), { recursive: true });
+  try { fs.unlinkSync(socketPath); } catch {}
+  const server = net.createServer((c) => {
+    let buf = "";
+    c.on("data", (d) => {
+      buf += d.toString("utf8");
+      let i;
+      while ((i = buf.indexOf("\\n")) >= 0) {
+        const msg = JSON.parse(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+        const result = msg.method === "hello"
+          ? { generation: 1, framed: false, version: "0.1.23", core: { id: "auto" }, methods: ["terminal.list", "terminal.read"] }
+          : { terminals: [], hidden_finished: 0 };
+        c.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");
+      }
+    });
+  });
+  server.listen(socketPath, () => {
+    fs.writeFileSync(pidFile, String(process.pid));
+    if (process.send) process.send("ready");
+  });
+  const cp = require("node:child_process");
+  if (!process.env.__FAKE_DAEMON) {
+    server.close();
+    const child = cp.spawn(process.execPath, [__filename, "server", "start"], {
+      env: { ...process.env, __FAKE_DAEMON: "1" },
+      detached: true,
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    });
+    child.on("message", () => { child.disconnect(); child.unref(); process.exit(0); });
+  }
+} else if (cmd === "stop") {
+  try { process.kill(Number(fs.readFileSync(pidFile, "utf8"))); } catch {}
+  try { fs.unlinkSync(pidFile); } catch {}
+  try { fs.unlinkSync(socketPath); } catch {}
+}
+`,
+          { mode: 0o755 },
+        );
+        const uid = process.getuid?.();
+        const managed = yield* Effect.promise(() =>
+          startDesktopCore({
+            stateDir,
+            attachments: NodePath.join(stateDir, "attachments"),
+            home,
+            platform: NodePath.sep === "\\" ? "win32" : "darwin",
+            uid,
+            user: "tester",
+            env: { PATH: "", TIANSHU_HERDR_CORE_BINARY: fakeBin },
+          }),
+        );
+        expect(managed).toBeDefined();
+        try {
+          const ownerFile = NodePath.join(stateDir, "herdr", "owner");
+          expect(NodeFS.existsSync(ownerFile)).toBe(true);
+          const owner = NodeFS.readFileSync(ownerFile, "utf8").trim();
+          expect(owner.length).toBeGreaterThanOrEqual(12);
+          const snap = yield* Effect.promise(() =>
+            observeCore(
+              managed!.socket,
+              { target: null, includeFinished: false },
+              AbortSignal.timeout(3000),
+            ),
+          );
+          expect(snap.coreId).toBe("auto");
+          expect(snap.terminals).toEqual([]);
+          // Simulate Core stopping and verify ensureRunning recovers.
+          yield* Effect.promise(() => managed!.close());
+          expect(NodeFS.existsSync(managed!.socket)).toBe(false);
+          yield* Effect.promise(() => managed!.ensureRunning());
+          expect(NodeFS.existsSync(managed!.socket)).toBe(true);
+        } finally {
+          yield* Effect.promise(() => managed!.close());
+        }
+        // Deep state paths stay under Unix socket sun_path limits.
+        const deep = resolveDesktopSocket("/" + "a".repeat(120), "owner-1234567890", "darwin");
+        expect(Buffer.byteLength(deep.socket)).toBeLessThan(104);
+        // Auto-discovery reads enabled provider instances cleanly.
+        const fakeClaude = NodePath.join(tmp, "claude-magpie");
+        NodeFS.writeFileSync(fakeClaude, "#!/bin/sh\n", { mode: 0o755 });
+        const found = discoverNativeAgents(
+          home,
+          { PATH: "" },
+          NodePath.sep === "\\" ? "win32" : "darwin",
+          {
+            providerInstances: {
+              claudeAgent: {
+                driver: "claudeAgent" as never,
+                enabled: true,
+                config: { binaryPath: fakeClaude, homePath: NodePath.join(home, ".claude-custom") },
+              },
+            },
+          } as never,
+        );
+        expect(found.claude).toEqual({
+          program: fakeClaude,
+          sessions: NodePath.join(home, ".claude-custom"),
+        });
+      } finally {
+        NodeFS.rmSync(tmp, { recursive: true, force: true });
+      }
+    }),
 );

@@ -115,7 +115,7 @@ export function useIssueText(issue: NonNullable<ReturnType<typeof useHerdr>>["is
         busy: gt("The terminal is busy. Check for active children or a draft."),
         uncertain: gt("Delivery is uncertain. Check the terminal before trying again."),
         disconnected: gt("Cannot reach this Tianshu server. Check its connection and version."),
-        offline: gt("Herdr Core is offline. Run hc server start on the selected machine."),
+        offline: gt("Native terminal service is offline. Click Retry or restart Tianshu."),
         incompatible: gt("This version of Herdr Core does not support the observation protocol."),
         timeout: gt("Herdr Core did not respond in time."),
         tooLarge: gt("The terminal list or output is too large. Try hiding finished terminals."),
@@ -139,11 +139,11 @@ function EmptyObservation() {
         ? gt("This terminal is no longer listed. Select another terminal.")
         : snapshot.terminals.length
           ? gt("Select a terminal to see its output.")
-          : gt("No active terminals. Start a task in Herdr or show finished terminals."));
+          : gt("No active terminals. Start a native session or show finished terminals."));
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center">
       <SquareTerminalIcon className="size-8 text-muted-foreground" strokeWidth={1.4} />
-      <h2 className="text-base font-semibold">{gt("Herdr Core")}</h2>
+      <h2 className="text-base font-semibold">{gt("Native terminals")}</h2>
       <p role="status" className="max-w-sm text-sm leading-relaxed text-muted-foreground">
         {description}
       </p>
@@ -187,13 +187,14 @@ export function HerdrPage() {
           <Button
             variant="ghost-muted"
             size="icon-sm"
+            data-testid="herdr-back"
             aria-label={gt("Back")}
             onClick={() => void back()}
           >
             <ArrowLeftIcon />
           </Button>
           <span className="min-w-0 truncate text-ui-body text-muted-foreground">
-            {selected?.workspace || state?.environment.label || gt("Herdr Core")}
+            {selected?.workspace || state?.environment.label || gt("Native terminals")}
           </span>
           {selected ? (
             <>

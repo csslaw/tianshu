@@ -6,7 +6,7 @@ import type {
   HerdrConversation,
 } from "@t3tools/contracts";
 
-export const trialChat = import.meta.env?.VITE_TIANSHU_HERDR_CHAT === "1";
+export const trialChat = import.meta.env?.VITE_TIANSHU_HERDR_CHAT !== "0";
 
 export function asTarget(coreId: string, row: HerdrTerminal): HerdrTarget {
   return { coreId, address: row.address, createdAt: row.createdAt };

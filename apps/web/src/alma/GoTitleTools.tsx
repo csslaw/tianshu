@@ -1,6 +1,7 @@
+import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { PinIcon, PinOffIcon } from "lucide-react";
+import { PinIcon, PinOffIcon, SquareTerminalIcon } from "lucide-react";
 import { useState } from "react";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../components/ui/menu";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../components/ui/tooltip";
@@ -21,6 +22,7 @@ function Glyph({ name }: { name: GoIcon }) {
 export function GoTitleTools(props: ConversationToolsProps) {
   const gt = useGT();
   const text = useUiText();
+  const navigate = useNavigate();
   const [pinned, setPinned] = useLocalStorage(
     "tianshu:alma-go-tools-pinned:v1",
     true,
@@ -70,6 +72,13 @@ export function GoTitleTools(props: ConversationToolsProps) {
             </MenuItem>
           ))}
           {folded.length ? <MenuSeparator /> : null}
+          <MenuItem
+            data-go-overflow="native-terminals"
+            onClick={() => void navigate({ to: "/herdr" })}
+          >
+            <SquareTerminalIcon />
+            {gt("Native terminals")}
+          </MenuItem>
           <MenuItem data-go-pin="" onClick={() => setPinned(!pinned)}>
             {pinned ? <PinOffIcon /> : <PinIcon />}
             {pinned ? gt("Collapse tool rail") : gt("Expand tool rail")}

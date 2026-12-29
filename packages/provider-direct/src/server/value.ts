@@ -15,6 +15,10 @@ export function string(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
+export function rawString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
 export function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => !!string(v)) : [];
 }

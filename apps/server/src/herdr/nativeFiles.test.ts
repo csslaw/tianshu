@@ -343,12 +343,13 @@ it("rechecks the project, its directory and the selected desktop instance on eac
   const host = () => new DesktopProjects(env, test.attachmentsDir, test.home);
   const live = host();
   const first = await live.resolve(project);
+  if (!first) throw new Error("Expected resolved project launch.");
   const lease = launchChoices(first).projectBinding!;
   const id = NodeCrypto.randomUUID();
   first.archive!.started(id, "claude", target, null);
   expect(await live.resolve(project, lease)).toBe(first);
   const second = { ...project, projectId: ProjectId.make("two") };
-  expect((await live.resolve(second)).archive!.find(target)).toBeUndefined();
+  expect((await live.resolve(second))!.archive!.find(target)).toBeUndefined();
   await expect(live.resolve(second, lease)).rejects.toMatchObject({ reason: "unavailable" });
   for (const invalid of [
     { archivedAt: "archived" },
@@ -363,21 +364,30 @@ it("rechecks the project, its directory and the selected desktop instance on eac
   }
   const after = host();
   await expect(after.resolve(project, lease)).rejects.toMatchObject({ reason: "unavailable" });
-  expect((await after.resolve(project)).archive!.find(target)?.id).toBe(id);
+  expect((await after.resolve(project))!.archive!.find(target)?.id).toBe(id);
   await NodeFSP.rename(test.cwd, test.cwd + "-old");
   await NodeFSP.mkdir(test.cwd);
   await expect(live.resolve(project, lease)).rejects.toMatchObject({ reason: "unavailable" });
-  expect((await live.resolve(project)).archive!.find(target)).toBeUndefined();
+  expect((await live.resolve(project))!.archive!.find(target)).toBeUndefined();
 });
 
-it("leaves unconfigured desktop installs alone and rejects shared or linked host settings", async () => {
+it("rejects shared or linked host settings and handles missing core cleanly", async () => {
   await using test = await setup();
   const { uid } = await NodeFSP.stat(test.root);
-  const run = () => startDesktopCore(test.root, test.attachmentsDir, test.home, uid, "fixture");
+  const run = () =>
+    startDesktopCore({
+      stateDir: test.root,
+      attachments: test.attachmentsDir,
+      home: test.home,
+      platform: NodePath.sep === "\\" ? "win32" : "darwin",
+      uid,
+      user: "fixture",
+      env: { PATH: "" },
+    });
   await expect(run()).resolves.toBeUndefined();
   const root = NodePath.join(test.root, "herdr");
   const file = NodePath.join(root, "desktop.json");
-  await NodeFSP.mkdir(root, { mode: 0o700 });
+  await NodeFSP.mkdir(root, { mode: 0o700, recursive: true });
   await NodeFSP.writeFile(file, "{}", { mode: 0o600 });
   await NodeFSP.chmod(file, 0o644);
   await expect(run()).rejects.toMatchObject({ reason: "unavailable" });

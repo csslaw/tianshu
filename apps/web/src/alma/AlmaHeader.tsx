@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, Columns2Icon, SearchIcon, SquarePenIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ChevronDownIcon,
+  Columns2Icon,
+  SearchIcon,
+  SquarePenIcon,
+} from "lucide-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import {
@@ -13,7 +19,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip"
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { SidebarTrigger, useSidebar } from "../components/ui/sidebar";
-import { useUiText } from "../i18n/useUiText";
 import { cn, isMacPlatform } from "../lib/utils";
 import { useAlmaGo, useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
@@ -21,7 +26,6 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { NativeChatList } from "../herdr/NativeChatList";
 import { trialChat } from "../herdr/nativeChat.logic";
-import { AlmaSideToggle } from "./upstream/AlmaSideToggle";
 
 export function WorkbenchLayoutButton({ onChange }: { onChange: () => void }) {
   const alma = useWorkbenchMode((state) => state.alma);
@@ -122,8 +126,6 @@ export function AlmaHeader({
   herdr: { waiting: number } | undefined;
 }) {
   const gt = useGT();
-  const t = useUiText();
-  const navigate = useNavigate();
   const back = useNavigateToMainApp();
   const { isMobile, setOpenMobile } = useSidebar();
   const alma = useAlmaLayout();
@@ -192,18 +194,30 @@ export function AlmaHeader({
         </div>
       </div>
       {go && !herdr ? <MachineLink close={mobileClose} pill={pill ?? backdrop} /> : null}
-      <AlmaSideToggle
-        agents={!!herdr}
-        waiting={herdr?.waiting}
-        icon="/favicon-32x32.png"
-        label={gt("Conversations and terminals")}
-        name={t("Tianshu")}
-        onChange={(herdr) => {
-          mobileClose();
-          if (herdr) void navigate({ to: "/herdr" });
-          else void back();
-        }}
-      />
+      {herdr ? (
+        <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            data-testid="herdr-sidebar-back"
+            aria-label={gt("Back")}
+            onClick={() => {
+              mobileClose();
+              void back();
+            }}
+          >
+            <ArrowLeftIcon className="size-4" />
+          </Button>
+          <span className="min-w-0 flex-1 truncate text-ui-body font-medium">
+            {gt("Native terminals")}
+          </span>
+          {herdr.waiting > 0 ? (
+            <Badge size="sm" variant="secondary">
+              {herdr.waiting}
+            </Badge>
+          ) : null}
+        </div>
+      ) : null}
       {go && trialChat && !herdr ? <NativeChatList /> : null}
     </>
   );

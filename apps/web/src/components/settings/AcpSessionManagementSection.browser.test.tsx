@@ -88,13 +88,16 @@ const replacement = {
 };
 type Projects = ComponentProps<typeof AcpSessionManagementSection>["projects"];
 
-async function renderSection(options: { canList?: boolean; projects?: Projects } = {}) {
+async function renderSection(
+  options: { canList?: boolean; projects?: Projects; driver?: string } = {},
+) {
   const section = (projects = options.projects ?? [project]) => (
     <AcpSessionManagementSection
       environmentId={environmentId}
       instanceId={instanceId}
       provider={{
         ...provider,
+        ...(options.driver ? { driver: ProviderDriverKind.make(options.driver) } : {}),
         nativeSessions: { ...provider.nativeSessions, canList: options.canList ?? true },
       }}
       projects={projects}
@@ -480,4 +483,17 @@ it("keeps logout pending across project replacement and clears replacement sessi
   await act(async () => finish());
   await expect.element(screen.getByText(session.title)).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Log out", exact: true })).toBeEnabled();
+});
+
+it("lists and imports sessions for non-acpRegistry direct providers", async () => {
+  setup();
+  await using screen = await renderSection({ driver: "fastctx", projects: [project] });
+  await screen.click("List sessions");
+  await expect.element(screen.getByText(session.title)).toBeVisible();
+  await screen.click("Import");
+  expect(commands.import).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ projectId, sessionId: session.sessionId }),
+    }),
+  );
 });

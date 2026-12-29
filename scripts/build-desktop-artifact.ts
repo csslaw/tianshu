@@ -2855,6 +2855,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...DESKTOP_EXTRA_RESOURCES,
       TIANSHU_BUILD_MARKER_EXTRA_RESOURCE,
       { from: "apps/desktop/prod-resources/native-workbench", to: "native-workbench" },
+      { from: "apps/desktop/prod-resources/herdr-core", to: "herdr-core" },
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -3933,6 +3934,21 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       { cwd: repoRoot },
     ),
     { label: "verify and stage the native workbench client", verbose: options.verbose },
+  );
+
+  yield* runCommand(
+    ChildProcess.make(
+      process.execPath,
+      [
+        path.join(repoRoot, "integrations/herdr-core/stage.mjs"),
+        path.join(stageProdResourcesDir, "herdr-core"),
+        options.platform,
+        options.arch,
+        hostPlatform,
+      ],
+      { cwd: repoRoot },
+    ),
+    { label: "verify and stage herdr-core", verbose: options.verbose },
   );
 
   const configuredMacPasskeySigning =

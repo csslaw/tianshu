@@ -5,6 +5,8 @@ import * as NodeProcess from "node:process";
 import * as NodeUtil from "node:util";
 import { fetchLody, syncLody } from "./sync-lody.ts";
 import { fetchAlma, syncAlma } from "./sync-alma.ts";
+import { syncHerdrCore } from "../integrations/herdr-core/sync.mjs";
+import { syncRemoteClient } from "../integrations/remote-client/sync.mjs";
 
 type Selection = { pick?: string; recent?: string; path?: string; compare?: string };
 const upstream = "refs/remotes/upstream/main";
@@ -143,6 +145,8 @@ if (import.meta.main) {
   NodeProcess.stdout.write(
     await syncAlma(root, values.alma ?? (values.fetch ? fetchAlma(root) : undefined)),
   );
+  NodeProcess.stdout.write(await syncHerdrCore(root, { fetch: !!values.fetch }));
+  NodeProcess.stdout.write(await syncRemoteClient(root, { fetch: !!values.fetch }));
   const { head, tip, base, count, checks, comparison } = inspectT3(root, values);
   const report = (line: string) => NodeProcess.stdout.write(line + "\n");
   report(

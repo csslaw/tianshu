@@ -1915,8 +1915,8 @@ function OpenCommandPaletteDialog(props: {
     {
       kind: "action",
       value: "action:herdr-core",
-      title: gt("Herdr Core"),
-      searchTerms: ["hc", "terminal", uiText("Terminal")],
+      title: gt("Native terminals"),
+      searchTerms: ["herdr", "hc", "terminal", uiText("Terminal")],
       icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/herdr" });

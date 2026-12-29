@@ -13148,5 +13148,8 @@
   "87ca25db117e0a29": "Message {agent}…",
   "576bec7694406a27": "More models & tools",
   "2b6b04c3a1a1c721": "Remove tabs or control characters before sending.",
-  "6b3aaee92a867b20": "Assign a task to {agent}…"
+  "6b3aaee92a867b20": "Assign a task to {agent}…",
+  "ab611949d0894afd": "Native terminals",
+  "0782b317e0f96d2a": "Native terminal service is offline. Click Retry or restart Tianshu.",
+  "3f2be49b73798903": "No active terminals. Start a native session or show finished terminals."
 }

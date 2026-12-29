@@ -232,6 +232,9 @@ export const makeDirectAdapter = Effect.fn("DirectProvider.adapter")(function* (
               : {}),
             ...(id ? { sessionId: id } : {}),
             ...(request.resume ? { resume: true } : {}),
+            ...(request.runtimePolicy.runtimeMode
+              ? { runtimeMode: request.runtimePolicy.runtimeMode }
+              : {}),
           });
         },
         catch: (cause) =>

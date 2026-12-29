@@ -280,9 +280,11 @@ const make = Effect.gen(function* () {
         ? ("fastctx" as const)
         : instance?.driver === "dsh"
           ? ("dsh" as const)
-          : instance?.driver === "acpRegistry"
-            ? nativePlanSource(instance.config)
-            : undefined;
+          : instance?.driver === "agy"
+            ? ("antigravity" as const)
+            : instance?.driver === "acpRegistry"
+              ? nativePlanSource(instance.config)
+              : undefined;
     if (source === undefined) return tianshu;
     let nativeId = agent?.nativeId ?? null;
     if (agent?.nativeId === undefined || agent.nativeId === null) {

@@ -12622,5 +12622,8 @@
   "87ca25db117e0a29": "Mensaje para {agent}…",
   "576bec7694406a27": "Más modelos y herramientas",
   "2b6b04c3a1a1c721": "Quita los tabuladores o caracteres de control antes de enviar.",
-  "6b3aaee92a867b20": "Asignar una tarea a {agent}…"
+  "6b3aaee92a867b20": "Asignar una tarea a {agent}…",
+  "ab611949d0894afd": "Terminales nativos",
+  "0782b317e0f96d2a": "El servicio de terminal nativo está desconectado. Haz clic en Reintentar o reinicia Tianshu.",
+  "3f2be49b73798903": "No hay terminales activos. Inicia una sesión nativa o muestra los terminales finalizados."
 }

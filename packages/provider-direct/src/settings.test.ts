@@ -35,6 +35,8 @@ describe("native provider migration", () => {
       [local("node", "/apps/dsh-acp.mjs"), "dsh", {}],
       [local("/apps/dsh", "acp"), "dsh", { binaryPath: "/apps/dsh" }],
       [local("dsh", "--profile=acp"), "dsh", { binaryPath: "dsh" }],
+      [local("mcode", "acp"), "mcode", { binaryPath: "mcode" }],
+      [local("/apps/agy-acp-skills"), "agy", {}],
       [
         local("C:\\Tools\\DSH.exe", "--profile", "acp"),
         "dsh",
@@ -51,7 +53,7 @@ describe("native provider migration", () => {
       local("python3", "/custom/another-fastctx-acp"),
       local("zcode-acp-server", "--custom"),
       local("env", "CUSTOM_SCOPE=a", "dsh-acp"),
-      local("mcode", "acp"),
+      local("mcode", "acp", "--custom"),
       local("dsh", "acp", "--custom"),
       local("dsh", "--profile", "personal"),
       local("node", "/apps/another-agent.mjs"),

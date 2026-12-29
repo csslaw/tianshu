@@ -172,6 +172,47 @@ function resourceMonitorBinaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 }
 
+function herdrCoreBinaryName(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "herdr-core.exe" : "herdr-core";
+}
+
+const resolveHerdrCorePath = Effect.fn("desktop.backendConfiguration.resolveHerdrCorePath")(
+  function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const configured = yield* Config.String("TIANSHU_HERDR_CORE_BINARY").pipe(
+      Config.option,
+      Effect.map((value) =>
+        Option.getOrUndefined(Option.filter(value, (v) => v.trim().length > 0)),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const home = environment.homeDirectory;
+    const binaryName = herdrCoreBinaryName(environment.platform);
+    const candidates = environment.isPackaged
+      ? [environment.path.join(environment.resourcesPath, "herdr-core", binaryName)]
+      : [
+          ...(configured ? [configured] : []),
+          environment.path.join(home, ".local", "bin", binaryName),
+          environment.path.join(
+            home,
+            ".local",
+            "bin",
+            environment.platform === "win32" ? "hc.exe" : "hc",
+          ),
+          ...(environment.platform === "darwin"
+            ? ["/opt/homebrew/bin/hc", "/usr/local/bin/hc"]
+            : []),
+        ];
+    for (const candidate of candidates) {
+      if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+        return Option.some(candidate);
+      }
+    }
+    return Option.none<string>();
+  },
+);
+
 const resolveResourceMonitorPath = Effect.fn(
   "desktop.backendConfiguration.resolveResourceMonitorPath",
 )(function* () {
@@ -527,6 +568,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   function* (
     input: SharedBootstrapInput & {
       readonly resourceMonitorPath: Option.Option<string>;
+      readonly herdrCorePath: Option.Option<string>;
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
@@ -549,6 +591,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       ),
       Effect.orElseSucceed(() => DEFAULT_DESKTOP_SERVER_TRACE_MIN_DURATION_MS),
     );
+    const herdrCorePath = Option.getOrUndefined(input.herdrCorePath);
 
     const workbench = desktopFiles(environment, process.env);
     const bootstrap = {
@@ -589,6 +632,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ...backendChildEnvPatch(),
         TIANSHU_WORKBENCH_DIR: workbench.root,
         TIANSHU_WORKBENCH_BINARY: workbench.exe,
+        ...(herdrCorePath ? { TIANSHU_HERDR_CORE_BINARY: herdrCorePath } : {}),
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         // 天枢: short agent notes, no product analytics, and slow/error-only local trace spans.
@@ -859,6 +903,10 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
+    const herdrCorePath = yield* resolveHerdrCorePath().pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+    );
     const cliPath = yield* DesktopCliShim.install.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -868,6 +916,7 @@ export const make = Effect.gen(function* () {
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,
+      herdrCorePath,
       cliPath,
       shellEnvironmentPrepared,
       desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),

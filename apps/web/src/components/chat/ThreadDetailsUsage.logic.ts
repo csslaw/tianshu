@@ -64,7 +64,7 @@ function hubPool(
   const routed = sources.map((source) => ({
     ...source,
     accounts: source.accounts.filter(routes).map((account) =>
-      account.driver === "antigravity"
+      account.driver === "antigravity" || account.driver === "agy"
         ? {
             ...account,
             usageLimits: {

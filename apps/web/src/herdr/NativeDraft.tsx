@@ -237,7 +237,15 @@ function DirectChoices({
     .map((p) => {
       const name =
         p.displayName ??
-        (p.driver === "fastctx" ? gt("Remote Claude Code") : p.driver === "dsh" ? "DSH" : "ZCode");
+        (p.driver === "fastctx"
+          ? gt("Remote Claude Code")
+          : p.driver === "dsh"
+            ? "DSH"
+            : p.driver === "mcode"
+              ? "MiniMax Code"
+              : p.driver === "agy"
+                ? "Antigravity"
+                : "ZCode");
       return (
         <Button
           key={p.instanceId}

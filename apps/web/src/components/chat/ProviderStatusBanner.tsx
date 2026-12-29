@@ -39,7 +39,7 @@ export function getProviderStatusBannerKey(status: ServerProvider | null): strin
   if (status.status === "ready") return null;
   // Antigravity validates credentials at session start; unknown restart auth is not failure.
   if (
-    status.driver === "antigravity" &&
+    (status.driver === "antigravity" || status.driver === "agy") &&
     status.installed &&
     status.status === "warning" &&
     status.auth.status === "unknown"
@@ -95,6 +95,7 @@ export function useProviderStatusBannerDismissed(bannerKey: string | null): bool
 export function hasProviderSetup(status: ServerProvider): boolean {
   return (
     status.driver === "antigravity" ||
+    status.driver === "agy" ||
     status.setup?.canAuthenticate === true ||
     status.setup?.canInstall === true
   );
@@ -123,7 +124,7 @@ export function getProviderStatusMessage(
   }
   if (status.auth.status === "unauthenticated") {
     if (hasProviderSetup(status)) {
-      return status.driver === "antigravity"
+      return status.driver === "antigravity" || status.driver === "agy"
         ? resolve(msg("Open provider setup to sign in with Google."))
         : resolve(msg("Open provider setup to sign in."));
     }

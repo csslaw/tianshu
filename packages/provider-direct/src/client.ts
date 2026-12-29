@@ -8,6 +8,15 @@ export const directClients = Object.entries(directNames).map(([name, label]) =>
     label,
     hasDefaultInstance: false,
     settingsSchema: name === "fastctx" ? WorldSettings : AppSettings,
-    badgeLabel: name === "fastctx" ? "F" : name === "dsh" ? "D" : "Z",
+    badgeLabel:
+      name === "fastctx"
+        ? "F"
+        : name === "dsh"
+          ? "D"
+          : name === "mcode"
+            ? "M"
+            : name === "agy"
+              ? "A"
+              : "Z",
   }),
 );

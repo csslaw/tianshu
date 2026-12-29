@@ -80,10 +80,13 @@ test(
     await browser.keyboard.press("Escape");
     await browser.setViewport({ width: 1260, height: 814 });
     await expect(tool("details")).toBeVisible();
-    await browser.locator('[data-alma-switch] [role="radio"]').last().tap();
+    await expect(browser.locator("[data-alma-switch]")).not.toBeVisible();
+    await menu.tap();
+    await screen.getByTestId("native-terminals-entry").tap();
     await expect(screen.getByTestId("herdr-page")).toBeVisible();
     await app.screenshot("herdr");
-    await browser.locator('[data-alma-switch] [role="radio"]').first().tap();
+    await screen.getByTestId("herdr-back").tap();
+    await expect(screen.getByTestId("herdr-page")).not.toBeVisible();
     await expect(screen.getByText(draft)).toBeVisible();
     await browser.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await expect(browser.locator("html.dark")).toBeVisible();

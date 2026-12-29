@@ -37,11 +37,11 @@
 
 草稿、实时输出、工具和审批仍由原聊天页管理。工作进行中或等待用户处理时始终显示完整时间线。构建时缺少模块或版本不符则隐藏入口，运行中加载失败仍可返回原会话。为避免升级牵连主应用，[Go 模块和外层布局分别升级](operations/upstream.md#编译-alma-阅读模式)。
 
-**观察终端。** [Herdr 页](../apps/web/src/herdr/)经[共享命令](../packages/client-runtime/src/state/herdr.ts)请求 [herdr.snapshot](../packages/contracts/src/herdr.ts)。目标环境检查 `terminal:read` 后，由[服务](../apps/server/src/herdr/)连接同一台机器上的 Core。先列出本地终端，选中后才读最近输出。每次读取都核对 Core 标识、地址与创建时间，防止旧地址被复用。视图隐藏或离开时停止刷新。
+**观察终端。** 「原生终端」页（`/herdr`，[Herdr 页](../apps/web/src/herdr/)）从工具菜单或命令面板进入，不再占一级侧栏。页面经[共享命令](../packages/client-runtime/src/state/herdr.ts)请求 [herdr.snapshot](../packages/contracts/src/herdr.ts)。目标环境检查 `terminal:read` 后，由[服务](../apps/server/src/herdr/)连接同一台机器上的 Core。先列出本地终端，选中后才读最近输出。每次读取都核对 Core 标识、地址与创建时间，防止旧地址被复用。视图隐藏或离开时停止刷新。
 
 **Alma Go 原生聊天。** 构建和宿主同时开启后，[普通新建入口](../apps/web/src/herdr/NativeDraft.tsx)只接管支持的本地项目的全新单模型草稿。已有内容的原草稿、工作树、远端调度和未开启的项目沿用原链路。选择「更多模型与工具」会把尚未发送的文字交给原输入框。已有线程不变更身份。原生会话独立列在聊天侧栏，URL 用目标环境、项目、Core 实例、地址和创建时间区分。首条只在当前页面等到新 CLI 空闲才提交，碰到确认提示或离开后留作草稿。
 
-[桌面宿主](../apps/server/src/herdr/desktopCore.ts)可在 macOS 上单独管理一个 Core。只有私有配置明确启用才会启动，随桌面服务关闭。每次请求由服务端按项目 ID 读取现有项目目录，拒绝已删除和已归档的项目。项目读取和操作还分别检查 `orchestration:read` 和 `orchestration:operate`。发出操作时核对当前实例为该目录生成的绑定，防止切换或替换目录后把消息发错。应用重启后重新取得绑定，持久索引仍按项目独立保存。外部指定套接字的单项目方式继续可用。
+[桌面宿主](../apps/server/src/herdr/desktopCore.ts)在桌面模式下零配置自动启停专用 Core（随包内置自 [integrations/herdr-core/](../integrations/herdr-core/)，并保留可选 `desktop.json` 覆盖）。未安装原生 CLI 时仍会启动 Core 供「原生终端」观察；已安装时自动从本机配置发现 Claude Code 与 Codex。每次请求由服务端按项目 ID 读取现有项目目录，拒绝已删除和已归档的项目。项目读取和操作还分别检查 `orchestration:read` 和 `orchestration:operate`。发出操作时核对当前实例为该目录生成的绑定，防止切换或替换目录后把消息发错。应用重启后重新取得绑定，持久索引仍按项目独立保存。外部指定套接字的单项目方式继续可用。
 
 [原生对话](../apps/web/src/herdr/NativeConversation.tsx)请求同一个快照，由[服务端](../apps/server/src/herdr/nativeChat.ts)根据受管进程和固定工作目录定位记录。返回用户与助手文字、工具名，按文件字节分页。没有新内容时只回版本。正文留在 CLI。只有用户打开实时画面或 CLI 需要处理时才请求屏幕。
 
@@ -51,7 +51,7 @@
 
 **原生附件。** 复用天枢的待上传文件、大小限制和授权预览。携带附件的消息还需 `orchestration:operate`。[服务](../apps/server/src/herdr/nativeFiles.ts)只接受待认领的 ID，在附件库保留原件，向固定工作区内的 `.tianshu-attachments/` 写入独立副本。CLI 接收相对路径。每条消息最多随附 8 KiB 的完整短文本或上传服务已生成的文档提取结果，超出预算的文件只传路径。图片、大文件及其他二进制文件由 CLI 按自身能力和权限打开。聊天按已登记的引用显示文件。未发送的本地文件和首次发送意图不写入草稿存储。
 
-**远端 Claude 和本机客户端。** [原生驱动](../packages/provider-direct/)通过同一套会话命令接收来自工作台、移动端、定时任务和 MCP 的输入。远端工作台通过本机节点访问 Hub，在获授权的机器上运行 Claude Code。桌面端负责启动随包提供的客户端和处理账号输入，密码只在桌面 IPC 与本机节点之间传递。节点已有的登录和路由归节点管理。ZCode 走自身的 app-server，DSH 使用其本机服务。三条路径不要求本机 Core，也不会回退到 ACP。
+**远端 Claude 和本机客户端。** [原生驱动](../packages/provider-direct/)通过同一套会话命令接收来自工作台、协作室、蜂群、动态工作流、编排循环、移动端、定时任务和 MCP 的输入。远端工作台通过本机节点访问 Hub，在获授权的机器上运行 Claude Code。桌面端负责启动随包提供的客户端和处理账号输入，密码只在桌面 IPC 与本机节点之间传递。节点已有的登录和路由归节点管理。ZCode 走自身的 app-server，DSH 使用其本机服务，MiniMax Code 使用 `mcode exec --output-format stream-json`，Antigravity CLI 使用 `agy --output-format stream-json`。这些路径不要求本机 Core，也不会回退到 ACP。
 
 [旧配置识别](../packages/provider-direct/src/settings.ts)保留实例 ID 和启用状态。仅转换已知的本地启动命令，其他自定义程序继续使用既有驱动。首次续接时须在执行记录写入前解析旧会话 ID，避免下一轮误判为原生历史丢失。远端会话同时核对 Hub、账号代次、机器和授权。失去访问权时保留本地对话记录，禁止转发到另一个账号。旧映射文件在尚有未迁移会话时仍需保留。
 

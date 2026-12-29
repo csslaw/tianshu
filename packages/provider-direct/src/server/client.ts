@@ -2,8 +2,10 @@ import type {
   ModelSelection,
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
+  RuntimeMode,
   ServerProvider,
 } from "@t3tools/contracts";
+import type * as Schema from "effect/Schema";
 
 export interface DirectModel {
   readonly id: string;
@@ -91,6 +93,8 @@ export interface NativeTurn {
   readonly message: DirectMessage;
   readonly sessionId?: string;
   readonly resume?: boolean;
+  readonly runtimeMode?: RuntimeMode;
+  readonly outputSchema?: Record<string, Schema.Json>;
   readonly emit: (event: DirectEvent) => void;
   readonly signal: AbortSignal;
 }

@@ -250,6 +250,10 @@ export function directDriver<Config>(
           setup: { canInstall: false, canAuthenticate: false },
           ...(fault ? { message: fault.message } : {}),
           models: models.map((model) => modelEntry(model, ready?.modes)),
+          supportedRuntimeModes:
+            name === "mcode" || name === "agy"
+              ? ["approval-required", "full-access"]
+              : ["approval-required", "full-access"],
           nativeSessions: { canList: true, canLoad: true, canResume: true, canDelete: false },
           slashCommands: [],
           skills: ready?.skills ?? [],

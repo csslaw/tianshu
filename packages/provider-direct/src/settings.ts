@@ -30,7 +30,13 @@ export const AppSettings = makeProviderSettingsSchema(
   { enabled, binaryPath: optionalText("Binary path") },
   { order: ["binaryPath"] },
 );
-export const directNames = { fastctx: "Fastctx", zcode: "ZCode", dsh: "DSH" } as const;
+export const directNames = {
+  fastctx: "Fastctx",
+  zcode: "ZCode",
+  dsh: "DSH",
+  mcode: "MiniMax Code",
+  agy: "Antigravity",
+} as const;
 export type DirectName = keyof typeof directNames;
 const base = (path: string) =>
   path
@@ -73,7 +79,9 @@ export function upgradeDirectInstance(instance: ProviderInstanceConfig): Provide
     launcher === "dsh" &&
     ((argv.length === 2 && (argv[1] === "acp" || argv[1] === "--profile=acp")) ||
       (argv.length === 3 && argv[1] === "--profile" && argv[2] === "acp"));
-  if (!cli && argv.length !== 1) return instance;
+  const mcodeCli = launcher === "mcode" && argv.length === 2 && argv[1] === "acp";
+  const agyCli = launcher === "agy" && argv.length === 2 && argv[1] === "acp";
+  if (!cli && !mcodeCli && !agyCli && argv.length !== 1) return instance;
   const file = base(argv[0]!);
   const name =
     file === "fastctx-acp" || file === "fastctx-acp.py"
@@ -82,11 +90,22 @@ export function upgradeDirectInstance(instance: ProviderInstanceConfig): Provide
         ? "zcode"
         : cli || file === "dsh-acp" || file === "dsh-acp.py" || file === "dsh-acp.mjs"
           ? "dsh"
-          : undefined;
+          : mcodeCli
+            ? "mcode"
+            : agyCli ||
+                file === "agy-acp-skills" ||
+                file === "agy-acp-skills.py" ||
+                file === "antigravity-acp"
+              ? "agy"
+              : undefined;
   if (!name) return instance;
   const known = new Set([
     "ZCODE_BIN",
     "DSH_BIN",
+    "MCODE_BIN",
+    "AGY_BIN",
+    "MCODE_DISABLE_TELEMETRY",
+    "DO_NOT_TRACK",
     "ZCODE_HOME",
     "ZCODE_DATA_BASE_DIR",
     "ZCODE_APP_VERSION",
@@ -98,10 +117,27 @@ export function upgradeDirectInstance(instance: ProviderInstanceConfig): Provide
   ]);
   if ([...env.keys()].some((k) => !known.has(k))) return instance;
   const { nativeHost, ...rest } = instance;
-  const binaryPath = cli ? argv[0] : env.get(name === "zcode" ? "ZCODE_BIN" : "DSH_BIN");
+  const binaryPath =
+    cli || mcodeCli || agyCli
+      ? argv[0]
+      : env.get(
+          name === "zcode"
+            ? "ZCODE_BIN"
+            : name === "mcode"
+              ? "MCODE_BIN"
+              : name === "agy"
+                ? "AGY_BIN"
+                : "DSH_BIN",
+        );
   const environment = [...(instance.environment ?? [])];
   for (const [key, value] of env) {
-    if (key === "ZCODE_BIN" || key === "DSH_BIN" || environment.some((x) => x.name === key))
+    if (
+      key === "ZCODE_BIN" ||
+      key === "DSH_BIN" ||
+      key === "MCODE_BIN" ||
+      key === "AGY_BIN" ||
+      environment.some((x) => x.name === key)
+    )
       continue;
     environment.push({ name: key, value, sensitive: false });
   }

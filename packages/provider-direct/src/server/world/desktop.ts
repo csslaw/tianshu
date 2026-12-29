@@ -51,11 +51,20 @@ export function desktopFiles(app: RuntimeFiles, env: NodeJS.ProcessEnv) {
     NodeFS.existsSync(paths.join(installed, "world"))
       ? installed
       : separate);
-  const folder = app.isPackaged
-    ? paths.join(app.resourcesPath, "native-workbench")
-    : paths.join(installed, "bin");
-  const exe = paths.join(folder, app.platform === "win32" ? "fastctx.exe" : "fastctx");
-  return { root, exe, folder };
+  if (app.isPackaged) {
+    const folder = paths.join(app.resourcesPath, "native-workbench");
+    const exe = paths.join(folder, app.platform === "win32" ? "fastctx.exe" : "fastctx");
+    return { root, exe, folder };
+  }
+  const binary = app.platform === "win32" ? "fastctx.exe" : "fastctx";
+  const configured = env.TIANSHU_WORKBENCH_BINARY?.trim();
+  const candidates = [
+    ...(configured ? [configured] : []),
+    paths.join(installed, "bin", binary),
+    paths.join(app.homeDirectory, ".local", "bin", binary),
+  ];
+  const exe = candidates.find((candidate) => NodeFS.existsSync(candidate)) ?? candidates[0]!;
+  return { root, exe, folder: paths.dirname(exe) };
 }
 
 export async function hubAddresses(input: string) {

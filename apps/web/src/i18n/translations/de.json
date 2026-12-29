@@ -12627,5 +12627,8 @@
   "87ca25db117e0a29": "Nachricht an {agent}…",
   "576bec7694406a27": "Weitere Modelle und Tools",
   "2b6b04c3a1a1c721": "Entferne vor dem Senden Tabulatoren und Steuerzeichen.",
-  "6b3aaee92a867b20": "Aufgabe an {agent} zuweisen…"
+  "6b3aaee92a867b20": "Aufgabe an {agent} zuweisen…",
+  "ab611949d0894afd": "Native Terminals",
+  "0782b317e0f96d2a": "Der native Terminaldienst ist offline. Klicke auf Erneut versuchen oder starte Tianshu neu.",
+  "3f2be49b73798903": "Keine aktiven Terminals. Starte eine native Sitzung oder zeige beendete Terminals an."
 }

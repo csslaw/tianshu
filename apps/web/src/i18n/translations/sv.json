@@ -12634,5 +12634,8 @@
   "87ca25db117e0a29": "Meddelande till {agent}…",
   "576bec7694406a27": "Fler modeller och verktyg",
   "2b6b04c3a1a1c721": "Ta bort tabbar eller kontrolltecken innan du skickar.",
-  "6b3aaee92a867b20": "Tilldela en uppgift till {agent}…"
+  "6b3aaee92a867b20": "Tilldela en uppgift till {agent}…",
+  "ab611949d0894afd": "Native-terminaler",
+  "0782b317e0f96d2a": "Den nativa terminaltjänsten är offline. Klicka på Försök igen eller starta om Tianshu.",
+  "3f2be49b73798903": "Inga aktiva terminaler. Starta en native-session eller visa avslutade terminaler."
 }

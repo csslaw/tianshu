@@ -47,7 +47,7 @@ export function NativeStart() {
       data-testid="native-home"
     >
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <FolderIcon className="size-3.5" /> {launch.workspace} · {gt("Herdr Core")}
+        <FolderIcon className="size-3.5" /> {launch.workspace} · {gt("Native terminals")}
       </div>
       <h2 className="text-xl font-semibold tracking-tight">{gt("Start a native session")}</h2>
       <div className="grid w-full gap-2 sm:grid-cols-2">

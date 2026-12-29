@@ -10,6 +10,7 @@ import {
   GraduationCapIcon,
   SettingsIcon,
   SmartphoneIcon,
+  SquareTerminalIcon,
   EllipsisIcon,
   ArrowRightIcon,
 } from "lucide-react";
@@ -378,13 +379,15 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               <Button
                 size="sm"
                 variant="ghost"
+                data-testid="native-terminals-entry"
                 onClick={() => {
                   setMoreOpen(false);
                   closeMobileSidebar();
                   void navigate({ to: "/herdr" });
                 }}
               >
-                {gt("Herdr Core")}
+                <SquareTerminalIcon className="size-4" />
+                {gt("Native terminals")}
               </Button>
               <Button
                 size="sm"

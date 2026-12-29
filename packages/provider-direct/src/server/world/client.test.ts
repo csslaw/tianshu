@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Temp fixtures for desktop binary resolution tests.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { worldClient } from "./client.ts";
@@ -478,6 +482,37 @@ describe("remote native client", () => {
       ]);
     } finally {
       control.close();
+    }
+  });
+
+  it("discovers dev-mode remote client binaries from override, .fastctx/bin, or .local/bin", () => {
+    const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "desktop-files-"));
+    try {
+      const home = NodePath.join(tmp, "home");
+      const overrideBin = NodePath.join(tmp, "custom", "fastctx");
+      const localBin = NodePath.join(home, ".local", "bin", "fastctx");
+      const installedBin = NodePath.join(home, ".fastctx", "bin", "fastctx");
+      for (const file of [overrideBin, localBin]) {
+        NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+        NodeFS.writeFileSync(file, "");
+      }
+      const app = {
+        homeDirectory: home,
+        resourcesPath: NodePath.join(tmp, "resources"),
+        stateDir: NodePath.join(tmp, "state"),
+        isPackaged: false,
+        platform: "darwin" as const,
+      };
+      expect(desktopFiles(app, { TIANSHU_WORKBENCH_BINARY: overrideBin }).exe).toBe(overrideBin);
+      expect(desktopFiles(app, {}).exe).toBe(localBin);
+      NodeFS.mkdirSync(NodePath.dirname(installedBin), { recursive: true });
+      NodeFS.writeFileSync(installedBin, "");
+      expect(desktopFiles(app, {}).exe).toBe(installedBin);
+      expect(desktopFiles({ ...app, isPackaged: true }, {}).exe).toBe(
+        NodePath.join(app.resourcesPath, "native-workbench", "fastctx"),
+      );
+    } finally {
+      NodeFS.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });

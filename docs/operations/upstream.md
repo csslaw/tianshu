@@ -79,7 +79,7 @@ T3_REQUIRE_ALMA_GO=1 T3_REQUIRE_ALMA_READER=1 node scripts/smoke-desktop-app.ts 
 
 ## 验证 Herdr Core 升级
 
-安装和更新由运行 Core 的机器自行管理。参考[第 1 代协议](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md)。天枢服务连接本机 Core，使用非分帧 JSON-RPC。默认只调用 `hello`、`terminal.list` 和 `terminal.read`。普通终端请求最近 200 行，受管的活动终端只请求当前屏，避免回滚原生界面。输出上限为 64 Ki 个 UTF-16 代码单元。终端标题和输出可能含敏感信息，核对能读取该环境终端的所有客户端。
+桌面安装包从[锁定清单](../../integrations/herdr-core/upstream.json)选取对应平台的发行文件，由[打包脚本](../../integrations/herdr-core/stage.mjs)在解压前核对 SHA-256，并在桌面端零配置自动启停（可用 `TIANSHU_HERDR_CACHE` 走离线缓存）。可用 `vp run sync:herdr-core` 校验清单、`vp run sync:herdr-core --fetch` 预览上游更新、`vp run sync:herdr-core --fetch --write` 在协议代际不变时更新清单。侧栏不再保留 Herdr 一级切换按钮，用户从工具菜单「原生终端」或命令面板进入 `/herdr`。参考[第 1 代协议](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md)。天枢服务连接本机 Core，使用非分帧 JSON-RPC。默认只调用 `hello`、`terminal.list` 和 `terminal.read`。普通终端请求最近 200 行，受管的活动终端只请求当前屏，避免回滚原生界面。输出上限为 64 Ki 个 UTF-16 代码单元。终端标题和输出可能含敏感信息，核对能读取该环境终端的所有客户端。
 
 - 默认读取 `HC_SESSION` 所指会话或 `default`。Unix 依次采用 `XDG_RUNTIME_DIR`、可用的 `/run/user/<uid>`，再回到 `XDG_STATE_HOME` 或 `~/.local/state` 下的会话目录。Windows 使用命名管道。若在 Core 配置中指定了其他套接字，显式设置天枢服务进程的 `HC_SOCKET`。客户端无法传入路径。
 - `vp run check:herdr` 使用本机 `hc` 启动独立的临时 Core，用本地样例检查观察、父子启动、单轮自动回传、双向发送、按键、退出、冷启动和再次派工，最后停止测试 Core。候选版本可用 `vp run check:herdr --binary <候选程序路径>` 验证。只使用可信的本机程序。
@@ -137,6 +137,7 @@ T3_REQUIRE_ALMA_GO=1 T3_REQUIRE_ALMA_READER=1 node scripts/smoke-desktop-app.ts 
 
 桌面包从[锁定清单](../../integrations/remote-client/upstream.json)选取对应平台的发行文件。[打包脚本](../../integrations/remote-client/stage.mjs)在解压前核对 SHA-256，并带上上游许可和声明。升级时核对发行标签、源提交和各平台发布摘要，单独提交清单变更。客户端随桌面包分发，服务端 Hub 独立维护。
 
+- `vp run sync:remote-client` 校验本地清单；`vp run sync:remote-client --fetch` 查询上游最新发行（含预发行版本）；`vp run sync:remote-client --fetch --write` 在校验发布摘要后更新锁定清单。`vp run upstream:check --fetch` 会一并检查该清单和 Herdr Core 清单。
 - 在线构建从锁定的发行页下载。离线构建把 `TIANSHU_CLIENT_CACHE` 指向存放原名归档的目录。缓存缺失或摘要不符时先核对来源。
 - 私有构建可通过 `TIANSHU_WORKBENCH_HUB` 预填公开可达的主机和端口。该值会写入安装包，不能包含密钥。公开构建留空。账号和口令由用户在桌面端输入。
 - 用空白目录复核首次登录、拒绝错误口令、按账号选机、重启恢复、退出、完整工作台和本机已有节点的共存。用隔离会话验证原生回复、附件校验、审批、断线补读和撤权。再从旧实例连续续接两轮，核对原生会话数量和 ID。

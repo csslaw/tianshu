@@ -9,6 +9,7 @@ import {
   type HerdrSnapshot,
   type HerdrSnapshotInput,
   type ProjectId,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -17,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ServerConfig from "../config.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { controlCore, observeCore } from "./core.ts";
 import { NativeChatIndex } from "./nativeChat.ts";
 import { nativeLaunch } from "./native.ts";
@@ -65,87 +67,118 @@ const make = Effect.gen(function* () {
   const now = () => clock.currentTimeMillisUnsafe();
   const local = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig.ServerConfig));
   const env = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
   const projects = Option.getOrUndefined(yield* Effect.serviceOption(ProjectStoreV2));
+  const settingsService = Option.getOrUndefined(yield* Effect.serviceOption(ServerSettingsService));
   const uid = yield* HostProcess.UserId;
   const home = yield* HostProcess.HomeDirectory;
   const user = yield* HostProcess.Username;
-  const desktop =
+  let cachedSettings: ServerSettings | undefined;
+  if (settingsService) {
+    cachedSettings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+  }
+  const shouldAutoStart =
     !env.HC_SOCKET &&
-    projects &&
-    local?.mode === "desktop" &&
-    uid !== undefined &&
-    user &&
-    (yield* HostProcess.Platform) === "darwin"
-      ? yield* Effect.acquireRelease(
-          Effect.tryPromise({
-            try: () => startDesktopCore(local.stateDir, local.attachmentsDir, home, uid, user),
-            catch: () => new HerdrError({ reason: "offline" }),
-          }).pipe(
-            Effect.catch(() =>
-              Effect.logWarning(
-                "The configured Herdr Core could not start. Native chat is disabled.",
-              ).pipe(Effect.as(null)),
-            ),
+    local !== undefined &&
+    (local.mode === "desktop" || env.TIANSHU_HERDR_AUTOSTART === "1");
+  const desktop = shouldAutoStart
+    ? yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () =>
+            startDesktopCore({
+              stateDir: local.stateDir,
+              attachments: local.attachmentsDir,
+              home,
+              platform,
+              uid,
+              ...(user ? { user } : {}),
+              env,
+              settings: () => cachedSettings,
+            }),
+          catch: () => new HerdrError({ reason: "offline" }),
+        }).pipe(
+          Effect.catch(() =>
+            Effect.logWarning(
+              "The managed Herdr Core could not start. Falling back to external Core lookup.",
+            ).pipe(Effect.as(undefined)),
           ),
-          (resource) =>
-            resource
-              ? Effect.tryPromise({
-                  try: () => resource.close(),
-                  catch: () => new HerdrError({ reason: "offline" }),
-                }).pipe(
-                  Effect.catch(() => Effect.logWarning("The managed Herdr Core could not stop.")),
-                )
-              : Effect.void,
-        )
-      : undefined;
-  const socket = desktop === null ? null : (desktop?.socket ?? (yield* endpoint));
+        ),
+        (resource) =>
+          resource
+            ? Effect.tryPromise({
+                try: () => resource.close(),
+                catch: () => new HerdrError({ reason: "offline" }),
+              }).pipe(
+                Effect.catch(() => Effect.logWarning("The managed Herdr Core could not stop.")),
+              )
+            : Effect.void,
+      )
+    : undefined;
+  const socket = desktop?.socket ?? (yield* endpoint);
   const fixed = nativeLaunch(env, local?.attachmentsDir);
   const resolve = Effect.fn("Herdr.resolve")(function* (id?: ProjectId, binding?: string) {
     if (!desktop) {
       if (binding !== undefined) return yield* new HerdrError({ reason: "unavailable" });
       return fixed;
     }
-    if (!id || !projects) return yield* new HerdrError({ reason: "unavailable" });
+    if (!id || !projects) return undefined;
     const project = yield* projects
       .get(id)
       .pipe(Effect.mapError(() => new HerdrError({ reason: "unavailable" })));
-    if (Option.isNone(project)) return yield* new HerdrError({ reason: "unavailable" });
+    if (Option.isNone(project)) return undefined;
     return yield* Effect.tryPromise({
       try: () => desktop.projects.resolve(project.value, binding),
       catch: () => new HerdrError({ reason: "unavailable" }),
     });
   });
+  const withCoreRetry = <A>(run: Effect.Effect<A, HerdrError>): Effect.Effect<A, HerdrError> =>
+    desktop
+      ? run.pipe(
+          Effect.catchIf(
+            (error) => error.reason === "offline",
+            () =>
+              Effect.tryPromise({
+                try: () => desktop.ensureRunning(),
+                catch: () => new HerdrError({ reason: "offline" }),
+              }).pipe(Effect.andThen(run)),
+          ),
+        )
+      : run;
   const control = Effect.fn("Herdr.control")(function* (input: HerdrControlInput) {
     if (desktop && !input.project) return yield* new HerdrError({ reason: "unsupported" });
     const launch = yield* resolve(input.project?.id, input.project?.binding);
     if (!socket || !launch) return yield* new HerdrError({ reason: "unsupported" });
-    return yield* Effect.tryPromise({
-      try: (signal) => controlCore(socket, input, signal, launch, now),
-      catch: (error) => (isHerdrError(error) ? error : new HerdrError({ reason: "uncertain" })),
-    }).pipe(
-      Effect.timeoutOrElse({
-        // Herdr lets the user finish an unsent draft for up to 60 seconds before pasting.
-        duration:
-          input.action.kind === "delegate"
-            ? "240 seconds"
-            : input.action.kind === "send" || input.action.kind === "resume"
-              ? "75 seconds"
-              : "12 seconds",
-        orElse: () => Effect.fail(new HerdrError({ reason: "uncertain" })),
-      }),
+    return yield* withCoreRetry(
+      Effect.tryPromise({
+        try: (signal) => controlCore(socket, input, signal, launch, now),
+        catch: (error) => (isHerdrError(error) ? error : new HerdrError({ reason: "uncertain" })),
+      }).pipe(
+        Effect.timeoutOrElse({
+          // Herdr lets the user finish an unsent draft for up to 60 seconds before pasting.
+          duration:
+            input.action.kind === "delegate"
+              ? "240 seconds"
+              : input.action.kind === "send" || input.action.kind === "resume"
+                ? "75 seconds"
+                : "12 seconds",
+          orElse: () => Effect.fail(new HerdrError({ reason: "uncertain" })),
+        }),
+      ),
     );
   });
   const snapshot = Effect.fn("Herdr.snapshot")(function* (input: HerdrSnapshotInput) {
     if (!socket) return yield* new HerdrError({ reason: "offline" });
     const launch = desktop && !input.chat ? undefined : yield* resolve(input.projectId);
-    return yield* Effect.tryPromise({
-      try: (signal) => observeCore(socket, input, signal, launch, history),
-      catch: (error) => (isHerdrError(error) ? error : new HerdrError({ reason: "offline" })),
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: "4 seconds",
-        orElse: () => Effect.fail(new HerdrError({ reason: "timeout" })),
-      }),
+    return yield* withCoreRetry(
+      Effect.tryPromise({
+        try: (signal) => observeCore(socket, input, signal, launch, history),
+        catch: (error) => (isHerdrError(error) ? error : new HerdrError({ reason: "offline" })),
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: "4 seconds",
+          orElse: () => Effect.fail(new HerdrError({ reason: "timeout" })),
+        }),
+      ),
     );
   });
   return Herdr.of({ snapshot, control });
