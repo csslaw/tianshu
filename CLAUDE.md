@@ -7,6 +7,7 @@
 ```text
 apps/web/ + apps/desktop/            工作台交互和桌面外壳
   src/alma/ · src/herdr/             Web 布局适配、原生聊天和终端协作
+integrations/remote-client/          桌面端远端工作台的上游版本、平台包和校验
 integrations/alma/                   Go/MyGo 设计数据、可选消息视图的版本与构建入口
 apps/mobile/ · tianshu-pocket/       两个独立的移动入口，后者另有连接服务
 packages/client-runtime/             命令、连接与客户端状态
@@ -18,6 +19,7 @@ apps/server/src/
   mcp/ · vibe-learning/ · dailyNotes/  工具入口、知识服务、每日笔记存储
   herdr/                             本机 Core 适配、原生记录与附件、团队恢复和回传核对
   orchestration-v2/ · provider/      事件提交与执行，调用原生驱动
+packages/provider-direct/            远端 Claude、ZCode 和 DSH 的原生会话、附件与旧 ID 转换
 packages/provider-*/ · bridges/       按协议隔离不同运行时
 scripts/                             测试、升级检查与同步工具
 ```

@@ -7,6 +7,17 @@ import {
   useComposerDraftStore,
   type DraftId,
 } from "../composerDraftStore";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerProvider,
+  type ProjectId,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import { useEnvironmentSettings } from "../hooks/useSettings";
+import { providersIgnoringCheckedAtAtom } from "../state/server";
+import { prepareAttachmentFile } from "../components/chat/uploadAttachmentFile";
+import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { ClaudeAI, OpenAI } from "../components/Icons";
 import { Button } from "../components/ui/button";
 import { useHerdr } from "./HerdrProvider";
@@ -43,6 +54,18 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
   )
     return children;
   const showTools = () => {
+    const store = useComposerDraftStore.getState();
+    const attachments = state.files.get(id) ?? [];
+    for (const item of attachments) {
+      const checked = prepareAttachmentFile(item.file);
+      if (!checked.ok) return;
+      const { file, mimeType, kind } = checked.prepared;
+      const asset = { id: item.id, name: file.name || kind, mimeType, sizeBytes: file.size, file };
+      if (kind === "image")
+        store.addImage(id, { ...asset, type: kind, previewUrl: URL.createObjectURL(file) });
+      else store.addFiles(id, [{ ...asset, type: kind }]);
+    }
+    if (attachments.length) state.setFiles(id, []);
     state.drafts.set("mode/" + id, "classic");
     changeMode(true);
     if (text) {
@@ -150,13 +173,28 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
             </Button>
           );
         })}
+        <DirectChoices
+          environmentId={draft.environmentId}
+          projectId={draft.projectId}
+          busy={!!state.pending}
+          onSelect={(p) => {
+            const model = p.models.find((m) => m.isDefault) ?? p.models[0];
+            useComposerDraftStore
+              .getState()
+              .setModelSelection(
+                id,
+                { instanceId: p.instanceId, model: model?.slug ?? "default" },
+                { replaceOptions: true },
+              );
+            showTools();
+          }}
+        />
         <Button
           size="sm"
           type="button"
           variant="ghost-muted"
           data-testid="native-more"
-          title={attached ? gt("Remove attached files before switching inputs.") : undefined}
-          disabled={!!state.pending || attached}
+          disabled={!!state.pending}
           onClick={showTools}
         >
           <BlocksIcon />
@@ -173,4 +211,47 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
       </div>
     </div>
   );
+}
+
+function DirectChoices({
+  environmentId,
+  projectId,
+  busy,
+  onSelect,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  busy: boolean;
+  onSelect: (provider: ServerProvider) => void;
+}) {
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+  const settings = useEnvironmentSettings(environmentId);
+  const gt = useGT();
+  return (providers ?? [])
+    .filter(
+      (p) =>
+        ["fastctx", "dsh", "zcode"].includes(p.driver) &&
+        p.enabled &&
+        resolveProjectProviderInstanceEnabled(settings, projectId, p.instanceId),
+    )
+    .map((p) => {
+      const name =
+        p.displayName ??
+        (p.driver === "fastctx" ? gt("Remote Claude Code") : p.driver === "dsh" ? "DSH" : "ZCode");
+      return (
+        <Button
+          key={p.instanceId}
+          variant="ghost-muted"
+          type="button"
+          size="sm"
+          title={name}
+          data-testid={"native-choose-" + p.driver}
+          disabled={busy}
+          onClick={() => onSelect(p)}
+        >
+          <ProviderInstanceIcon driverKind={p.driver} displayName={name} size="compact" />
+          {name}
+        </Button>
+      );
+    });
 }

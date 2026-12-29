@@ -80,6 +80,8 @@ export {
   resolveSourceControlWriterModelSelection,
 } from "@t3tools/shared/serverSettings";
 
+import { directNames, upgradeDirectInstance } from "@t3tools/provider-direct/settings";
+
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
@@ -91,7 +93,9 @@ const textDecoder = new TextDecoder();
 const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSettings => {
   let changed = false;
   const providerInstances: Record<string, ProviderInstanceConfig> = {};
-  for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
+  for (const [instanceId, previous] of Object.entries(settings.providerInstances)) {
+    const instance = upgradeDirectInstance(previous);
+    if (instance !== previous) changed = true;
     const config = instance.config;
     // Leave malformed flags for driver schema validation rather than silently repairing them.
     if (
@@ -530,7 +534,10 @@ function selectionSupportsTextGeneration(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
-  return settings.providerInstances[selection.instanceId]?.driver !== ACP_REGISTRY_DRIVER;
+  const driver = settings.providerInstances[selection.instanceId]?.driver;
+  return (
+    driver !== ACP_REGISTRY_DRIVER && !Object.hasOwn(directNames, driver ?? selection.instanceId)
+  );
 }
 
 type DriverAllowed = (driver: ProviderDriverKind) => boolean;

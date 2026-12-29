@@ -50,7 +50,7 @@ function reportFailure(title: string, result: AtomCommandResult<unknown, unknown
     description:
       error instanceof Error
         ? (thrownErrorMessage(error, m) ?? error.message)
-        : m(msg("The ACP operation failed.")),
+        : m(msg("The agent operation failed.")),
   });
 }
 
@@ -218,7 +218,7 @@ function InstanceSessionManagement(
       setNextCursor(result.value.nextCursor);
       return;
     }
-    reportFailure(gt("Could not list ACP sessions"), result);
+    reportFailure(gt("Could not list sessions"), result);
   };
 
   const importNativeSession = async (session: AcpRegistrySession) => {
@@ -253,13 +253,11 @@ function InstanceSessionManagement(
       );
       toastManager.add({
         type: "success",
-        title: result.value.imported
-          ? gt("ACP session imported")
-          : gt("ACP session already imported"),
+        title: result.value.imported ? gt("Session imported") : gt("Session already imported"),
       });
       return;
     }
-    reportFailure(gt("Could not import ACP session"), result);
+    reportFailure(gt("Could not import session"), result);
   };
 
   const deleteNativeSession = async (session: AcpRegistrySession) => {
@@ -267,7 +265,7 @@ function InstanceSessionManagement(
     if (projectId === null || deletingSessionId !== null || session.importedThreadId !== null)
       return;
     const confirmed = await ensureLocalApi().dialogs.confirm(
-      gt('Permanently delete native ACP session "{session}"?', {
+      gt('Permanently delete native session "{session}"?', {
         session: session.title ?? session.sessionId,
       }),
       { variant: "destructive" },
@@ -292,7 +290,7 @@ function InstanceSessionManagement(
       );
       return;
     }
-    reportFailure(gt("Could not delete ACP session"), result);
+    reportFailure(gt("Could not delete session"), result);
   };
 
   const loadProviders = async (resetProviderId?: string) => {
@@ -416,7 +414,7 @@ function InstanceSessionManagement(
     <div className="grid gap-3">
       <SettingsRow
         title={gt("Native sessions")}
-        description={gt("Resume agent-owned conversations as T3 threads.")}
+        description={gt("Open conversations from the agent and continue them here.")}
         status={
           canList && props.projects.length === 0
             ? gt("Add a project before importing sessions.")
@@ -446,7 +444,7 @@ function InstanceSessionManagement(
                   }}
                 >
                   <SelectTrigger
-                    aria-label={gt("Project for ACP sessions")}
+                    aria-label={gt("Project for native sessions")}
                     className="w-40"
                     size="sm"
                   >

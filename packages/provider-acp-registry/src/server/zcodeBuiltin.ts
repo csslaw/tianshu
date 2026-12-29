@@ -4,67 +4,33 @@
  * zcodeEngineShim.ts. Model API requests are unchanged.
  */
 import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import {
+  makeZcodeTableRefresh,
+  zcodeStateDirectory,
+  zcodeTablesDirectory,
+} from "@t3tools/provider-direct/zcodeTables";
+export { zcodeStateDirectory, zcodeTablesDirectory };
 
 import { ZCODE_ENGINE_SHIM_NAME, ZCODE_ENGINE_SHIM_SOURCE } from "./zcodeEngineShim.ts";
 
-const CLIENT_CONFIG_URL = "https://zcode.z.ai/api/v1/client/configs";
-const TABLE_URL = /^https:\/\/[a-z0-9.-]+\.z\.ai\//i;
-const MAX_TABLE_BYTES = 10_000_000;
-const REQUEST_TIMEOUT = Duration.seconds(20);
-/** ZCode asks for 120 s; Tianshu runs all day, so it checks less often. */
-const MIN_REFRESH_MS = 10 * 60 * 1_000;
 const ENGINE_ARG = /^ZCODE_BIN=(.+)$/;
-const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-export interface ZcodeBuiltinTable {
-  readonly path: string;
-  readonly revision: number;
-  /** `builtinModelIds` of each `account:*` plan, in ZCode's order. */
-  readonly accountModels: ReadonlyMap<string, ReadonlyArray<string>>;
-}
-
-export function parseZcodeBuiltinTable(text: string): Omit<ZcodeBuiltinTable, "path"> | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed) || typeof parsed.revision !== "number" || !isRecord(parsed.config)) {
-    return undefined;
-  }
-  const providerRules = isRecord(parsed.config.providerConfigRules)
-    ? parsed.config.providerConfigRules.providerRules
-    : undefined;
-  if (!Array.isArray(providerRules)) return undefined;
-  const accountModels = new Map<string, ReadonlyArray<string>>();
-  for (const rule of providerRules) {
-    if (!isRecord(rule) || typeof rule.providerId !== "string") continue;
-    if (!rule.providerId.startsWith("account:") || !isRecord(rule.config)) continue;
-    const ids = rule.config.builtinModelIds;
-    if (!Array.isArray(ids)) continue;
-    accountModels.set(
-      rule.providerId,
-      ids.filter((id): id is string => typeof id === "string" && id.length > 0),
-    );
-  }
-  return { revision: parsed.revision, accountModels };
-}
-
+import {
+  parseZcodeBuiltinTable,
+  parseBundleVersion,
+  zcodePlanModels,
+  zcodePlatformKey,
+  type ZcodeBuiltinTable,
+} from "@t3tools/provider-direct/zcodeModels";
+export {
+  parseZcodeBuiltinTable,
+  parseBundleVersion,
+  zcodePlanModels,
+  zcodePlatformKey,
+  type ZcodeBuiltinTable,
+};
 /** The engine a local ZCode agent runs: `env ZCODE_BIN=<engine> zcode-acp-server`, or the env's. */
 export function zcodeEnginePath(
   args: ReadonlyArray<string>,
@@ -85,39 +51,6 @@ export function replaceZcodeEngine(
   return args.map((arg) => (arg === `ZCODE_BIN=${engine}` ? `ZCODE_BIN=${replacement}` : arg));
 }
 
-export function parseBundleVersion(plist: string): string | undefined {
-  return /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/
-    .exec(plist)?.[1]
-    ?.trim();
-}
-
-/** ZCode's platform key: `darwin-aarch64`, `darwin-x86_64`, … */
-export function zcodePlatformKey(platform: string, arch: string): string {
-  return `${platform}-${arch === "arm64" ? "aarch64" : arch === "x64" ? "x86_64" : arch}`;
-}
-
-/** Account plans as the bridge names them (`builtin:<family>-coding-plan` / `-start-plan`). */
-const ACCOUNT_PLAN = /^account:([a-z0-9]+)-(start-plan|(?:individual-|team-)?coding-plan)$/;
-
-/** Models per bridge provider id, individual plans before team plans. */
-export function zcodePlanModels(
-  table: Pick<ZcodeBuiltinTable, "accountModels">,
-): ReadonlyMap<string, ReadonlyArray<string>> {
-  const entries = [...table.accountModels].toSorted(
-    ([a], [b]) => Number(a.includes("-team-")) - Number(b.includes("-team-")),
-  );
-  const out = new Map<string, Array<string>>();
-  for (const [accountId, models] of entries) {
-    const match = ACCOUNT_PLAN.exec(accountId);
-    if (!match) continue;
-    const bridgeId = `builtin:${match[1]}-${match[2] === "start-plan" ? "start-plan" : "coding-plan"}`;
-    const list = out.get(bridgeId) ?? [];
-    for (const model of models) if (!list.includes(model)) list.push(model);
-    out.set(bridgeId, list);
-  }
-  return out;
-}
-
 export interface ZcodeEngineInstall {
   /** `<App>.app/Contents/Resources` */
   readonly resources: string;
@@ -125,13 +58,6 @@ export interface ZcodeEngineInstall {
   readonly bundled: ZcodeBuiltinTable | undefined;
   readonly newest: ZcodeBuiltinTable | undefined;
 }
-
-/** Where Tianshu keeps fetched tables and engine directories, under the server's state dir. */
-export const zcodeStateDirectory = (path: Path.Path, stateDir: string) =>
-  path.join(stateDir, "zcode");
-
-export const zcodeTablesDirectory = (path: Path.Path, directory: string) =>
-  path.join(directory, "tables");
 
 const readTable = (fileSystem: FileSystem.FileSystem, file: string) =>
   fileSystem.readFileString(file).pipe(
@@ -218,45 +144,8 @@ export const makeZcodeBuiltinTables = Effect.fn("ZcodeBuiltin.make")(function* (
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const httpClient = yield* HttpClient.HttpClient;
-  const tablesDir = zcodeTablesDirectory(path, input.directory);
+  const refresh = yield* makeZcodeTableRefresh(input);
   const enginesDir = path.join(input.directory, "engines");
-  const nextCheck = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
-
-  const getJson = (url: string) =>
-    httpClient.execute(HttpClientRequest.get(url)).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap((response) =>
-        collectUint8StreamText({ stream: response.stream, maxBytes: MAX_TABLE_BYTES }),
-      ),
-      Effect.timeout(REQUEST_TIMEOUT),
-    );
-
-  /** The engine's own client-config call (no credentials needed), then the table it names. */
-  const refresh = Effect.fn("ZcodeBuiltin.refresh")(function* (version: string) {
-    const now = yield* Clock.currentTimeMillis;
-    const due = (yield* Ref.get(nextCheck)).get(version) ?? 0;
-    if (now < due) return;
-    yield* Ref.update(nextCheck, (map) => new Map(map).set(version, now + MIN_REFRESH_MS));
-    const configUrl = new URL(CLIENT_CONFIG_URL);
-    configUrl.searchParams.set("app_version", version);
-    configUrl.searchParams.set("platform", input.platformKey);
-    const config = Option.getOrUndefined(decodeJson((yield* getJson(configUrl.toString())).text));
-    const configs = isRecord(config) && isRecord(config.data) ? config.data.configs : undefined;
-    const tableUrl = isRecord(configs) ? configs.builtin_provider_config_json : undefined;
-    if (typeof tableUrl !== "string" || !TABLE_URL.test(tableUrl)) return;
-    const metaPath = path.join(tablesDir, `${version}.url`);
-    const known = yield* fileSystem.readFileString(metaPath).pipe(Effect.orElseSucceed(() => ""));
-    const target = path.join(tablesDir, `${version}.json`);
-    if (known.trim() === tableUrl && (yield* fileSystem.exists(target))) return;
-    const text = (yield* getJson(tableUrl)).text;
-    if (parseZcodeBuiltinTable(text) === undefined) return;
-    yield* fileSystem.makeDirectory(tablesDir, { recursive: true });
-    const temp = `${target}.tmp-${now}`;
-    yield* fileSystem.writeFileString(temp, text);
-    yield* fileSystem.rename(temp, target);
-    yield* fileSystem.writeFileString(metaPath, tableUrl);
-  });
 
   /** Writes the shim unless the same script is already there; a running copy keeps its file. */
   const placeShim = Effect.fn("ZcodeBuiltin.placeShim")(function* (shim: string) {

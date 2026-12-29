@@ -1128,7 +1128,34 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const RemoteWorkbenchRequest = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("status") }),
+  Schema.Struct({
+    action: Schema.Literal("login"),
+    address: Schema.String,
+    account: Schema.String,
+    password: Schema.String,
+  }),
+  Schema.Struct({ action: Schema.Literal("logout"), account: Schema.String, hub: Schema.String }),
+]);
+export type RemoteWorkbenchRequest = typeof RemoteWorkbenchRequest.Type;
+export const RemoteWorkbenchState = Schema.Struct({
+  address: Schema.String,
+  status: Schema.Literals(["unavailable", "offline", "ready", "refused", "incompatible"]),
+  accounts: Schema.Array(
+    Schema.Struct({
+      account: Schema.String,
+      hub: Schema.String,
+      online: Schema.Boolean,
+      machines: Schema.Array(Schema.String),
+    }),
+  ),
+  terminal: Schema.NullOr(Schema.Literals(["windows", "unix"])),
+});
+export type RemoteWorkbenchState = typeof RemoteWorkbenchState.Type;
+
 export interface DesktopBridge {
+  remoteWorkbench?: (request: RemoteWorkbenchRequest) => Promise<RemoteWorkbenchState>;
   getAppBranding: () => DesktopAppBranding | null;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
   getRelayTelemetryEnabled: () => boolean | null;

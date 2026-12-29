@@ -12,7 +12,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { conversationPlan, worldOptions, type WorldOptions } from "@t3tools/provider-direct/world";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -49,6 +49,8 @@ export type PlanLocation =
   | { readonly source: "antigravity"; readonly dir: string | null }
   | {
       readonly source: "fastctx";
+      readonly options: WorldOptions;
+      readonly nativeId: string | null;
       readonly owner: { readonly resident: string; readonly machine: string | null } | null;
     };
 
@@ -127,6 +129,7 @@ export function fastctxOwner(
   nativeId: string,
   sessions: unknown,
 ): { readonly resident: string; readonly machine: string | null } | null {
+  nativeId = nativeId.replace(/^world:[0-9a-f]{24}:/u, "");
   const at = nativeId.lastIndexOf("@");
   if (at > 0) return { resident: nativeId.slice(0, at), machine: nativeId.slice(at + 1) || null };
   const hit = isRecord(sessions) ? sessions[nativeId] : undefined;
@@ -155,6 +158,7 @@ function planLocationKey(location: PlanLocation): string | null {
     case "antigravity":
       return location.dir === null ? null : `${location.source}:${location.dir}`;
     case "fastctx":
+      if (location.nativeId?.startsWith("world:")) return location.nativeId;
       return location.owner === null
         ? null
         : `fastctx:${location.owner.resident}@${location.owner.machine ?? ""}`;
@@ -173,7 +177,7 @@ const encodeCarried = Schema.encodeEffect(CarriedPlanJson);
 
 const ANTIGRAVITY_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ANTIGRAVITY_ARTIFACTS = ["task.md", "implementation_plan.md"] as const;
-const FASTCTX_WEB_URL = "http://127.0.0.1:8765";
+
 const POLL_INTERVAL = "3 seconds";
 
 export interface ThreadPlansShape {
@@ -272,7 +276,13 @@ const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
     const instance = settings?.providerInstances[instanceId];
     const source =
-      instance?.driver === "acpRegistry" ? nativePlanSource(instance.config) : undefined;
+      instance?.driver === "fastctx"
+        ? ("fastctx" as const)
+        : instance?.driver === "dsh"
+          ? ("dsh" as const)
+          : instance?.driver === "acpRegistry"
+            ? nativePlanSource(instance.config)
+            : undefined;
     if (source === undefined) return tianshu;
     let nativeId = agent?.nativeId ?? null;
     if (agent?.nativeId === undefined || agent.nativeId === null) {
@@ -289,12 +299,29 @@ const make = Effect.gen(function* () {
     const home = yield* HostProcess.HomeDirectory;
     switch (source) {
       case "fastctx": {
+        const env = { ...(yield* HostProcess.Environment) };
+        for (const entry of instance?.environment ?? []) {
+          if (
+            (entry.name === "FASTCTX_HOME" || entry.name === "FASTCTX_WEB_CONF") &&
+            "value" in entry &&
+            typeof entry.value === "string"
+          )
+            env[entry.name] = entry.value;
+        }
+        const options = worldOptions(home, env, instance?.config);
         const sessions =
           nativeId === null || nativeId.includes("@")
             ? undefined
-            : yield* readJson(path.join(home, ".fastctx-web", "acp-sessions.json"));
+            : yield* readJson(
+                path.join(
+                  options.legacyDir ?? path.join(home, ".fastctx-web"),
+                  "acp-sessions.json",
+                ),
+              );
         return {
           source,
+          nativeId,
+          options,
           owner: nativeId === null ? null : fastctxOwner(nativeId, sessions),
         } satisfies PlanLocation;
       }
@@ -320,36 +347,17 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const fastctxCall = Effect.fn("ThreadPlans.fastctxCall")(
-    function* (call: Record<string, unknown>) {
-      const home = yield* HostProcess.HomeDirectory;
-      const token = (yield* fs.readFileString(path.join(home, ".fastctx-web", "token"))).trim();
-      const client = yield* HttpClient.HttpClient;
-      // The request fastctx-web's own page sends; its cookie is named after the port.
-      const response = yield* client.execute(
-        HttpClientRequest.post(`${FASTCTX_WEB_URL}/api/call`).pipe(
-          HttpClientRequest.setHeaders({ "X-Fx": "1", Cookie: `fxk_8765=${token}` }),
-          HttpClientRequest.bodyJsonUnsafe({ call, timeout: 20 }),
-        ),
-      );
-      const body = yield* response.json;
-      const reply = isRecord(body) ? body.reply : undefined;
-      if (isRecord(reply) && "Ok" in reply) return reply.Ok;
-      const refused = isRecord(reply) && isRecord(reply.Err) ? reply.Err.message : undefined;
-      const message = isRecord(body) ? body.message : undefined;
-      return yield* Effect.fail(
-        typeof refused === "string"
-          ? refused
-          : typeof message === "string"
-            ? message
-            : `fastctx-web answered ${response.status}.`,
-      );
-    },
-    Effect.timeout("30 seconds"),
-    Effect.provide(FetchHttpClient.layer),
-    Effect.mapError((error) =>
-      typeof error === "string" ? error : "Could not reach fastctx-web. Is it running?",
-    ),
+  const remotePlan = Effect.fn("ThreadPlans.remotePlan")(
+    (
+      location: Extract<PlanLocation, { source: "fastctx" }>,
+      change?: { expected: number | null; markdown: string },
+    ) =>
+      Effect.tryPromise({
+        try: (signal) =>
+          conversationPlan(location.options, location.nativeId ?? "", signal, change),
+        catch: () =>
+          "Could not open the plan for this remote conversation. Check the connection and account.",
+      }),
   );
 
   const fastctxPlan = (reply: unknown): PlanDocument => {
@@ -431,13 +439,7 @@ const make = Effect.gen(function* () {
       case "fastctx":
         return location.owner === null
           ? Effect.succeed(toThreadPlan(threadId, location, EMPTY_PLAN, null))
-          : fastctxCall({
-              call: "plan_read",
-              hub: null,
-              account: null,
-              owner: location.owner.resident,
-              machine: location.owner.machine,
-            }).pipe(
+          : remotePlan(location).pipe(
               Effect.map((reply) => toThreadPlan(threadId, location, fastctxPlan(reply), null)),
               Effect.catch((error) =>
                 Effect.succeed(toThreadPlan(threadId, location, EMPTY_PLAN, error)),
@@ -483,12 +485,7 @@ const make = Effect.gen(function* () {
             "fastctx has not opened this session yet; send it a message first.",
           );
         }
-        const reply = yield* fastctxCall({
-          call: "plan_write",
-          hub: null,
-          account: null,
-          owner: location.owner.resident,
-          machine: location.owner.machine,
+        const reply = yield* remotePlan(location, {
           expected: input.expectedVersion,
           markdown: input.markdown,
         }).pipe(Effect.mapError(refused));

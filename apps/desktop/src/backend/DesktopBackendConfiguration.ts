@@ -73,6 +73,8 @@ const emptyBackendObservabilitySettings: BackendObservabilitySettings = {
   otlpLogsUrl: Option.none(),
 };
 
+import { desktopFiles } from "@t3tools/provider-direct/desktop";
+
 const DESKTOP_BACKEND_ENV_NAMES = [
   "T3CODE_PORT",
   "T3CODE_MODE",
@@ -548,6 +550,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       Effect.orElseSucceed(() => DEFAULT_DESKTOP_SERVER_TRACE_MIN_DURATION_MS),
     );
 
+    const workbench = desktopFiles(environment, process.env);
     const bootstrap = {
       mode: "desktop" as const,
       noBrowser: true,
@@ -584,6 +587,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
+        TIANSHU_WORKBENCH_DIR: workbench.root,
+        TIANSHU_WORKBENCH_BINARY: workbench.exe,
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         // 天枢: short agent notes, no product analytics, and slow/error-only local trace spans.

@@ -119,11 +119,17 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
   const isCustomEndpoint = props.driverKind === "openaiCompatible";
   const localIconUrl =
-    isAcpRegistry &&
-    props.acpRegistryIconUrl &&
-    LOCAL_AGENT_ICON_PATH.test(props.acpRegistryIconUrl)
-      ? props.acpRegistryIconUrl
-      : null;
+    props.driverKind === "fastctx"
+      ? "/agents/fastctx.png"
+      : props.driverKind === "zcode"
+        ? "/agents/zcode.png"
+        : props.driverKind === "dsh"
+          ? "/agents/deepseek.png"
+          : isAcpRegistry &&
+              props.acpRegistryIconUrl &&
+              LOCAL_AGENT_ICON_PATH.test(props.acpRegistryIconUrl)
+            ? props.acpRegistryIconUrl
+            : null;
   const acpRegistryIconUrl = localIconUrl
     ? null
     : resolveProviderInstanceAcpRegistryIconUrl({

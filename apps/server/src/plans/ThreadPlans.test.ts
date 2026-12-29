@@ -138,6 +138,10 @@ describe("ThreadPlans", () => {
       { resident: "claude-1", machine: "m" },
     );
     assert.strictEqual(fastctxOwner("fx-new-2", {}), null);
+    assert.deepStrictEqual(fastctxOwner("world:0123456789abcdef01234567:chat@studio", {}), {
+      resident: "chat",
+      machine: "studio",
+    });
   });
 
   it("finds DSH's session and refuses anything that is not one", () => {

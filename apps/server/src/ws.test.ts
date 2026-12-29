@@ -2510,10 +2510,13 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       snapshot: {
         getSnapshot: Effect.succeed({ nativeSessions: { canLoad: true, canDelete: true } }),
       },
-      acpSessionManagement: {
+      nativeSessionManagement: {
+        previousSessionIds: (id: string) => (id === "native-session" ? ["owned-session"] : []),
         listSessions: () =>
           Effect.succeed({
-            sessions: ["new", "pending", "complete", "ran", "owned-session"].map(session),
+            sessions: ["new", "pending", "complete", "ran", "owned-session", "native-session"].map(
+              session,
+            ),
             nextCursor: null,
             canLoad: true,
             canResume: true,
@@ -2613,6 +2616,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
         ["complete", complete, undefined],
         ["ran", ran, undefined],
         ["owned-session", owned, undefined],
+        ["native-session", owned, undefined],
       ],
     );
 

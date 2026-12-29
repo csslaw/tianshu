@@ -195,6 +195,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getLocalEnvironmentEnabled: getCachedLocalEnvironmentEnabled,
   setLocalEnvironmentEnabled: (enabled) =>
     ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),
+  remoteWorkbench: (request) => ipcRenderer.invoke(IpcChannels.REMOTE_WORKBENCH_CHANNEL, request),
   getHostEnvironmentId: () => ipcRenderer.invoke(IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL),
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>

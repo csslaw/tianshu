@@ -2854,6 +2854,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
       TIANSHU_BUILD_MARKER_EXTRA_RESOURCE,
+      { from: "apps/desktop/prod-resources/native-workbench", to: "native-workbench" },
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -3917,6 +3918,21 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* fs.writeFileString(
     path.join(stageAppDir, TIANSHU_BUILD_MARKER_EXTRA_RESOURCE.from),
     renderTianshuBuildMarker(appVersion),
+  );
+
+  yield* runCommand(
+    ChildProcess.make(
+      process.execPath,
+      [
+        path.join(repoRoot, "integrations/remote-client/stage.mjs"),
+        path.join(stageProdResourcesDir, "native-workbench"),
+        options.platform,
+        options.arch,
+        hostPlatform,
+      ],
+      { cwd: repoRoot },
+    ),
+    { label: "verify and stage the native workbench client", verbose: options.verbose },
   );
 
   const configuredMacPasskeySigning =

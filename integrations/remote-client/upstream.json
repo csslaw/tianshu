@@ -1,0 +1,12 @@
+{
+  "repository": "yc-duan/fastctx",
+  "release": "v1.0.1-beta.38",
+  "commit": "56bbf491cbc162454b709f39d3827db76b6b2009",
+  "assets": {
+    "fastctx-aarch64-apple-darwin.tar.gz": "eb327dda6b69e0100a54baad1f5b68190c4dcc21e35a634353029c5c19fdf887",
+    "fastctx-aarch64-unknown-linux-gnu.tar.gz": "8994e3781ae816b72dab37bc161996bbf4020c3bba1ed533844027488d827330",
+    "fastctx-x86_64-apple-darwin.tar.gz": "41e4954e7769477198736c5c3ae0daeec330face01f9401d8af20aea44b10824",
+    "fastctx-x86_64-pc-windows-msvc.zip": "66e0fed916da65f763c2695d1a0f7ae55bcdd846a344a0c8d1d491936345a2ac",
+    "fastctx-x86_64-unknown-linux-gnu.tar.gz": "acfc375ccfe11f5fbbcb576060c67edb85d82d96623bf680a7ba3277fdab1534"
+  }
+}

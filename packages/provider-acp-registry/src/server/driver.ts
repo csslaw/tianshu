@@ -1236,7 +1236,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
       orchestrationAdapter,
       textGeneration: makeUnsupportedTextGeneration(),
-      acpSessionManagement: {
+      nativeSessionManagement: {
         listSessions: ({ cwd, cursor }) =>
           provideAcpManagementServices(
             listAcpRegistrySessions({

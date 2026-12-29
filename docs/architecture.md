@@ -51,6 +51,10 @@
 
 **原生附件。** 复用天枢的待上传文件、大小限制和授权预览。携带附件的消息还需 `orchestration:operate`。[服务](../apps/server/src/herdr/nativeFiles.ts)只接受待认领的 ID，在附件库保留原件，向固定工作区内的 `.tianshu-attachments/` 写入独立副本。CLI 接收相对路径。每条消息最多随附 8 KiB 的完整短文本或上传服务已生成的文档提取结果，超出预算的文件只传路径。图片、大文件及其他二进制文件由 CLI 按自身能力和权限打开。聊天按已登记的引用显示文件。未发送的本地文件和首次发送意图不写入草稿存储。
 
+**远端 Claude 和本机客户端。** [原生驱动](../packages/provider-direct/)通过同一套会话命令接收来自工作台、移动端、定时任务和 MCP 的输入。远端工作台通过本机节点访问 Hub，在获授权的机器上运行 Claude Code。桌面端负责启动随包提供的客户端和处理账号输入，密码只在桌面 IPC 与本机节点之间传递。节点已有的登录和路由归节点管理。ZCode 走自身的 app-server，DSH 使用其本机服务。三条路径不要求本机 Core，也不会回退到 ACP。
+
+[旧配置识别](../packages/provider-direct/src/settings.ts)保留实例 ID 和启用状态。仅转换已知的本地启动命令，其他自定义程序继续使用既有驱动。首次续接时须在执行记录写入前解析旧会话 ID，避免下一轮误判为原生历史丢失。远端会话同时核对 Hub、账号代次、机器和授权。失去访问权时保留本地对话记录，禁止转发到另一个账号。旧映射文件在尚有未迁移会话时仍需保留。
+
 **原生协作。** [普通聊天和 Herdr 页](../apps/web/src/herdr/NativeSession.tsx)共用操作逻辑。`herdr.control` 另查 `terminal:operate` 和[宿主启动配置](../apps/server/src/herdr/native.ts)。[适配器](../apps/server/src/herdr/core.ts)把启动、发送、按键、中断和结束交给独立 Core。Core 持有终端和父子关系，Claude Code 和 Codex 自己执行、处理权限和保存记录。这个入口不经过 T3 的 provider 或 ACP。每次操作重新核对实例、创建时间、标签、程序参数和目录。客户端只选代理、终端和有限动作。禁止结束仍有活动子终端的父会话。
 
 派工和回传均使用 Core 的 `caller`，只能在直接父子之间传递。默认由用户审阅再发送。单次勾选自动回传时，服务等待子轮结束，通过[上游解析函数](../apps/server/src/herdr/almaSessions.ts)定位当前进程记录。[回传核对](../apps/server/src/herdr/nativeReply.ts)只采用派工后精确匹配的最终文字，再查双方轮次和进程。超时、拦截、换轮或记录缺失时不猜测、不自动重发。原生 CLI 的权限提示交给用户。
@@ -66,7 +70,7 @@
 ## 典型改动
 
 - **新增协作操作**。在所属服务实现行为，在扩展协议声明方法，核对[客户端权限表](../packages/contracts/src/clientRpcPermissions.ts)和服务端授权。扩展分发用 `RpcGroup.HandlersFrom<TianshuRpc>` 检查处理器覆盖。客户端用 `createEnvironmentRpcCommand`，若提供 MCP 工具则复用同一服务并单独校验工具权限。验证成功、拒绝、重复请求、取消和重连。
-- **更换运行时**。优先使用已有 [Codex App Server](../packages/effect-codex-app-server/) 或 [ACP](../packages/effect-acp/) 协议包及相应驱动。新能力从[驱动入口](internals/adding-a-provider.md)接入，逐个标明支持范围。验证启动、原生续接、流式输出、中断和失败。UI 不直连进程。
+- **更换运行时**。优先复用运行时自带的客户端或服务，如 [Codex App Server](../packages/effect-codex-app-server/) 和[本机工作台客户端](../integrations/remote-client/)。新能力从[驱动入口](internals/adding-a-provider.md)接入，逐个标明支持范围。验证启动、原生续接、流式输出、中断和失败。UI 不直连进程。
 - **改界面或跟进上游**。入口布局和视觉留在客户端。引入外部代码先按[上游更新指南](operations/upstream.md)区分包、协议、源码和历史移植。验证行为和交付许可，更新两个根入口与本页涉及的边界。
 
 ## 验收与交付

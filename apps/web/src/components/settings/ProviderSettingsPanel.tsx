@@ -1,6 +1,4 @@
-
 import { ProviderFallbackSettings } from "./ProviderFallbackSettings";
-
 
 import { SettingsGroup } from "./SettingsGroup";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -10,6 +8,7 @@ import {
   AuthOrchestrationReadScope,
 } from "@t3tools/contracts";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
+import { RemoteWorkbench } from "./RemoteWorkbench";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import {
@@ -23,6 +22,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  isManagedDriverAllowed,
   defaultInstanceIdForDriver,
   type EnvironmentId,
   type AcpRegistryUrlAuthAction,
@@ -572,6 +572,7 @@ export function EnvironmentProviderSettings({
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const settings = useEnvironmentSettings(environmentId);
+  const primaryId = usePrimaryEnvironmentId();
   const managedPolicy = useManagedPolicy(environmentId);
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
@@ -1053,6 +1054,19 @@ export function EnvironmentProviderSettings({
         headerAction={
           // The ghost button's padding would inset its label, so pull the text to the card edge.
           <div className="-me-2 flex min-w-0 items-center gap-2">
+            {primaryId === environmentId &&
+            canAddProvider &&
+            canWriteSettings &&
+            window.desktopBridge?.remoteWorkbench &&
+            isManagedDriverAllowed(managedPolicy, ProviderDriverKind.make("fastctx")) ? (
+              <RemoteWorkbench
+                environmentId={environmentId}
+                instances={settings.providerInstances}
+                persist={persistInstance}
+                selected={setSelectedInstanceId}
+                refresh={refreshProviders}
+              />
+            ) : null}
             <ProviderUpdatesAction />
             <Tooltip>
               <TooltipTrigger

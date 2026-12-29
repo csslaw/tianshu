@@ -9,9 +9,8 @@ import {
   minimaxQuota,
   minimaxRegion,
   minimaxSignIn,
-  zcodeCodingPlan,
-  zcodeQuotaWindows,
 } from "./planUsage.ts";
+import { zcodeCodingPlan, zcodeQuotaWindows } from "@t3tools/provider-direct/zcodeQuota";
 
 describe("zcodeQuotaWindows", () => {
   it("reads the five-hour, weekly and MCP windows of the monitor reply", () => {

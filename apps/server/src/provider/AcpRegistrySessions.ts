@@ -45,7 +45,7 @@ export class AcpRegistrySessions extends Context.Service<
     readonly sessionManager: (instanceId: ProviderInstanceId) => Effect.Effect<
       {
         readonly instance: ProviderInstance;
-        readonly manager: NonNullable<ProviderInstance["acpSessionManagement"]>;
+        readonly manager: NonNullable<ProviderInstance["nativeSessionManagement"]>;
       },
       AcpRegistryOperationError
     >;
@@ -81,13 +81,17 @@ const make = Effect.gen(function* () {
     readonly instanceId: ProviderInstanceId;
     readonly sessionId: string;
   }) {
+    const instance = yield* providerInstances.getInstance(input.instanceId);
+    const previous = instance?.nativeSessionManagement?.previousSessionIds;
+    const ids = [input.sessionId, ...(previous?.(input.sessionId) ?? [])];
+    const drivers = previous ? [input.driver, "acpRegistry"] : [input.driver];
     const rows = yield* sql<{ readonly thread_id: string }>`
       SELECT provider.thread_id
       FROM orchestration_v2_projection_provider_threads AS provider
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
-      WHERE provider.driver = ${input.driver}
+      WHERE provider.driver IN ${sql.in(drivers)}
         AND provider.provider_instance_id = ${input.instanceId}
-        AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') = ${input.sessionId}
+        AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') IN ${sql.in(ids)}
         AND thread.deleted_at IS NULL
       ORDER BY thread.updated_at DESC
       LIMIT 1
@@ -135,13 +139,13 @@ const make = Effect.gen(function* () {
         message: `Provider instance ${instanceId} was not found.`,
       });
     }
-    if (instance.acpSessionManagement === undefined) {
+    if (instance.nativeSessionManagement === undefined) {
       return yield* new AcpRegistryOperationError({
         reason: "session_list_unsupported",
-        message: `Provider instance ${instanceId} does not expose ACP session management.`,
+        message: `Provider instance ${instanceId} does not expose native session management.`,
       });
     }
-    return { instance, manager: instance.acpSessionManagement };
+    return { instance, manager: instance.nativeSessionManagement };
   });
 
   const importSession = Effect.fn("AcpRegistrySessions.importSession")(function* (
@@ -156,7 +160,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new AcpRegistryOperationError({
         reason: "session_resume_unsupported",
-        message: "The ACP agent cannot load or resume native sessions.",
+        message: "This agent cannot load or resume native sessions.",
       });
     }
     const threadId = importedThreadId({
@@ -214,7 +218,7 @@ const make = Effect.gen(function* () {
           commandId,
           threadId,
           projectId: input.projectId,
-          title: input.title ?? "Imported ACP session",
+          title: input.title ?? "Imported session",
           modelSelection: { instanceId: input.instanceId, model },
           runtimeMode: "approval-required",
           interactionMode: "default",

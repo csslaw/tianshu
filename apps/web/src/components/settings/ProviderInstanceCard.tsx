@@ -1629,7 +1629,8 @@ export function ProviderInstanceCard({
       >
         <ProviderProxySection proxy={instance.proxy} onChange={updateProxy} />
       </SettingsSection>
-      {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
+      {environmentId !== undefined &&
+      (liveProvider?.driver === "acpRegistry" || liveProvider?.nativeSessions?.canList) ? (
         <AcpSessionManagementSection
           environmentId={environmentId}
           instanceId={instanceId}

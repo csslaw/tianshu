@@ -45,10 +45,15 @@ it.effect("finds the live thread whose agent runs a local command", () =>
             VALUES (${id}, 'p-1', ${id}, ${instance}, 'full-access', 'default', '2026-11-24', '2026-11-24', '{}', ${instance}, ${deletedAt})`,
         ),
       );
-    const session = (threadId: string, instance: string, nativeId: string) =>
+    const session = (
+      threadId: string,
+      instance: string,
+      nativeId: string,
+      driver = "acpRegistry",
+    ) =>
       sql`INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, provider, driver, provider_instance_id, status, updated_at, payload_json)
-        VALUES (${`pt-${threadId}-${instance}`}, ${threadId}, 'acpRegistry', 'acpRegistry', ${instance}, 'idle', '2026-11-24', ${JSON.stringify(
-          { nativeThreadRef: { driver: "acpRegistry", nativeId } },
+        VALUES (${`pt-${threadId}-${instance}`}, ${threadId}, ${driver}, ${driver}, ${instance}, 'idle', '2026-11-24', ${JSON.stringify(
+          { nativeThreadRef: { driver, nativeId } },
         )})`;
     yield* thread("t-fastctx", "fastctx");
     yield* session("t-fastctx", "fastctx", "claude-1@box");
@@ -65,6 +70,20 @@ it.effect("finds the live thread whose agent runs a local command", () =>
     yield* thread("t-idle", "fastctx");
     yield* session("t-idle", "fastctx", "claude-5@box");
     yield* thread("t-archived", "codex");
+    yield* thread("t-scoped", "remote");
+    yield* session("t-scoped", "remote", "world:0123456789abcdef01234567:scoped@box", "fastctx");
+    for (const [id, scope] of [
+      ["a", "a".repeat(24)],
+      ["b", "b".repeat(24)],
+    ] as const) {
+      yield* thread("duplicate-" + id, "remote-" + id);
+      yield* session(
+        "duplicate-" + id,
+        "remote-" + id,
+        "world:" + scope + ":ambiguous@box",
+        "fastctx",
+      );
+    }
 
     const acting = yield* ActingThreads.ActingThreads;
     const actingFor = (env: Readonly<Record<string, string>>) => {
@@ -85,6 +104,8 @@ it.effect("finds the live thread whose agent runs a local command", () =>
       [{ FASTCTX_RESIDENT: "claude-3@box" }, undefined],
       [{ T3CODE_THREAD_ID: "t-gone" }, undefined],
       [{ FASTCTX_RESIDENT: "claude-5@box" }, undefined],
+      [{ FASTCTX_RESIDENT: "scoped@box" }, "t-scoped remote"],
+      [{ FASTCTX_RESIDENT: "ambiguous@box" }, undefined],
       [{ T3CODE_THREAD_ID: "t-idle" }, undefined],
       [{ T3CODE_THREAD_ID: "t-archived" }, undefined],
       [{ FASTCTX_RESIDENT: "claude-1" }, undefined],

@@ -23,7 +23,7 @@ export interface ActingThread {
   readonly providerInstanceId: ProviderInstanceId;
 }
 
-/** The session ids fastctx-acp may have given a thread that drives this fastctx conversation. */
+/** Older threads may still refer to the local session alias. */
 const fastctxSessionIds = (
   resident: string,
   machine: string,
@@ -90,14 +90,17 @@ export const layer = Layer.effect(
 
     // The thread's current agent must be the one with that session, not one it handed off from.
     const fastctxThread = (sessionIds: ReadonlyArray<string>) => sql<ThreadRow>`
-      SELECT thread.thread_id, thread.provider_instance_id
+      SELECT DISTINCT thread.thread_id, thread.provider_instance_id
       FROM orchestration_v2_projection_provider_threads AS provider
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
       WHERE provider.provider_instance_id = thread.provider_instance_id
-        AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') IN ${sql.in(sessionIds)}
+        AND provider.driver IN ('fastctx', 'acpRegistry')
+        AND (json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') IN ${sql.in(sessionIds)}
+          OR (provider.driver = 'fastctx'
+            AND substr(json_extract(provider.payload_json, '$.nativeThreadRef.nativeId'),1,6) = 'world:'
+            AND substr(json_extract(provider.payload_json, '$.nativeThreadRef.nativeId'),31) = ${":" + sessionIds[0]}))
         AND thread.deleted_at IS NULL
-      ORDER BY thread.updated_at DESC
-      LIMIT 1
+      LIMIT 2
     `;
 
     const resolve = Effect.fn("ActingThreads.resolve")(
@@ -112,6 +115,8 @@ export const layer = Layer.effect(
             : yield* fastctxThread(
                 fastctxSessionIds(actingFor.resident, actingFor.machine, yield* fastctxSessions),
               );
+        // A resident and machine alone cannot distinguish two accounts on separate hubs.
+        if (rows.length !== 1) return undefined;
         const row = rows[0];
         if (row === undefined || row.provider_instance_id === null) return undefined;
         const thread = {

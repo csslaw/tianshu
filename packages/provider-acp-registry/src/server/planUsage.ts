@@ -18,16 +18,7 @@ import * as Path from "effect/Path";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import type { AcpRegistrySettings } from "../settings.ts";
-import {
-  estimateFastctxLogin,
-  FASTCTX_FOOTNOTE,
-  fastctxLoginSections,
-  fastctxMyAccounts,
-  fastctxWindows,
-  parseFastctxAssists,
-  parseFastctxLogins,
-  shownFastctxLogins,
-} from "./fastctxUsage.ts";
+import { readZcodePlanUsage } from "@t3tools/provider-direct/zcodeQuota";
 import { isAgyAcpCommand } from "@t3tools/shared/agyCommand";
 import { isZcodeAcpCommand } from "./zcodeAcp.ts";
 
@@ -40,7 +31,6 @@ export interface AcpPlanUsage {
 const HOUR = 60;
 const DAY = 24 * HOUR;
 const WEEK = 7 * DAY;
-const MONTH = 30 * DAY;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -68,114 +58,6 @@ const isoFromMillis = (millis: number | undefined) =>
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
-// Units the monitor API reports: 3 = hours, 5 = months, 6 = weeks.
-const ZCODE_UNIT_MINS: Readonly<Record<number, number>> = { 3: HOUR, 5: MONTH, 6: WEEK };
-
-function zcodeWindowMins(unit: number | undefined, count: number | undefined) {
-  const base = unit === undefined ? undefined : ZCODE_UNIT_MINS[unit];
-  if (base !== undefined && count !== undefined && count > 0) return base * count;
-  // Older replies carried only the count: 5 is the five-hour window, 7 the week.
-  return count === 5 ? 5 * HOUR : count === 7 ? WEEK : undefined;
-}
-
-/** `data` of `GET /api/monitor/usage/quota/limit` as quota windows. */
-export function zcodeQuotaWindows(data: unknown): ReadonlyArray<ServerProviderUsageWindow> {
-  const limits = isRecord(data) && Array.isArray(data.limits) ? data.limits : [];
-  return limits.flatMap((limit): Array<ServerProviderUsageWindow> => {
-    if (!isRecord(limit)) return [];
-    const mins = zcodeWindowMins(numberOf(limit.unit), numberOf(limit.number));
-    const total = numberOf(limit.usage);
-    const current = numberOf(limit.currentValue);
-    const used =
-      numberOf(limit.percentage) ??
-      (total !== undefined && total > 0 && current !== undefined
-        ? (current / total) * 100
-        : undefined);
-    if (mins === undefined || used === undefined) return [];
-    const mcp = limit.type === "TIME_LIMIT" || limit.type === "MCP_LIMIT";
-    const resetsAt = isoFromMillis(numberOf(limit.nextResetTime));
-    return [
-      {
-        id: `${mcp ? "mcp" : "tokens"}-${mins}`,
-        kind: kindFor(mins),
-        label: mcp ? `MCP ${durationLabel(mins)}` : durationLabel(mins),
-        usedPercent: clampPercent(used),
-        windowDurationMins: mins,
-        source: "official",
-        ...(resetsAt ? { resetsAt } : {}),
-      },
-    ];
-  });
-}
-
-const CODING_PLAN_ID = /^builtin:(zai|bigmodel)-coding-plan$/;
-
-/** The Coding Plan key in ZCode's `v2/config.json`, as the ACP bridge and the app read it. */
-export function zcodeCodingPlan(text: string): { apiKey: string; host: string } | undefined {
-  let config: unknown;
-  try {
-    config = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  const providers = isRecord(config) && isRecord(config.provider) ? config.provider : {};
-  for (const [id, provider] of Object.entries(providers)) {
-    const family = CODING_PLAN_ID.exec(id)?.[1];
-    if (!family || !isRecord(provider) || provider.enabled !== true) continue;
-    const options = isRecord(provider.options) ? provider.options : {};
-    const apiKey = stringOf(options.apiKey);
-    if (!apiKey) continue;
-    const baseUrl = stringOf(options.baseURL) ?? "";
-    const zai = family === "zai" || baseUrl.includes("api.z.ai");
-    return { apiKey, host: zai ? "https://api.z.ai" : "https://open.bigmodel.cn" };
-  }
-  return undefined;
-}
-
-const readZcodePlanUsage = Effect.fn("AcpPlanUsage.zcode")(function* (
-  zcodeHome: string | undefined,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const home = zcodeHome?.trim() || path.join(yield* HostProcess.HomeDirectory, ".zcode");
-  const plan = zcodeCodingPlan(
-    yield* fileSystem.readFileString(path.join(home, "v2", "config.json")),
-  );
-  const checkedAt = yield* nowIso;
-  if (!plan) {
-    return {
-      usageLimits: makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: "ZCode has no Coding Plan signed in.",
-      }),
-    } satisfies AcpPlanUsage;
-  }
-  const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-  const response = yield* client.execute(
-    HttpClientRequest.get(`${plan.host}/api/monitor/usage/quota/limit`).pipe(
-      HttpClientRequest.setHeaders({
-        Accept: "application/json",
-        Authorization: `Bearer ${plan.apiKey}`,
-      }),
-    ),
-  );
-  const body = yield* response.json;
-  const data = isRecord(body) ? body.data : undefined;
-  const windows = zcodeQuotaWindows(data);
-  const level = isRecord(data) ? stringOf(data.level) : undefined;
-  return {
-    usageLimits: windows.length
-      ? makeUsageLimits({ checkedAt, windows })
-      : makeUnavailableUsageLimits({
-          checkedAt,
-          reason: "probeFailed",
-          message: "ZCode returned no quota windows.",
-        }),
-    planLabel: level ? `Coding Plan ${level[0]!.toUpperCase()}${level.slice(1)}` : "Coding Plan",
-  } satisfies AcpPlanUsage;
-});
-
 const FASTCTX_ACP_EXECUTABLE = /^fastctx-acp(?:\.py)?$/i;
 
 export function isFastctxAcpCommand(
@@ -186,97 +68,6 @@ export function isFastctxAcpCommand(
     FASTCTX_ACP_EXECUTABLE.test(part.split(/[\\/]/).pop() ?? ""),
   );
 }
-
-const fastctxCall = Effect.fn("AcpPlanUsage.fastctxCall")(function* (
-  connection: { readonly url: string; readonly cookie: string },
-  call: Record<string, unknown>,
-  timeout: number,
-) {
-  const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-  // The request fastctx-web's own page sends (static/app.js `post`).
-  const response = yield* client.execute(
-    HttpClientRequest.post(`${connection.url}/api/call`).pipe(
-      HttpClientRequest.setHeaders({ "X-Fx": "1", Cookie: connection.cookie }),
-      HttpClientRequest.bodyJsonUnsafe({ call, timeout }),
-    ),
-  );
-  const body = yield* response.json;
-  const reply = isRecord(body) ? body.reply : undefined;
-  if (isRecord(reply) && "Err" in reply) {
-    return yield* Effect.fail({ _tag: "FastctxCallRefused" as const, call: String(call.call) });
-  }
-  return isRecord(reply) && "Ok" in reply ? reply.Ok : reply;
-});
-
-const readFastctxPlanUsage = Effect.fn("AcpPlanUsage.fastctx")(function* (
-  environment: NodeJS.ProcessEnv,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const url = (environment.FASTCTX_WEB_URL?.trim() || "http://127.0.0.1:8765").replace(/\/+$/, "");
-  const conf =
-    environment.FASTCTX_WEB_CONF?.trim() ||
-    path.join(yield* HostProcess.HomeDirectory, ".fastctx-web");
-  const token = (yield* fileSystem.readFileString(path.join(conf, "token"))).trim();
-  const port = /:(\d+)$/.exec(url)?.[1] ?? "80";
-  const connection = { url, cookie: `fxk_${port}=${token}` };
-  const now = yield* Clock.currentTimeMillis;
-  const [loginsReply, world] = yield* Effect.all(
-    [
-      fastctxCall(connection, { call: "agent_logins", machine: null }, 90),
-      fastctxCall(connection, { call: "world_now" }, 30).pipe(Effect.orElseSucceed(() => null)),
-    ],
-    { concurrency: 2 },
-  );
-  const shown = shownFastctxLogins(parseFastctxLogins(loginsReply, now));
-  const mine = fastctxMyAccounts(world);
-  const readable = shown.filter((login) => login.five ?? login.week);
-  // The ledger behind the estimate, one report per login (fastctx-web loads the same).
-  const reports = yield* Effect.forEach(
-    readable,
-    (login) =>
-      fastctxCall(
-        connection,
-        { call: "agent_usage", machine: login.machine, agent: login.agent, dir: login.dir },
-        100,
-      ).pipe(
-        Effect.map(
-          (report) =>
-            [
-              login.id,
-              estimateFastctxLogin(login, report, mine, parseFastctxAssists(world, login)),
-            ] as const,
-        ),
-        Effect.option,
-      ),
-    { concurrency: 3 },
-  );
-  const estimates = new Map(
-    reports.flatMap((entry) => (entry._tag === "Some" ? [entry.value] : [])),
-  );
-  const main = readable.find((login) => login.agent === "claude") ?? readable[0];
-  const mainEstimate = main ? estimates.get(main.id) : undefined;
-  // Your share of the plate fastctx reckons this week, which moves with recent weeks' readings.
-  const myBudget = mainEstimate?.hasUsd ? mainEstimate.mineCap : undefined;
-  const mineWeek = myBudget
-    ? [...estimates.values()].reduce((sum, estimate) => sum + estimate.mineWeek, 0)
-    : undefined;
-  const windows = fastctxWindows(main, mineWeek, myBudget);
-  const checkedAt = yield* nowIso;
-  const sections = shown.flatMap((login) => fastctxLoginSections(login, estimates.get(login.id)));
-  return {
-    usageLimits: windows.length
-      ? { ...makeUsageLimits({ checkedAt, windows }), sections, footnote: FASTCTX_FOOTNOTE }
-      : makeUnavailableUsageLimits({
-          checkedAt,
-          reason: "probeFailed",
-          message: "fastctx has no limit readings yet.",
-        }),
-    ...(main
-      ? { planLabel: `${main.agent === "codex" ? "Codex" : "Claude"} · ${main.machine}` }
-      : {}),
-  } satisfies AcpPlanUsage;
-});
 
 const ANTIGRAVITY_ACP_EXECUTABLE = /^antigravity-acp(?:\.py)?$/i;
 
@@ -705,13 +496,6 @@ export function acpPlanUsageReader(
       Effect.timeout("15 seconds"),
       Effect.provide(FetchHttpClient.layer),
       Effect.catch(() => unreadable("Could not read the ZCode Coding Plan quota.")),
-    );
-  }
-  if (isFastctxAcpCommand(settings.commandPath, settings.commandArgs)) {
-    return readFastctxPlanUsage(environment).pipe(
-      Effect.timeout("20 seconds"),
-      Effect.provide(FetchHttpClient.layer),
-      Effect.catch(() => unreadable("Could not reach fastctx-web for limit readings.")),
     );
   }
   if (isAntigravityAcpCommand(settings.commandPath, settings.commandArgs)) {

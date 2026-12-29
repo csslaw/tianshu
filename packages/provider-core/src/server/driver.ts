@@ -64,7 +64,8 @@ export interface ProviderInstance {
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
   readonly textGeneration: ProviderTextGeneration;
   readonly auth?: ProviderAuthController;
-  readonly acpSessionManagement?: {
+  readonly nativeSessionManagement?: {
+    readonly previousSessionIds?: (id: string) => readonly string[];
     readonly listSessions: (input: {
       readonly cwd: string;
       readonly cursor?: string;

@@ -133,6 +133,15 @@ T3_REQUIRE_ALMA_GO=1 T3_REQUIRE_ALMA_READER=1 node scripts/smoke-desktop-app.ts 
 
 [同步工具](../../scripts/build-alma-reader.ts)从与 Go 设计相同的锁定提交提取 Alma 的会话识别、恢复参数和文字处理函数，保留许可。用 `vp run build:alma --sync-sessions` 重新生成，`vp run build:alma --check-design` 同时核对设计数据和源码。升级时检查差异，用 `vp test run apps/server/src/herdr` 验证记录格式、会话隔离及丢失回复的处理，保持天枢的安全策略和路由在生成文件之外。
 
+## 更新远端工作台客户端
+
+桌面包从[锁定清单](../../integrations/remote-client/upstream.json)选取对应平台的发行文件。[打包脚本](../../integrations/remote-client/stage.mjs)在解压前核对 SHA-256，并带上上游许可和声明。升级时核对发行标签、源提交和各平台发布摘要，单独提交清单变更。客户端随桌面包分发，服务端 Hub 独立维护。
+
+- 在线构建从锁定的发行页下载。离线构建把 `TIANSHU_CLIENT_CACHE` 指向存放原名归档的目录。缓存缺失或摘要不符时先核对来源。
+- 私有构建可通过 `TIANSHU_WORKBENCH_HUB` 预填公开可达的主机和端口。该值会写入安装包，不能包含密钥。公开构建留空。账号和口令由用户在桌面端输入。
+- 用空白目录复核首次登录、拒绝错误口令、按账号选机、重启恢复、退出、完整工作台和本机已有节点的共存。用隔离会话验证原生回复、附件校验、审批、断线补读和撤权。再从旧实例连续续接两轮，核对原生会话数量和 ID。
+- 旧实例和历史按需转换。部署前备份应用配置与会话库，并保留旧客户端的会话映射。回退时一起恢复配套备份。旧驱动不认识已写回的原生配置。
+
 ## 更新 Lody 的锁定文件
 
 ```sh

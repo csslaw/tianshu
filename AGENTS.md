@@ -5,6 +5,7 @@
 ```text
 apps/web/src/ · apps/desktop/               工作台和 Electron 外壳，交互与本机能力分开
   alma/ · herdr/                            可切换布局、原生聊天与终端协作。alma/upstream/ 由 sync:alma 生成
+integrations/remote-client/                 桌面端远端工作台的上游版本、平台包和校验
 integrations/alma/                          锁定上游 Go/MyGo，生成工作台设计数据，另可编译只读消息视图
 apps/mobile/ · tianshu-pocket/              React Native 客户端、独立的安卓随行与连接服务
 packages/client-runtime/src/                客户端共享命令、状态和连接
@@ -16,6 +17,7 @@ apps/server/src/
   vibe-learning/ · dailyNotes/              知识服务和笔记存取
   herdr/                                    Core 适配、原生记录索引、恢复及附件。almaSessions.ts 由锁定的 Alma 生成
   orchestration-v2/ · provider/             会话事件、事务、执行和驱动调度
+packages/provider-direct/                  远端 Claude、ZCode 和 DSH 的原生会话、附件与旧 ID 转换
 packages/provider-*/ · bridges/             原生协议与本机桥接，差异留在适配器
 apps/web/src/dailyNotes/lody/               锁定的 Lody 源文件和测试，只通过同步命令更新
 scripts/ · docs/operations/                 验证、上游检查和操作指南
