@@ -107,6 +107,8 @@ export function useIssueText(issue: NonNullable<ReturnType<typeof useHerdr>>["is
   return issue
     ? {
         permission: gt("Terminal read access is required on this machine."),
+        history: gt("The original session could not be verified. Your history was left unchanged."),
+        attachment: gt("Could not attach the files. Check the upload and try again."),
         held: gt("The task was sent. Check the child session and return the result manually."),
         unsupported: gt("Native sessions are not enabled on this machine."),
         blocked: gt("Use the terminal keys to answer the prompt."),

@@ -211,7 +211,7 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
   const [autoReply, setAutoReply] = useState(false);
   const draftKey = (mode: Route) =>
     state?.chat && target
-      ? chatDraftKey(state.environment.environmentId, target, mode)
+      ? chatDraftKey(state.environment.environmentId, selected?.native?.origin ?? target, mode)
       : [
           state?.environment.environmentId,
           target?.coreId,
@@ -231,11 +231,13 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
     if (action === "wait") return;
     drafts.delete(opening);
     if (action !== "send" || !state.canControl || document.hidden || route !== "direct") return;
-    void state.operate({ kind: "send", target, from: null, text: intended }).then((delivered) => {
-      if (!delivered || drafts.get(id) !== intended) return;
-      drafts.delete(id);
-      setText("");
-    });
+    void state
+      .operate({ kind: "send", target, from: null, text: intended }, undefined, id)
+      .then((delivered) => {
+        if (!delivered || drafts.get(id) !== intended) return;
+        drafts.delete(id);
+        setText("");
+      });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume the user's first send once after the new CLI becomes ready.
   useEffect(() => {
@@ -273,7 +275,7 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
     (route !== "direct" && !parentTarget) ||
     blocked ||
     recipient === "working" ||
-    !text.trim();
+    (!text.trim() && !state.files.get(id)?.length);
   const update = (value: string) => {
     if (opening) drafts.delete(opening);
     setText(value);
@@ -283,10 +285,13 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
   const send = async () => {
     if (!to || disabled) return;
     setAutoReply(false);
+    const body = text.trim() || gt("Attachments");
     const ok = await state.operate(
       automatic && from
-        ? { kind: "delegate", target: to, from, text: text.trim() }
-        : { kind: "send", target: to, from, text: text.trim() },
+        ? { kind: "delegate", target: to, from, text: body }
+        : { kind: "send", target: to, from, text: body },
+      undefined,
+      id,
     );
     if (ok) {
       update("");
@@ -399,6 +404,7 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
       ) : null}
       {state.chat ? (
         <NativeMessageBox
+          filesKey={id}
           text={text}
           onChange={update}
           onSend={() => void send()}

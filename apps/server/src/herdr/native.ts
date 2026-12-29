@@ -1,10 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodePath from "node:path";
+import { NativeArchive } from "./archive.ts";
+import { resumeArgs } from "./almaSessions.ts";
 import * as Hash from "effect/Hash";
 import { HerdrError, type HerdrAgent, type HerdrSnapshot } from "@t3tools/contracts";
 
 export interface NativeLaunch {
   readonly owner: string;
+  readonly archive?: NativeArchive;
   readonly chatProjectId?: string;
   readonly cwd: string;
   readonly agents: ReadonlyArray<{
@@ -17,7 +20,10 @@ export interface NativeLaunch {
 }
 
 // Launchers, account routing and the workspace are pinned by the host of a separate Core.
-export function nativeLaunch(env: NodeJS.ProcessEnv): NativeLaunch | undefined {
+export function nativeLaunch(
+  env: NodeJS.ProcessEnv,
+  attachmentsDir?: string,
+): NativeLaunch | undefined {
   const cwd = env.TIANSHU_HERDR_WORKSPACE;
   const owner = env.TIANSHU_HERDR_OWNER;
   if (!cwd || !NodePath.isAbsolute(cwd) || !owner || !env.HC_SOCKET) return undefined;
@@ -47,9 +53,17 @@ export function nativeLaunch(env: NodeJS.ProcessEnv): NativeLaunch | undefined {
     });
   }
   const project = env.TIANSHU_HERDR_CHAT_PROJECT_ID?.trim();
-  return agents.length
-    ? { cwd, owner, agents, ...(project ? { chatProjectId: project } : {}) }
-    : undefined;
+  if (!agents.length) return undefined;
+  const launch: NativeLaunch = {
+    cwd,
+    owner,
+    agents,
+    ...(project ? { chatProjectId: project } : {}),
+  };
+  const root = env.TIANSHU_HERDR_HISTORY_DIR;
+  return root && project && NodePath.isAbsolute(root)
+    ? { ...launch, archive: new NativeArchive(root, launch, attachmentsDir) }
+    : launch;
 }
 
 export function launchChoices(config: NativeLaunch): NonNullable<HerdrSnapshot["launch"]> {
@@ -59,6 +73,7 @@ export function launchChoices(config: NativeLaunch): NonNullable<HerdrSnapshot["
     ...(config.chatProjectId
       ? { chatProjectId: config.chatProjectId, chatRootHash: Hash.string(config.cwd) }
       : {}),
+    ...(config.archive ? { persistent: true, files: !!config.archive.attachmentsDir } : {}),
     agents: config.agents.map(({ agent, argv, model, routedModel, sessionHome }) => ({
       canRelay: !!sessionHome,
       agent,
@@ -68,13 +83,28 @@ export function launchChoices(config: NativeLaunch): NonNullable<HerdrSnapshot["
   };
 }
 
-export function launchParams(config: NativeLaunch, agent: HerdrAgent, parent: string | undefined) {
+function command(agent: HerdrAgent, argv: readonly string[], session?: string) {
+  if (!session) return argv;
+  const resumed = [argv[0]!, ...resumeArgs(agent, argv.slice(1), session)];
+  // A changed upstream flag table must never drop a pinned permission or model option.
+  if (resumed.length !== argv.length + 2 || argv.some((arg, i) => resumed[i] !== arg))
+    throw new HerdrError({ reason: "unsupported" });
+  return resumed;
+}
+
+export function launchParams(
+  config: NativeLaunch,
+  agent: HerdrAgent,
+  parent: string | undefined,
+  chat?: string,
+  session?: string,
+) {
   const entry = config.agents.find((item) => item.agent === agent);
   if (!entry) throw new HerdrError({ reason: "unsupported" });
   return {
     cwd: config.cwd,
-    argv: entry.argv,
-    labels: { tianshu: config.owner, agent },
+    argv: command(agent, entry.argv, session),
+    labels: { tianshu: config.owner, agent, ...(chat ? { tianshu_chat: chat } : {}) },
     size: { cols: 100, rows: 32 },
     // An automatic parent note can itself start a paid turn. The user explicitly sends reports.
     no_notify: true,
@@ -89,12 +119,13 @@ export function managedAgent(
     readonly cwd: string;
     readonly labels?: Readonly<Record<string, string>>;
   },
+  session?: string,
 ) {
   if (!config || row.cwd !== config.cwd || row.labels?.tianshu !== config.owner) return undefined;
-  return config.agents.find(
-    ({ agent, argv }) =>
-      row.labels?.agent === agent &&
-      row.argv.length === argv.length &&
-      argv.every((arg, index) => row.argv[index] === arg),
-  )?.agent;
+  const entry = config.agents.find((a) => a.agent === row.labels?.agent);
+  if (!entry) return undefined;
+  const expected = command(entry.agent, entry.argv, session);
+  return row.argv.length === expected.length && expected.every((arg, i) => row.argv[i] === arg)
+    ? entry.agent
+    : undefined;
 }

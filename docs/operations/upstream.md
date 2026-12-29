@@ -82,19 +82,20 @@ T3_REQUIRE_ALMA_GO=1 T3_REQUIRE_ALMA_READER=1 node scripts/smoke-desktop-app.ts 
 安装和更新由运行 Core 的机器自行管理。参考[第 1 代协议](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md)。天枢服务连接本机 Core，使用非分帧 JSON-RPC。默认只调用 `hello`、`terminal.list` 和 `terminal.read`。普通终端请求最近 200 行，受管的活动终端只请求当前屏，避免回滚原生界面。输出上限为 64 Ki 个 UTF-16 代码单元。终端标题和输出可能含敏感信息，核对能读取该环境终端的所有客户端。
 
 - 默认读取 `HC_SESSION` 所指会话或 `default`。Unix 依次采用 `XDG_RUNTIME_DIR`、可用的 `/run/user/<uid>`，再回到 `XDG_STATE_HOME` 或 `~/.local/state` 下的会话目录。Windows 使用命名管道。若在 Core 配置中指定了其他套接字，显式设置天枢服务进程的 `HC_SOCKET`。客户端无法传入路径。
-- `vp run check:herdr` 使用本机 `hc` 启动独立的临时 Core，用本地样例检查观察、父子启动、单轮自动回传、双向发送、按键和退出，最后停止测试 Core。候选版本可用 `vp run check:herdr --binary <候选程序路径>` 验证。只使用可信的本机程序。
+- `vp run check:herdr` 使用本机 `hc` 启动独立的临时 Core，用本地样例检查观察、父子启动、单轮自动回传、双向发送、按键、退出、冷启动和再次派工，最后停止测试 Core。候选版本可用 `vp run check:herdr --binary <候选程序路径>` 验证。只使用可信的本机程序。
 - 运行 `vp test run apps/server/src/herdr apps/server/src/auth/RpcAuthorization.test.ts`。在 Herdr 页用独立测试会话确认切换终端不串内容，隐藏页面停止刷新，断线清空，恢复后旧地址不会指向新进程。再验证已结束的终端、目标机器无权限、未启用 Core 时的行为。
 - 不兼容时恢复原先可用的 Core 与配置。天枢常规会话独立工作，无需迁移或回写。测试用目录和终端输出不进入构建产物。
 
 ### 启用独立原生会话
 
-仅在独立实例中启用。每次试用新建私有目录、工作区和 Core，分别隔离 Core 的状态目录和天枢的用户数据。Core 使用本机受保护的 CLI 入口及其账号。原生执行可能消耗额度，CLI 可能保留会话、信任和配置记录。工作目录不限制本机账号的全部访问能力。勿在测试中导入实际资料、凭据或生产数据库。
+仅在独立实例中启用。为每个试用实例新建私有目录、工作区和 Core，分别隔离 Core 的状态目录和天枢的用户数据。同一实例重启要复用这些目录及其归属标签。Core 使用本机受保护的 CLI 入口及其账号。原生执行可能消耗额度，CLI 可能保留会话、信任和配置记录。工作目录不限制本机账号的全部访问能力。勿在测试中导入实际资料、凭据或生产数据库。
 
 | 天枢服务进程的设置                                            | 用途                                                                                                                                                                                                                               |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HC_SOCKET`、`TIANSHU_HERDR_OWNER`、`TIANSHU_HERDR_WORKSPACE` | 专用套接字、本次实例唯一标签和工作目录绝对路径。标签用于核对归属，权限仍由服务端检查。                                                                                                                                             |
+| `HC_SOCKET`、`TIANSHU_HERDR_OWNER`、`TIANSHU_HERDR_WORKSPACE` | 专用套接字、试用实例固定且唯一的标签和工作目录绝对路径。标签用于核对归属，权限仍由服务端检查。                                                                                                                                     |
 | `TIANSHU_HERDR_CLAUDE`、`TIANSHU_HERDR_CODEX`                 | 至少一个受信任的启动器绝对路径。Core 必须同时支持 `terminal.run/send/keys/interrupt/kill`。                                                                                                                                        |
 | `TIANSHU_HERDR_CHAT_PROJECT_ID`                               | 可选。仅把试用库中的指定本地项目接入普通新建聊天。工作区须与该项目的根目录一致，移动后要重新核对绑定。                                                                                                                             |
+| `TIANSHU_HERDR_HISTORY_DIR`                                   | 可选。原生聊天专用的绝对路径，使用真实目录，权限 `0700`。与工作区分开。开启后可恢复已核实的原生会话，配置附件库后支持上传。                                                                                                        |
 | 启动器变量加 `_MODEL`、`_ROUTED_MODEL`                        | 可选。传给 CLI 的模型名和宿主已知的实际路由显示名。后者不参与选模。                                                                                                                                                                |
 | 启动器变量加 `_HOME`                                          | 普通聊天和自动回传需要。允许按本机 PID 定位记录。Claude Code 读取该目录的会话登记和项目记录。Codex 通过 macOS 的 `/usr/sbin/lsof` 仅查询该进程打开的文件，排除审批等辅助记录后须能唯一确定同目录的交互会话。未配置时仍可手工回传。 |
 
@@ -102,9 +103,11 @@ T3_REQUIRE_ALMA_GO=1 T3_REQUIRE_ALMA_READER=1 node scripts/smoke-desktop-app.ts 
 
 普通聊天额外设置构建变量 `VITE_TIANSHU_HERDR_CHAT=1`。给服务进程指定项目和两个 CLI 的记录目录。在上述桌面示例测试中项目 ID 为 `launch-check-project`，加入 `T3_REQUIRE_HERDR_CHAT=1` 检查从聊天侧栏新建、选择双方、转交未发草稿和重开旧会话。关闭普通聊天只需移除服务端的项目绑定并重启，原有工作台继续可用。
 
+验证恢复时，发送样例文档和图片，主会话与助手各完成一轮后退出程序并停止试用 Core。用同一份试用资料重开。检查标题、旧消息、附件和父子分组，确认查看记录不启动模型。点恢复后核对双方轮数，再进行一次派工和回传。若记录或身份不符，保留原文件并检查 CLI 目录和 Core 状态。Core 声明支持 `terminal.get` 时，查看试用版历史可核对本次退出原因。若启动失败，点「最后一屏」查看退出前的提示，排除问题后再点恢复。关闭此能力前备份独立资料和原生记录，移除历史目录配置不会清理文件。
+
 在 Alma Go 点「新建聊天」，选定主会话后发消息，再从对话邀请另一方。用无敏感内容的小任务分别验证两个方向，确认子会话收到带来源的任务，主会话收到子会话的最终答复。不要自动应答权限提示。核对失败时先看两边的原生屏幕，避免重复发送。结束时先子后父，关闭独立 Core，撤下上述服务进程配置后重启试用实例即可恢复只读。
 
-[同步工具](../../scripts/build-alma-reader.ts)从与 Go 设计相同的锁定提交提取 Alma 的会话识别和文字处理函数，保留许可。用 `vp run build:alma --sync-sessions` 重新生成，`vp run build:alma --check-design` 同时核对设计数据和源码。升级时检查差异，用 `vp test run apps/server/src/herdr` 验证记录格式、会话隔离及丢失回复的处理，保持天枢的安全策略和路由在生成文件之外。
+[同步工具](../../scripts/build-alma-reader.ts)从与 Go 设计相同的锁定提交提取 Alma 的会话识别、恢复参数和文字处理函数，保留许可。用 `vp run build:alma --sync-sessions` 重新生成，`vp run build:alma --check-design` 同时核对设计数据和源码。升级时检查差异，用 `vp test run apps/server/src/herdr` 验证记录格式、会话隔离及丢失回复的处理，保持天枢的安全策略和路由在生成文件之外。
 
 ## 更新 Lody 的锁定文件
 

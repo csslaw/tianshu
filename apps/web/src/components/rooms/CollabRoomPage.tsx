@@ -55,7 +55,6 @@ import {
   useState,
 } from "react";
 
-import { useAssetUrls } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { extractVibeLearningContext } from "~/components/vibe-learning/vibeLearningContext";
 import { contextMenuSourceOf } from "~/contextMenuSource";
@@ -64,7 +63,7 @@ import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { vibeLearning } from "~/state/vibeLearning";
 import { shouldHandleComposerAttachmentPaste } from "~/components/chat/composerAttachmentFiles";
-import { GuestMessageAttachments } from "~/components/chat/GuestMessageAttachments";
+import { UploadedMessageAttachments } from "~/components/chat/UploadedMessageAttachments";
 import { AgentModelEffortPicker, toModelSelection } from "~/components/chat/OrchestrationControls";
 import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
 import { useNavigateToMainApp } from "~/components/sidebar/mainAppLocation";
@@ -135,10 +134,10 @@ import { defaultTargetForSeat } from "./collabRoomPresets";
 import { isRoomArchived, isRoomPinned } from "./collabRoomManagement";
 import { projectDisplayTitle } from "./projectDisplayTitle";
 import {
-  prepareRoomAttachmentFile,
-  releaseRoomPendingAttachment,
-  uploadRoomAttachmentFile,
-} from "./roomAttachments";
+  prepareAttachmentFile,
+  releasePendingUpload,
+  uploadAttachmentFile,
+} from "~/components/chat/uploadAttachmentFile";
 import { memberRequestsOf, type RoomPanelTab, RoomSidePanel } from "./RoomSidePanel";
 
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
@@ -301,33 +300,6 @@ function NoteRow(props: {
   );
 }
 
-function RoomMessageAttachments(props: {
-  environmentId: EnvironmentId;
-  attachments: ReadonlyArray<ChatAttachment>;
-}) {
-  const resources = props.attachments.map((attachment) => ({
-    _tag: "attachment" as const,
-    attachmentId: attachment.id,
-  }));
-  const urls = useAssetUrls(props.environmentId, resources);
-  const urlById = new Map<string, string | undefined>();
-  props.attachments.forEach((attachment, index) => {
-    urlById.set(attachment.id, urls[index] ?? undefined);
-  });
-  const openUrl = (attachment: ChatAttachment) => {
-    const url = urlById.get(attachment.id);
-    if (url) window.open(url, "_blank", "noopener,noreferrer");
-  };
-  return (
-    <GuestMessageAttachments
-      attachments={props.attachments}
-      imageUrl={(attachment) => urlById.get(attachment.id)}
-      onOpenImage={openUrl}
-      onOpenFile={openUrl}
-    />
-  );
-}
-
 function MessageRow(props: {
   message: CollabRoomMessage;
   environmentId: EnvironmentId;
@@ -454,7 +426,7 @@ function MessageRow(props: {
         ) : null}
       </div>
       {message.attachments && message.attachments.length > 0 ? (
-        <RoomMessageAttachments
+        <UploadedMessageAttachments
           environmentId={props.environmentId}
           attachments={message.attachments}
         />
@@ -970,7 +942,7 @@ function RoomComposer(props: {
     const entries: Array<StagedRoomAttachment> = [];
     for (const rawFile of accepted) {
       const localId = `room-att-${++nextAttachmentIdRef.current}`;
-      const checked = prepareRoomAttachmentFile(rawFile);
+      const checked = prepareAttachmentFile(rawFile);
       if (!checked.ok) {
         entries.push({
           localId,
@@ -996,7 +968,7 @@ function RoomComposer(props: {
         previewUrl,
         status: "uploading",
       });
-      void uploadRoomAttachmentFile({
+      void uploadAttachmentFile({
         environmentId: props.environmentId,
         prepared,
         signal: controller.signal,
@@ -1045,7 +1017,7 @@ function RoomComposer(props: {
       previewUrlsRef.current.delete(target.previewUrl);
     }
     if (target?.attachment !== undefined) {
-      releaseRoomPendingAttachment(props.environmentId, target.attachment.id);
+      releasePendingUpload(props.environmentId, target.attachment.id);
     }
     setStaged((current) => current.filter((item) => item.localId !== localId));
   };

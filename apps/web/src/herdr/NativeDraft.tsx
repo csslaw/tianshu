@@ -101,11 +101,13 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
     if (value) state.drafts.set(id, value);
     else state.drafts.delete(id);
   };
+  const attached = !!state.files.get(id)?.length;
   const submit = async () => {
-    if (!text.trim() || state.pending) return;
+    if ((!text.trim() && !attached) || state.pending) return;
     const started = await state.operate(
       { kind: "start", agent: selected.agent, parent: null },
-      text.trim(),
+      text.trim() || gt("Attachments"),
+      id,
     );
     if (started) update("");
   };
@@ -117,13 +119,14 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
         </div>
       ) : null}
       <NativeMessageBox
+        filesKey={id}
         text={text}
         onChange={update}
         onSend={() => void submit()}
         action={gt("Send message to agent")}
         placeholder={gt("Message {agent}…", { agent: agentName(selected.agent) })}
         busy={!!state.pending}
-        disabled={!text.trim()}
+        disabled={!text.trim() && !attached}
       >
         {launch.agents.map((a) => {
           const Icon = a.agent === "codex" ? OpenAI : ClaudeAI;
@@ -152,7 +155,8 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
           type="button"
           variant="ghost-muted"
           data-testid="native-more"
-          disabled={!!state.pending}
+          title={attached ? gt("Remove attached files before switching inputs.") : undefined}
+          disabled={!!state.pending || attached}
           onClick={showTools}
         >
           <BlocksIcon />

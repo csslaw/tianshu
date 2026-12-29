@@ -19,6 +19,7 @@ import {
   AuthSourceControlWriteScope,
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
+  ChatAttachmentId,
   CommandId,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -237,6 +238,7 @@ it.effect("rejects Herdr mutations before they reach the local Core on read-only
       { kind: "key", target, key: "enter" },
       { kind: "interrupt", target },
       { kind: "end", target },
+      { kind: "resume", target },
     ] as const) {
       const input = { coreId: "fixture", action };
       expect(yield* reader[WS_METHODS.herdrControl](input).pipe(Effect.flip)).toMatchObject({
@@ -245,7 +247,40 @@ it.effect("rejects Herdr mutations before they reach the local Core on read-only
       });
       expect(yield* operator[WS_METHODS.herdrControl](input)).toEqual(target);
     }
-    expect(handled).toEqual(["start", "send", "delegate", "key", "interrupt", "end"]);
+    expect(handled).toEqual(["start", "send", "delegate", "key", "interrupt", "end", "resume"]);
+    const withFiles = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handler,
+          RpcAuthorization.layer([AuthTerminalOperateScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    const input = {
+      coreId: "fixture",
+      action: {
+        kind: "send",
+        target,
+        from: null,
+        text: "Read",
+        attachments: [
+          {
+            type: "file",
+            id: ChatAttachmentId.make("pending-test"),
+            name: "list.txt",
+            sizeBytes: 1,
+            mimeType: "text/plain",
+          },
+        ],
+      },
+    } as const;
+    expect(yield* operator[WS_METHODS.herdrControl](input).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* reader[WS_METHODS.herdrControl](input).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthTerminalOperateScope,
+    });
+    expect(yield* withFiles[WS_METHODS.herdrControl](input)).toEqual(target);
   }).pipe(Effect.scoped),
 );
 

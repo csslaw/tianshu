@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/herdr";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   isHerdrError,
   type HerdrControlInput,
   type HerdrConversation,
@@ -34,10 +35,18 @@ import {
   type EnvironmentPresentation,
 } from "../state/environments";
 
+import { useEnvironmentScope } from "../state/session";
+import {
+  prepareAttachmentFile,
+  uploadAttachmentFile,
+  releasePendingUpload,
+} from "../components/chat/uploadAttachmentFile";
+import { NativeDrafts } from "./nativeDrafts";
 import { useAlmaGo } from "../workbenchMode";
 
 const command = createHerdrSnapshotCommand(connectionAtomRuntime);
 const control = createHerdrControlCommand(connectionAtomRuntime);
+type PickedFile = { readonly id: string; readonly file: File };
 type Action = HerdrControlInput["action"];
 
 type Issue = HerdrError["reason"] | "permission" | "disconnected";
@@ -64,7 +73,10 @@ const Context = createContext<{
   canControl: boolean;
   pending: Action["kind"] | null;
   actionIssue: Issue | null;
-  operate: (action: Action, opening?: string) => Promise<boolean>;
+  operate: (action: Action, opening?: string, filesKey?: string) => Promise<boolean>;
+  files: ReadonlyMap<string, readonly PickedFile[]>;
+  canAttach: boolean;
+  setFiles: (key: string, files: readonly PickedFile[]) => void;
   chat: boolean;
   drafts: Map<string, string>;
   titles: ReadonlyMap<string, string>;
@@ -95,8 +107,22 @@ async function applyAction(
   environmentId: EnvironmentId,
   coreId: string,
   action: Action,
+  files: readonly PickedFile[],
 ): Promise<HerdrTarget | Issue> {
+  const uploaded: Awaited<ReturnType<typeof uploadAttachmentFile>>[] = [];
   try {
+    if (files.length && (action.kind === "send" || action.kind === "delegate")) {
+      try {
+        for (const { file } of files) {
+          const checked = prepareAttachmentFile(file);
+          if (!checked.ok) return "attachment";
+          uploaded.push(await uploadAttachmentFile({ environmentId, prepared: checked.prepared }));
+        }
+        action = { ...action, attachments: uploaded };
+      } catch {
+        return "attachment";
+      }
+    }
     const reply = await runAtomCommand(
       appAtomRegistry,
       control,
@@ -108,6 +134,8 @@ async function applyAction(
     return isHerdrError(error) ? error.reason : "uncertain";
   } catch {
     return "uncertain";
+  } finally {
+    for (const item of uploaded) releasePendingUpload(environmentId, item.id);
   }
 }
 
@@ -148,6 +176,13 @@ function Observer(props: ObserverProps) {
   );
 }
 
+function matchesTerminal(row: HerdrTerminal, target: HerdrTarget) {
+  return (
+    (row.address === target.address && row.createdAt === target.createdAt) ||
+    (!!row.native?.origin && sessionKey(row.native.origin) === sessionKey(target))
+  );
+}
+
 function viewRequest(
   chat: boolean,
   session: string | undefined,
@@ -156,7 +191,12 @@ function viewRequest(
 ): HerdrSnapshotInput {
   if (!chat) return options;
   const target = sessionTarget(session);
-  return { target, includeFinished: true, ...(target ? { conversation: { screen } } : {}) };
+  return {
+    target,
+    chat: true,
+    includeFinished: true,
+    ...(target ? { conversation: { screen } } : {}),
+  };
 }
 
 function ObservationSession({
@@ -179,13 +219,21 @@ function ObservationSession({
   });
   const session = useParams({ strict: false, select: (params) => params.session });
   const slot = chat ? (session ?? "new") : "terminal";
-  const pending = operations.get(slot) ?? null;
+  const canUpload = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const [files, changeFiles] = useState(() => new Map<string, readonly PickedFile[]>());
+  const setFiles = (key: string, items: readonly PickedFile[]) =>
+    changeFiles((current) => {
+      const next = new Map(current);
+      if (items.length) next.set(key, items);
+      else next.delete(key);
+      return next;
+    });
   const [screenFor, setScreenFor] = useState<string | null>(null);
   const screen = !!session && session === screenFor;
   const input = viewRequest(chat, session, screen, options);
   const navigate = useNavigate();
   const router = useRouter();
-  const [drafts] = useState(() => new Map<string, string>());
+  const [drafts] = useState(() => new NativeDrafts());
   const [titles, setTitles] = useState(() => new Map<string, string>());
   const openChat = (to: HerdrTarget) => {
     setScreenFor(null);
@@ -265,7 +313,7 @@ function ObservationSession({
         reply._tag === "Success" &&
         target &&
         reply.value.terminals.some(
-          (row) => row.address === target.address && row.native && row.status !== "finished",
+          (row) => row.native && row.status !== "finished" && matchesTerminal(row, target),
         );
       timer = window.setTimeout(
         observe,
@@ -296,10 +344,11 @@ function ObservationSession({
   const snapshot = permitted ? (result?.snapshot ?? null) : null;
   const selected =
     target && (!chat || matched) && snapshot?.coreId === target.coreId
-      ? (snapshot.terminals.find(
-          (row) => row.address === target.address && row.createdAt === target.createdAt,
-        ) ?? null)
+      ? (snapshot.terminals.find((row) => matchesTerminal(row, target)) ?? null)
       : null;
+  const actual = chat && selected && snapshot ? asTarget(snapshot.coreId, selected) : target;
+  const pending = operations.get(chat && actual ? sessionKey(actual) : slot) ?? null;
+  const canAttach = canUpload && !!snapshot?.launch?.files;
   const canControl =
     go && operator && !!snapshot?.launch && (!chat || !!snapshot.launch.chatProjectId);
   const earlier = async (before: number) => {
@@ -312,7 +361,12 @@ function ObservationSession({
     );
     return reply._tag === "Success" ? reply.value.conversation : undefined;
   };
-  const operate = async (action: Action, opening?: string) => {
+  const operate = async (action: Action, opening?: string, filesKey?: string) => {
+    const picked = filesKey ? (files.get(filesKey) ?? []) : [];
+    if (picked.length && !canAttach) {
+      setActionIssue({ key: slot, reason: "attachment" });
+      return false;
+    }
     const at = router.state.location;
     if (!canControl || !snapshot || (chat && target && !matched)) return false;
     if (chat && (action.kind === "key" || action.kind === "interrupt")) {
@@ -329,17 +383,21 @@ function ObservationSession({
     for (const key of locks) inFlight.current.set(key, action.kind);
     setOperations(new Map(inFlight.current));
     setActionIssue(null);
-    const result = await applyAction(environmentId, snapshot.coreId, action);
+    const result = await applyAction(environmentId, snapshot.coreId, action, picked);
     for (const key of locks) inFlight.current.delete(key);
     setOperations(new Map(inFlight.current));
+    if (filesKey && picked.length && (typeof result !== "string" || result === "held"))
+      setFiles(filesKey, []);
     if (typeof result === "string") {
       setActionIssue({ key: slot, reason: result });
       setInput((current) => ({ ...current }));
       return result === "held";
     }
     if (chat) {
+      if (action.kind === "resume" && at === router.state.location) setScreenFor(null);
       if (action.kind === "start" && opening) {
         drafts.set(draftKey(environmentId, result, "direct"), opening);
+        if (picked.length) setFiles(draftKey(environmentId, result, "direct"), picked);
         if (at === router.state.location)
           drafts.set(draftKey(environmentId, result, "opening"), opening);
       }
@@ -359,7 +417,11 @@ function ObservationSession({
           action.kind === "delegate" ||
           (action.kind === "send" && action.from && sessionKey(result) !== session))
       )
-        openChat(result);
+        openChat(
+          snapshot.terminals.find(
+            (row) => row.address === result.address && row.createdAt === result.createdAt,
+          )?.native?.origin ?? result,
+        );
       setInput((current) => ({ ...current }));
       return true;
     }
@@ -379,7 +441,8 @@ function ObservationSession({
   };
   const select = (row: HerdrTerminal | null) => {
     setActionIssue(null);
-    if (chat && row && snapshot) return openChat(asTarget(snapshot.coreId, row));
+    if (chat && row && snapshot)
+      return openChat(row.native?.origin ?? asTarget(snapshot.coreId, row));
     setInput({
       ...input,
       target:
@@ -396,9 +459,12 @@ function ObservationSession({
         changeEnvironment,
         snapshot,
         issue: !permitted ? "permission" : (result?.issue ?? null),
-        target,
+        target: actual,
         selected,
         select,
+        files,
+        setFiles,
+        canAttach,
         includeFinished,
         showFinished: (show) => {
           setInput({

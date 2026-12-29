@@ -11,7 +11,8 @@ import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ChatAttachment,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -25,17 +26,17 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { attachmentEnvironment } from "~/state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "~/state/session";
 
-export interface PreparedRoomFile {
+export interface PreparedUpload {
   readonly kind: "image" | "file";
   readonly file: File;
   readonly mimeType: string;
 }
 
-/** Validates and classifies a local File before uploading it into a collaboration room. */
-export function prepareRoomAttachmentFile(
+/** Validates and classifies a local File before uploading it to the active environment. */
+export function prepareAttachmentFile(
   rawFile: File,
 ):
-  | { readonly ok: true; readonly prepared: PreparedRoomFile }
+  | { readonly ok: true; readonly prepared: PreparedUpload }
   | { readonly ok: false; readonly reason: string } {
   const file = normalizeComposerImageFileMimeType(rawFile);
   const classification = classifyComposerAttachmentFile(file);
@@ -61,7 +62,7 @@ export function prepareRoomAttachmentFile(
   return { ok: true, prepared: { kind, file, mimeType } };
 }
 
-function postRoomAttachmentBytes(input: {
+function postAttachmentBytes(input: {
   readonly url: string;
   readonly file: File;
   readonly mimeType: string;
@@ -83,11 +84,11 @@ function postRoomAttachmentBytes(input: {
 }
 
 /** Uploads one file as a pending attachment and returns its ChatAttachment descriptor. */
-export async function uploadRoomAttachmentFile(input: {
+export async function uploadAttachmentFile(input: {
   readonly environmentId: EnvironmentId;
-  readonly prepared: PreparedRoomFile;
+  readonly prepared: PreparedUpload;
   readonly signal?: AbortSignal;
-}): Promise<ChatAttachment> {
+}): Promise<ChatImageAttachment | ChatFileAttachment> {
   if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
     throw new Error("This connection cannot upload attachments.");
   }
@@ -117,7 +118,7 @@ export async function uploadRoomAttachmentFile(input: {
           try: (fiberSignal) => {
             const onAbort = () => controller.abort();
             fiberSignal.addEventListener("abort", onAbort, { once: true });
-            return postRoomAttachmentBytes({
+            return postAttachmentBytes({
               url,
               file,
               mimeType,
@@ -131,7 +132,7 @@ export async function uploadRoomAttachmentFile(input: {
     const result = await Effect.runPromise(cycle);
     if (result.status !== "uploaded") {
       if (result.attachmentId !== null) {
-        releaseRoomPendingAttachment(input.environmentId, result.attachmentId);
+        releasePendingUpload(input.environmentId, result.attachmentId);
       }
       const err = result.error;
       throw err instanceof Error
@@ -152,10 +153,7 @@ export async function uploadRoomAttachmentFile(input: {
 }
 
 /** Releases a pending uploaded file when a user removes it before sending. */
-export function releaseRoomPendingAttachment(
-  environmentId: EnvironmentId,
-  attachmentId: string,
-): void {
+export function releasePendingUpload(environmentId: EnvironmentId, attachmentId: string): void {
   deletePendingAttachmentUpload({
     registry: appAtomRegistry,
     remove: attachmentEnvironment.remove,

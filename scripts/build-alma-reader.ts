@@ -51,6 +51,7 @@ async function sessionHelpers() {
   const source = (name: string) => git("show", commit + ":electron/herdr/" + name + ".ts");
   const codex = source("codex-session");
   const transcript = source("transcript");
+  const restart = source("restart");
   function select(body: string, name: string) {
     const start = body.indexOf("function " + name + "(");
     const end = body.indexOf("\n}", start);
@@ -68,10 +69,23 @@ async function sessionHelpers() {
   const block = assistant.slice(assistant.indexOf("    for (let i = lines.length"));
   if (!block.startsWith("    for (let i = lines.length"))
     throw new Error("Review Claude message extraction.");
+  // Only the two guarded launchers are in scope. Preserve upstream's Codex flag table and resume logic.
+  const table = restart.match(/^interface FlagTable \{[\s\S]*?^\}/m)?.[0];
+  const flags = restart.match(/^    codex: \{[\s\S]*?^    \},/m)?.[0];
+  const kept = select(restart, "keptFlags");
+  const resume = select(restart, "resumeArgs");
+  if (
+    !table ||
+    !flags ||
+    !kept.includes("const words =") ||
+    !resume.includes("if (agent === 'pi' ||") ||
+    !resume.endsWith("return [...flags, '--resume', session];\n}")
+  )
+    throw new Error("Review Alma resume flags.");
   const body = [
     "/* Generated from yetone/alma " +
       commit +
-      " · electron/herdr/{claude-session,codex-session,transcript}.ts\n" +
+      " · electron/herdr/{claude-session,codex-session,transcript,restart}.ts\n" +
       license.trim() +
       "\n*/",
     "export " + select(source("claude-session"), "parseClaudeSessionFile"),
@@ -80,6 +94,21 @@ async function sessionHelpers() {
     "export " + select(codex, "parseRolloutMeta"),
     select(codex, "isRollout"),
     "export " + select(codex, "parseLsofOpenRollouts"),
+    table,
+    "const FLAGS: Record<'codex',FlagTable> = {\n" + flags + "\n};",
+    "function keptFlags(agent: 'codex', argv: string[]): string[] {\n" +
+      "const t = FLAGS[agent]; const names: string[] = [agent];\n" +
+      kept
+        .slice(kept.indexOf("const self ="))
+        .replace("words[i];", "words[i]!;")
+        .replaceAll("words[i])", "words[i]!)")
+        .replaceAll("words[i + 1])", "words[i + 1]!)")
+        .replaceAll("words[++i])", "words[++i]!)"),
+    "export " +
+      resume
+        .slice(0, resume.indexOf("if (agent === 'pi' ||"))
+        .replace("PermissionModeAgent", "'codex' | 'claude'") +
+      resume.slice(resume.lastIndexOf("return [...flags, '--resume', session];")),
     expression,
     wrappers,
     "export " + reminder,

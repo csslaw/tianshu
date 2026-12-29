@@ -175,6 +175,19 @@ it("restricts the native control protocol to two agents, plain messages and name
   const accepts = (action: unknown) => acceptsControl({ coreId: "fixture", action });
   expect(accepts({ kind: "start", agent: "/bin/sh", parent: null })).toBe(false);
   expect(accepts({ kind: "key", target, key: "ctrl+c" })).toBe(false);
+  expect(accepts({ kind: "resume", target })).toBe(true);
+  expect(accepts({ kind: "resume", target: { ...target, address: "../projects" } })).toBe(false);
+  const file = {
+    type: "file",
+    id: "pending-id",
+    name: "取书单.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 4,
+  };
+  const withFile = { kind: "send", from: null, target, text: "核对", attachments: [file] };
+  expect(accepts(withFile)).toBe(true);
+  expect(accepts({ ...withFile, attachments: [{ ...file, sizeBytes: -1 }] })).toBe(false);
+  expect(accepts({ ...withFile, attachments: [{ ...file, type: "path" }] })).toBe(false);
   expect(accepts({ kind: "send", from: null, target, text: "请核对\nA + B" })).toBe(true);
   for (const text of ["", "\n  ", "\r", "\t", "\u001b[201~", "x\u0000", "a".repeat(16385)]) {
     expect(accepts({ kind: "send", from: null, target, text })).toBe(false);

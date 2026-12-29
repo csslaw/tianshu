@@ -16,6 +16,7 @@ import {
   stripCodexCitations,
 } from "./almaSessions.ts";
 import { record, transcript } from "./nativeReply.ts";
+import type { NativeArchive } from "./archive.ts";
 
 interface Source {
   readonly agent: HerdrAgent;
@@ -25,6 +26,7 @@ interface Source {
   readonly target: HerdrTarget;
   readonly finished: boolean;
   readonly turn: number;
+  readonly archive?: NativeArchive;
 }
 
 const pageBytes = 1024 * 1024;
@@ -141,7 +143,7 @@ interface Binding {
   readonly version: string;
 }
 
-// Remember only a verified file identity, never the transcript or a client-supplied filename.
+// A live PID binding is disposable. Only a verified native file identity can survive the service.
 export class NativeChatIndex {
   private readonly bindings = new Map<string, Binding>();
 
@@ -154,17 +156,21 @@ export class NativeChatIndex {
     const key = JSON.stringify([target.coreId, target.address, target.createdAt]);
     const entry = this.bindings.get(key);
     try {
-      if (finished ? !entry : !pid || pid < 1) return undefined;
+      const saved = source.archive?.find(target);
+      const stored = saved?.log ? source.archive?.check(saved) : undefined;
+      if (finished ? !entry && !stored : !pid || pid < 1) return undefined;
       if (entry && pid && entry.pid !== pid) return undefined;
       const verify = !finished && (!entry || entry.turn !== turn || source.agent === "claude");
-      // The screen must still be available if the OS cannot identify the log before the snapshot deadline.
-      const path =
+      // A timed-out lookup can still show a previously verified file. A conflicting result cannot.
+      const observed =
         verify && pid
           ? await transcript(
               { ...source, pid },
               AbortSignal.any([signal, AbortSignal.timeout(2500)]),
-            )
+            ).catch(() => undefined)
           : entry?.path;
+      if (stored && observed && stored !== observed) return undefined;
+      const path = observed ?? stored;
       if (!path || signal.aborted || (await NodeFSP.realpath(path)) !== path) return undefined;
       const fd = await NodeFSP.open(
         path,
@@ -172,21 +178,46 @@ export class NativeChatIndex {
       );
       try {
         const stat = await fd.stat();
-        if (!stat.isFile() || (entry && (entry.path !== path || entry.inode !== stat.ino)))
+        if (
+          !stat.isFile() ||
+          (entry && (entry.path !== path || entry.inode !== stat.ino)) ||
+          (saved?.log && (stat.ino !== saved.log.ino || stat.dev !== saved.log.dev))
+        )
           return undefined;
-        const version = entry?.version ?? NodeCrypto.randomUUID();
-        if (pid && !finished && !signal.aborted) {
+        const version = saved?.id ?? entry?.version ?? NodeCrypto.randomUUID();
+        if (pid && !finished && !signal.aborted && observed) {
+          if (saved) source.archive?.pin(target, path, stat);
           this.bindings.set(key, { pid, path, inode: stat.ino, turn, version });
           if (this.bindings.size > 256) this.bindings.delete(this.bindings.keys().next().value!);
         }
         const end = Math.min(request.before ?? stat.size, stat.size);
         const revision = [version, end, stat.mtimeMs].join(":");
         if (request.revision === revision) return { revision, before: null };
-        const start = Math.max(0, end - pageBytes);
-        const buffer = Buffer.alloc(end - start);
-        const { bytesRead } = await fd.read(buffer, 0, buffer.length, start);
-        if (bytesRead !== buffer.length || signal.aborted) return undefined;
-        return { revision, ...readChatPage(source, buffer, start) };
+        // Allow one base64-encoded 10 MiB image to straddle pages, with a hard cap for malformed logs.
+        const chunks: Buffer[] = [];
+        let start = end;
+        let complete = false;
+        while (start && !complete && chunks.length < 16) {
+          const size = Math.min(pageBytes, start);
+          start -= size;
+          const chunk = Buffer.alloc(size);
+          const { bytesRead } = await fd.read(chunk, 0, size, start);
+          if (bytesRead !== size || signal.aborted) return undefined;
+          const first = chunk.indexOf(10);
+          complete = chunks.length ? first >= 0 : first >= 0 && first < chunk.lastIndexOf(10);
+          chunks.push(chunk);
+        }
+        const buffer = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks.reverse());
+        const page = readChatPage(
+          saved ? { ...source, target: saved.origin } : source,
+          buffer,
+          start,
+        );
+        if (!saved || !source.archive || !page.messages) return { revision, ...page };
+        const messages = source.archive.annotate(target, page.messages);
+        const first = page.before === null && messages.find((m) => m.role === "user");
+        if (first && !saved.title) source.archive.label(target, first.text);
+        return { revision, ...page, messages };
       } finally {
         await fd.close();
       }

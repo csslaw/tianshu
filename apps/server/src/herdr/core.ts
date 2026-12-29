@@ -1,4 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeUtil from "node:util";
 import {
@@ -14,7 +16,9 @@ import * as Schema from "effect/Schema";
 
 import { launchChoices, launchParams, managedAgent, type NativeLaunch } from "./native.ts";
 import type { NativeChatIndex } from "./nativeChat.ts";
-import { nativeReply } from "./nativeReply.ts";
+import { nativeReply, transcript } from "./nativeReply.ts";
+import { sameRun, type NativeArchive } from "./archive.ts";
+import { prepareNativeFiles } from "./nativeFiles.ts";
 
 // Generation 1 plain JSON-RPC. Decode only the fields the adapter consumes.
 const Hello = Schema.Struct({
@@ -32,6 +36,7 @@ const Terminal = Schema.Struct({
   finished_ms: optionalInt,
   status_ms: optionalInt,
   exit_code: optionalInt,
+  reason: optionalString,
   pid: optionalInt,
   turn: optionalInt,
   state: Schema.Literals(["live", "finished"]),
@@ -95,8 +100,29 @@ function status(row: typeof Terminal.Type): HerdrTerminal["status"] {
   }
 }
 
-function summarize(row: typeof Terminal.Type, config?: NativeLaunch): HerdrTerminal {
-  const agent = managedAgent(config, row);
+type Row = typeof Terminal.Type;
+const handle = (coreId: string, row: Row) => ({
+  coreId,
+  address: row.address,
+  createdAt: row.created_ms,
+});
+
+function savedFor(config: NativeLaunch | undefined, coreId: string, row: Row) {
+  const id = row.labels?.tianshu_chat;
+  return id ? config?.archive?.all(coreId).get(id) : undefined;
+}
+
+function owner(config: NativeLaunch | undefined, coreId: string, row: Row) {
+  if (!config?.archive) return managedAgent(config, row);
+  const saved = savedFor(config, coreId, row);
+  if (!saved || !sameRun(saved.latest, handle(coreId, row))) return;
+  const session = sameRun(saved.origin, saved.latest) ? undefined : saved.log?.id;
+  const agent = managedAgent(config, row, session);
+  return agent === saved.agent ? agent : undefined;
+}
+
+function summarize(row: Row, coreId: string, config?: NativeLaunch): HerdrTerminal {
+  const agent = owner(config, coreId, row);
   const program = label(row.status?.app || basename(row.argv[0] ?? ""));
   return {
     ...(agent ? { native: { agent, parent: localAddress(row.parent) ? row.parent : null } } : {}),
@@ -140,7 +166,7 @@ type Operation =
   | "terminal.interrupt"
   | "terminal.kill";
 type Request = (
-  method: Operation | "terminal.read" | "terminal.list",
+  method: Operation | "terminal.read" | "terminal.list" | "terminal.get",
   params: Record<string, unknown>,
 ) => Promise<unknown>;
 
@@ -161,7 +187,11 @@ async function withCore<A>(
     method: "hello" | "terminal.list" | Parameters<Request>[0],
     params: Record<string, unknown>,
   ) {
-    writing = method !== "hello" && method !== "terminal.list" && method !== "terminal.read";
+    writing =
+      method !== "hello" &&
+      method !== "terminal.list" &&
+      method !== "terminal.read" &&
+      method !== "terminal.get";
     id += 1;
     socket.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     const next = await lines.next();
@@ -204,6 +234,119 @@ const operations = [
 const supportsControl = (hello: typeof Hello.Type) =>
   operations.every((method) => hello.methods.includes(method));
 
+function chatView(
+  rows: HerdrTerminal[],
+  archive: NativeArchive,
+  coreId: string,
+  target: HerdrTarget | null,
+) {
+  const all = archive.all(coreId);
+  const active = new Set(
+    rows.filter((row) => row.native && row.status !== "finished").map((r) => r.address),
+  );
+  const byAddress = new Map(rows.map((r) => [r.address, r]));
+  const result: HerdrTerminal[] = [];
+  for (const saved of all.values()) {
+    const current = byAddress.get(saved.latest.address);
+    if (current && (!current.native || current.createdAt !== saved.latest.createdAt)) continue;
+    const parent = saved.parent && all.get(saved.parent);
+    const archived = !active.has(saved.latest.address) && !!saved.log;
+    let count;
+    if (archived && target && (sameRun(target, saved.latest) || sameRun(target, saved.origin))) {
+      try {
+        count = archive
+          .family(saved, active)
+          .filter((item) => !active.has(item.latest.address)).length;
+      } catch {
+        count = 0;
+      }
+    }
+    result.push({
+      ...(current ?? {
+        address: saved.latest.address,
+        createdAt: saved.latest.createdAt,
+        updatedAt: saved.latest.createdAt,
+        title: saved.title ?? saved.agent,
+        program: saved.agent,
+        workspace: "",
+        status: "finished" as const,
+        exitCode: null,
+      }),
+      native: {
+        agent: saved.agent,
+        parent: parent ? parent.latest.address : null,
+        origin: saved.origin,
+        ...(archived ? { archived: true } : {}),
+        ...(count !== undefined ? { resumeCount: count } : {}),
+        ...(saved.title ? { caption: saved.title } : {}),
+      },
+    });
+  }
+  return result;
+}
+
+async function bindLog(
+  config: NativeLaunch,
+  coreId: string,
+  row: Row,
+  signal: AbortSignal,
+  required = false,
+) {
+  const archive = config.archive;
+  const saved = savedFor(config, coreId, row);
+  const home = config.agents.find((a) => a.agent === saved?.agent)?.sessionHome;
+  if (!archive || !saved || row.state !== "live" || !home || !row.pid) {
+    if (required) throw new HerdrError({ reason: "history" });
+    return;
+  }
+  try {
+    const file = await transcript(
+      { home, cwd: config.cwd, pid: row.pid, agent: saved.agent },
+      required ? signal : AbortSignal.any([signal, AbortSignal.timeout(2500)]),
+    );
+    if (!file || (await NodeFSP.realpath(file)) !== file)
+      throw new HerdrError({ reason: "history" });
+    const stat = await NodeFSP.lstat(file);
+    if (!stat.isFile() || !archive.pin(handle(coreId, row), file, stat))
+      throw new HerdrError({ reason: "history" });
+  } catch {
+    if (required) throw new HerdrError({ reason: "history" });
+  }
+}
+
+async function nativeExit(
+  archive: NativeArchive,
+  config: NativeLaunch,
+  latest: HerdrTarget,
+  request: Request,
+) {
+  const { coreId } = latest;
+  let member = archive.find(latest);
+  const seen = new Set<string>();
+  while (member && !member.ended && !seen.has(member.id)) {
+    seen.add(member.id);
+    const address = member.latest.address;
+    let item;
+    try {
+      item = decodeTerminal(await request("terminal.get", { terminal: address }));
+    } catch (err) {
+      if (isHerdrError(err) && err.reason === "unavailable") return;
+      throw err;
+    }
+    if (
+      item.state !== "finished" ||
+      !sameRun(handle(coreId, item), member.latest) ||
+      owner(config, coreId, item) !== member.agent
+    )
+      return;
+    if (item.reason === "exited" && item.exit_code)
+      return { agent: member.agent, code: item.exit_code, address };
+    // A stopped parent also ends its children. Only a real failure in their own family is actionable.
+    if (item.reason !== "killed" || !member.parent) return;
+    member = archive.all(coreId).get(member.parent);
+  }
+}
+
 export function observeCore(
   path: string,
   input: HerdrSnapshotInput,
@@ -211,41 +354,97 @@ export function observeCore(
   config?: NativeLaunch,
   history?: NativeChatIndex,
 ): Promise<HerdrSnapshot> {
-  return withCore(path, input.includeFinished, signal, async (hello, list, request) => {
+  const all = input.includeFinished && !(input.chat && config?.archive);
+  return withCore(path, all, signal, async (hello, list, request) => {
     const launch = config && supportsControl(hello) ? config : undefined;
-    const terminals = list.terminals
+    const visible = list.terminals
       .filter((row) => localAddress(row.address) && (input.includeFinished || row.state === "live"))
-      .map((row) => summarize(row, launch));
+      .map((row) => summarize(row, hello.core.id, launch));
+    const archive = launch?.archive;
+    const terminals =
+      archive && input.chat ? chatView(visible, archive, hello.core.id, input.target) : visible;
     const target = input.target;
     let output = null;
     const current =
       target && target.coreId === hello.core.id
-        ? terminals.find((t) => t.address === target.address && t.createdAt === target.createdAt)
+        ? terminals.find(
+            (t) =>
+              (t.address === target.address && t.createdAt === target.createdAt) ||
+              (!!t.native?.origin && sameRun(t.native.origin, target)),
+          )
         : undefined;
     let conversation;
+    if (launch && archive && input.chat) {
+      // A user can switch tabs before the first answer. Pin those files while their PIDs still exist.
+      const waiting = list.terminals.filter(
+        (t) =>
+          t.state === "live" &&
+          t.address !== current?.address &&
+          owner(launch, hello.core.id, t) &&
+          !savedFor(launch, hello.core.id, t)?.log,
+      );
+      if (waiting.length)
+        await Promise.all(
+          waiting.slice(0, 3).map((t) => bindLog(launch, hello.core.id, t, signal)),
+        );
+    }
     if (current?.native && launch?.chatProjectId && history && input.conversation && target) {
       const agent = current.native.agent;
       const home = launch.agents.find((a) => a.agent === agent)?.sessionHome;
       const row = list.terminals.find(
-        (t) => t.address === target.address && t.created_ms === target.createdAt,
+        (t) => t.address === current.address && t.created_ms === current.createdAt,
       );
-      if (home && row)
+      const latest = {
+        coreId: hello.core.id,
+        address: current.address,
+        createdAt: current.createdAt,
+      };
+      if (home && (row || current.native.origin))
         conversation = await history.read(
           {
-            target,
+            target: latest,
             agent,
             home,
-            cwd: row.cwd,
-            pid: row.pid ?? undefined,
-            turn: row.turn ?? 0,
-            finished: row.state === "finished",
+            cwd: launch.cwd,
+            pid: row?.pid ?? undefined,
+            turn: row?.turn ?? 0,
+            finished: current.status === "finished",
+            ...(archive ? { archive } : {}),
           },
           input.conversation,
           signal,
         );
+      if (conversation?.messages && archive) {
+        const aliases = new Map<string, string>();
+        for (const member of archive.all(hello.core.id).values()) {
+          for (const address of member.previousAddresses ?? [])
+            aliases.set(address, member.latest.address);
+        }
+        conversation = {
+          ...conversation,
+          messages: conversation.messages.map((m) =>
+            m.from ? { ...m, from: aliases.get(m.from) ?? m.from } : m,
+          ),
+        };
+      }
     }
+    const archived = !!input.chat && current?.status === "finished";
+    const failure =
+      archived &&
+      archive &&
+      launch &&
+      current?.native?.origin &&
+      hello.methods.includes("terminal.get")
+        ? await nativeExit(
+            archive,
+            launch,
+            { coreId: hello.core.id, address: current.address, createdAt: current.createdAt },
+            request,
+          )
+        : undefined;
     if (
       current &&
+      (!archived || (failure && input.conversation?.screen)) &&
       (!input.conversation ||
         input.conversation.screen ||
         current.status === "blocked" ||
@@ -255,7 +454,7 @@ export function observeCore(
       // Requesting scrollback makes Core scroll a live fullscreen TUI to reconstruct its history.
       const lines = current.native && current.status !== "finished" ? 0 : 200;
       const read = decodeOutput(
-        await request("terminal.read", { terminal: current.address, lines }),
+        await request("terminal.read", { terminal: failure?.address ?? current.address, lines }),
       );
       const text = NodeUtil.stripVTControlCharacters(read.text);
       output = {
@@ -270,6 +469,7 @@ export function observeCore(
       terminals,
       hiddenFinished: list.hidden_finished,
       ...(conversation ? { conversation } : {}),
+      ...(failure ? { nativeExit: { agent: failure.agent, code: failure.code } } : {}),
       output,
     };
   });
@@ -294,6 +494,60 @@ const ready = (row: typeof Terminal.Type) =>
   row.status?.state === "done" || row.status?.state === "idle";
 const decodeInterrupt = Schema.decodeUnknownSync(Schema.Struct({ outcome: Schema.String }));
 
+async function resumeFamily(
+  config: NativeLaunch,
+  target: HerdrTarget,
+  rows: readonly Row[],
+  request: Request,
+  signal: AbortSignal,
+) {
+  const archive = config.archive;
+  const saved = archive?.find(target);
+  if (!archive || !saved || !saved.log) throw new HerdrError({ reason: "history" });
+  const { coreId } = target;
+  const active = new Set(
+    rows.filter((r) => r.state === "live" && owner(config, coreId, r)).map((r) => r.address),
+  );
+  const family = archive.family(saved, active);
+  return archive.lock(family, async () => {
+    const available = new Map<string, HerdrTarget>();
+    for (const member of family) {
+      const last = rows.find((t) => t.address === member.latest.address);
+      if (
+        (last && owner(config, coreId, last) !== member.agent) ||
+        rows.some((t) => t.state === "live" && t.labels?.tianshu_chat === member.id && t !== last)
+      )
+        throw new HerdrError({ reason: "unavailable" });
+      if (last?.state === "live") {
+        if (member.id === saved.id) throw new HerdrError({ reason: "busy" });
+        available.set(member.id, member.latest);
+      }
+    }
+    for (const member of family) {
+      if (available.has(member.id)) continue;
+      signal.throwIfAborted();
+      const parent = member.parent ? available.get(member.parent) : undefined;
+      if (!member.log || (member.parent && !parent) || archive.find(member.latest) !== member)
+        throw new HerdrError({ reason: "history" });
+      archive.check(member);
+      const params = launchParams(config, member.agent, parent?.address, member.id, member.log.id);
+      const row = decodeTerminal(await request("terminal.run", params));
+      if (
+        !localAddress(row.address) ||
+        row.state !== "live" ||
+        row.labels?.tianshu_chat !== member.id ||
+        managedAgent(config, row, member.log.id) !== member.agent ||
+        (row.parent ?? null) !== (parent?.address ?? null)
+      )
+        throw new HerdrError({ reason: "uncertain" });
+      const actual = handle(coreId, row);
+      archive.started(member.id, member.agent, actual, member.parent);
+      available.set(member.id, actual);
+    }
+    return available.get(saved.id)!;
+  });
+}
+
 export function controlCore(
   path: string,
   input: HerdrControlInput,
@@ -301,7 +555,7 @@ export function controlCore(
   config: NativeLaunch,
   now: () => number,
 ): Promise<HerdrTarget> {
-  return withCore(path, false, signal, async (hello, list, request) => {
+  return withCore(path, input.action.kind === "resume", signal, async (hello, list, request) => {
     if (!supportsControl(hello)) throw new HerdrError({ reason: "unsupported" });
     const coreId = hello.core.id;
     if (input.coreId !== coreId) throw new HerdrError({ reason: "unavailable" });
@@ -314,31 +568,54 @@ export function controlCore(
         !localAddress(target.address) ||
         !row ||
         row.state !== "live" ||
-        !managedAgent(config, row)
+        !owner(config, coreId, row)
       ) {
         throw new HerdrError({ reason: "unavailable" });
       }
       return row;
     };
     const { action } = input;
+    const archive = config.archive;
+    if (action.kind === "resume") {
+      if (action.target.coreId !== coreId) throw new HerdrError({ reason: "unavailable" });
+      return resumeFamily(config, action.target, list.terminals, request, signal);
+    }
     if (action.kind === "start") {
       const parent = action.parent ? resolve(action.parent) : null;
-      const params = launchParams(config, action.agent, parent?.address);
+      const id = archive ? NodeCrypto.randomUUID() : undefined;
+      const parentRecord = parent ? savedFor(config, coreId, parent) : undefined;
+      if (archive) {
+        archive.all(coreId);
+        if (parent && !parentRecord) throw new HerdrError({ reason: "unavailable" });
+        if (parent && !parentRecord?.log) await bindLog(config, coreId, parent, signal);
+      }
+      const params = launchParams(config, action.agent, parent?.address, id);
       const row = decodeTerminal(await request("terminal.run", params));
       if (
         !localAddress(row.address) ||
         managedAgent(config, row) !== action.agent ||
+        row.state !== "live" ||
+        (id && row.labels?.tianshu_chat !== id) ||
         (row.parent ?? null) !== (parent?.address ?? null)
       )
         throw new HerdrError({ reason: "uncertain" });
-      return { coreId, address: row.address, createdAt: row.created_ms };
+      const actual = handle(coreId, row);
+      if (id && archive) archive.started(id, action.agent, actual, parentRecord?.id ?? null);
+      return actual;
     }
     const row = resolve(action.target);
     const terminal = row.address;
+    const saved = savedFor(config, coreId, row);
+    const checkBinding = async (recipient: Row) => {
+      const binding = savedFor(config, coreId, recipient);
+      if (!binding) return;
+      await bindLog(config, coreId, recipient, signal, !!binding.log);
+      signal.throwIfAborted();
+    };
     switch (action.kind) {
       case "delegate": {
         const parent = resolve(action.from);
-        const agent = managedAgent(config, row);
+        const agent = owner(config, coreId, row);
         const home = config.agents.find((item) => item.agent === agent)?.sessionHome;
         if (
           row.parent !== parent.address ||
@@ -350,16 +627,26 @@ export function controlCore(
         )
           throw new HerdrError({ reason: "unsupported" });
         if (!ready(row) || !ready(parent)) throw new HerdrError({ reason: "busy" });
+        await Promise.all([checkBinding(parent), checkBinding(row)]);
+        const text = await prepareNativeFiles(
+          config,
+          action.target,
+          action.text,
+          action.attachments,
+          signal,
+        );
         const since = now();
         const sent = decodeWait(
           await request("terminal.send", {
             terminal,
             caller: parent.address,
-            text: action.text,
+            text,
             wait: true,
             timeout: 90,
           }),
         );
+        archive?.label(action.target, action.text);
+        if (!saved?.log) await bindLog(config, coreId, row, signal);
         const waited = sent.wait;
         if (
           !waited?.ended ||
@@ -377,7 +664,7 @@ export function controlCore(
             pid: row.pid,
             cwd: row.cwd,
             since,
-            prompt: '<hc from="' + parent.address + '">' + action.text + "</hc>",
+            prompt: '<hc from="' + parent.address + '">' + text + "</hc>",
           },
           signal,
         );
@@ -394,6 +681,11 @@ export function controlCore(
           source.status?.state !== "done" ||
           source.parent !== recipient.address
         ) {
+          throw new HerdrError({ reason: "held" });
+        }
+        try {
+          await checkBinding(recipient);
+        } catch {
           throw new HerdrError({ reason: "held" });
         }
         signal.throwIfAborted();
@@ -414,13 +706,23 @@ export function controlCore(
         if (status(row) === "blocked" || status(row) === "unknown")
           throw new HerdrError({ reason: "blocked" });
         if (status(row) === "working") throw new HerdrError({ reason: "busy" });
+        await checkBinding(row);
+        const text = await prepareNativeFiles(
+          config,
+          action.target,
+          action.text,
+          action.attachments,
+          signal,
+        );
         decodeDelivery(
           await request("terminal.send", {
             terminal,
-            text: action.text,
+            text,
             ...(from ? { caller: from.address } : {}),
           }),
         );
+        archive?.label(action.target, action.text);
+        if (!saved?.log) await bindLog(config, coreId, row, signal);
         break;
       }
       case "key":
@@ -438,6 +740,7 @@ export function controlCore(
         if (list.terminals.some((t) => t.parent === terminal && t.state === "live")) {
           throw new HerdrError({ reason: "busy" });
         }
+        if (saved && !saved.log) await bindLog(config, coreId, row, signal);
         const ended = decodeTerminal(await request("terminal.kill", { terminal }));
         if (
           ended.state !== "finished" ||
@@ -446,6 +749,7 @@ export function controlCore(
         ) {
           throw new HerdrError({ reason: "uncertain" });
         }
+        if (saved) archive?.update(action.target, { ended: true });
         break;
       }
     }

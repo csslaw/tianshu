@@ -14,6 +14,8 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as ServerConfig from "../config.ts";
 import { controlCore, observeCore } from "./core.ts";
 import { NativeChatIndex } from "./nativeChat.ts";
 import { nativeLaunch } from "./native.ts";
@@ -59,7 +61,8 @@ const make = Effect.gen(function* () {
   const history = new NativeChatIndex();
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
-  const launch = nativeLaunch(yield* HostProcess.Environment);
+  const local = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig.ServerConfig));
+  const launch = nativeLaunch(yield* HostProcess.Environment, local?.attachmentsDir);
   const control = Effect.fn("Herdr.control")(function* (input: HerdrControlInput) {
     if (!socket || !launch) return yield* new HerdrError({ reason: "unsupported" });
     return yield* Effect.tryPromise({
@@ -71,7 +74,7 @@ const make = Effect.gen(function* () {
         duration:
           input.action.kind === "delegate"
             ? "240 seconds"
-            : input.action.kind === "send"
+            : input.action.kind === "send" || input.action.kind === "resume"
               ? "75 seconds"
               : "12 seconds",
         orElse: () => Effect.fail(new HerdrError({ reason: "uncertain" })),

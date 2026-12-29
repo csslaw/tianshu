@@ -1,5 +1,6 @@
 import type { HerdrConversation, HerdrTerminal } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+import { NativeDrafts } from "./nativeDrafts";
 import {
   appendOlder,
   groupChats,
@@ -92,4 +93,34 @@ it("merges earlier messages without mixing independent files or prefilling an ea
   expect(initialReport([{ role: "assistant", text: "a".repeat(16385), time: 1, offset: 16 }])).toBe(
     "",
   );
+});
+
+it("recovers only text drafts for the same environment, original chat and intended recipient", () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, v: string) => values.set(key, v),
+      removeItem: (key: string) => values.delete(key),
+    },
+  });
+  try {
+    const first = new NativeDrafts();
+    const key = "one/" + sessionKey(target) + "/";
+    first.set(key + "opening", "never auto-submit");
+    first.set(key + "direct", "edit");
+    first.set(key + "report", "send back later");
+    first.set(key + "delegate", "read once");
+    const cold = new NativeDrafts();
+    expect(cold.get(key + "opening")).toBeUndefined();
+    expect(cold.get("two/" + sessionKey(target) + "/report")).toBeUndefined();
+    expect(cold.get("one/" + sessionKey(from) + "/delegate")).toBeUndefined();
+    expect(cold.get(key + "direct")).toBe("edit");
+    expect(cold.get(key + "report")).toBe("send back later");
+    expect(cold.get(key + "delegate")).toBe("read once");
+    cold.delete(key + "direct");
+    expect(new NativeDrafts().get(key + "direct")).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

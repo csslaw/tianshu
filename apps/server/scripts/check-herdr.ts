@@ -8,8 +8,10 @@ import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import type { HerdrControlInput, HerdrTarget } from "@t3tools/contracts";
+import { ChatAttachmentId, type HerdrControlInput, type HerdrTarget } from "@t3tools/contracts";
+import { createPendingAttachmentId, resolveAttachmentPath } from "../src/attachmentStore.ts";
 import { controlCore, observeCore } from "../src/herdr/core.ts";
+import { NativeArchive } from "../src/herdr/archive.ts";
 import { NativeChatIndex } from "../src/herdr/nativeChat.ts";
 import type { NativeLaunch } from "../src/herdr/native.ts";
 
@@ -43,6 +45,209 @@ function hc(...args: string[]) {
     stdio: ["ignore", "ignore", "inherit"],
   });
 }
+async function checkRecovery(coreId: string) {
+  const program = NodePath.join(root, "offline-agent");
+  const fixture = String.raw`#!/usr/bin/env node
+    const fs=require("node:fs"),path=require("node:path");
+    const cwd=process.cwd(),args=process.argv.slice(2);
+    const claude=args.includes("--permission-mode");
+    const resume=args.indexOf(claude?"--resume":"resume");
+    if(resume>=0&&fs.existsSync("simulate-exit")){console.log("fixture account unavailable");process.exit(17);}
+    const id=resume>=0?args[resume+1]:require("node:crypto").randomUUID();
+    const stamp=new Date().toISOString();
+    const folder=claude?path.join("projects",cwd.replace(/[^A-Za-z0-9]/g,"-")):"sessions/2026/01/02";
+    const log=path.join(folder,claude?id+".jsonl":"rollout-2026-01-02T00-00-00-"+id+".jsonl");
+    fs.mkdirSync(folder,{recursive:true});
+    fs.mkdirSync("sessions",{recursive:true});
+    if(resume>=0&&!fs.existsSync(log))throw Error("Expected an existing native record");
+    const fd=fs.openSync(log,resume>=0?"a":"ax",0o600);
+    const write=row=>fs.writeSync(fd,JSON.stringify({timestamp:new Date().toISOString(),cwd,...row})+"\n");
+    if(claude)fs.writeFileSync("sessions/"+process.pid+".json",JSON.stringify({sessionId:id,cwd}));
+    else if(resume<0)write({type:"session_meta",payload:{id,cwd,originator:"codex-tui",source:"cli",timestamp:stamp}});
+    const status=v=>process.stdout.write("\x1b]7501;state="+v+"\x1b\\");
+    require("node:readline").createInterface({input:process.stdin,terminal:false}).on("line",text=>{
+      status("working");
+      const answer=(resume>=0?"continued":"first")+"-"+(claude?"review":"main");
+      if(text.startsWith("hold-9 ")){
+        const local=text.split(" @")[1]?.split(" ")[0];
+        if(!/^\.\/\.tianshu-attachments\/[a-z0-9-]+\.md$/.test(local)||!text.includes("count-46")||!text.endsWith("</attachments>")||fs.readFileSync(local,"utf8")!=="count-46")throw Error("Invalid attachment");
+      }
+      if(claude){
+        write({type:"user",message:{content:text}});
+        write({type:"assistant",message:{stop_reason:"end_turn",content:[{type:"text",text:answer}]}});
+      }else for(const [role,data] of [["user",text],["assistant",answer]])
+        write({type:"response_item",payload:{type:"message",role,content:[{type:role==="user"?"input_text":"output_text",text:data}]}});
+      console.log(answer);
+      status("done");
+    });
+    status("idle");
+  `;
+  NodeFS.writeFileSync(program, fixture, { mode: 0o700 });
+  const base: NativeLaunch = {
+    cwd: root,
+    owner: session,
+    chatProjectId: "recover",
+    agents: [
+      {
+        agent: "codex",
+        argv: [
+          program,
+          "--no-daemon",
+          "--sandbox",
+          "workspace-write",
+          "--ask-for-approval",
+          "on-request",
+        ],
+        model: null,
+        sessionHome: root,
+      },
+      {
+        agent: "claude",
+        argv: [program, "--permission-mode", "default"],
+        model: null,
+        sessionHome: root,
+      },
+    ],
+  };
+  const attachmentsDir = NodePath.join(root, "uploads");
+  NodeFS.mkdirSync(attachmentsDir);
+  const item = {
+    id: ChatAttachmentId.make(createPendingAttachmentId("md")),
+    type: "file" as const,
+    name: "stock.md",
+    mimeType: "text/markdown",
+    sizeBytes: 8,
+  };
+  const path = resolveAttachmentPath({ attachmentsDir, attachment: item })!;
+  NodeFS.writeFileSync(path, "count-46", { flag: "wx" });
+  const fresh = () => ({
+    ...base,
+    archive: new NativeArchive(NodePath.join(root, "history"), base, attachmentsDir),
+  });
+  let config = fresh();
+  let history = new NativeChatIndex();
+  const action = (input: HerdrControlInput["action"]) =>
+    controlCore(socket, { coreId, action: input }, AbortSignal.timeout(15_000), config, () =>
+      clock.currentTimeMillisUnsafe(),
+    );
+  const view = (target: HerdrTarget) =>
+    observeCore(
+      socket,
+      { chat: true, includeFinished: true, target, conversation: { screen: false } },
+      AbortSignal.timeout(8000),
+      config,
+      history,
+    );
+  const wait = (to: HerdrTarget) => hc("wait", to.address, "--timeout", "6");
+  const parent = await action({
+    kind: "start",
+    agent: platform === "darwin" ? "codex" : "claude",
+    parent: null,
+  });
+  wait(parent);
+  await action({ kind: "send", from: null, target: parent, text: "hold-9", attachments: [item] });
+  NodeFS.unlinkSync(path);
+  wait(parent);
+  const child = await action({ kind: "start", agent: "claude", parent });
+  wait(child);
+  await action({ kind: "send", target: child, from: parent, text: "count-46" });
+  wait(child);
+  for (const target of [parent, child]) {
+    if ((await view(target)).conversation?.messages?.length !== 2)
+      throw new Error("No verified conversation before shutdown.");
+  }
+  hc("server", "stop");
+  hc("server", "start");
+  config = fresh();
+  history = new NativeChatIndex();
+  const restored = await view(child);
+  const original = (await view(parent)).conversation?.messages?.[0];
+  const attachment = original?.attachments?.[0];
+  if (
+    restored.terminals.length !== 2 ||
+    restored.terminals.some((t) => t.status !== "finished" || !t.native?.archived) ||
+    restored.terminals.find((t) => t.address === child.address)?.native?.resumeCount !== 2 ||
+    (await view(parent)).terminals.find((t) => t.address === parent.address)?.native
+      ?.resumeCount !== 2 ||
+    restored.conversation?.messages?.[0]?.from !== parent.address ||
+    original?.text !== "hold-9" ||
+    !attachment ||
+    attachment.name !== item.name ||
+    attachment.id === item.id ||
+    NodeFS.readFileSync(resolveAttachmentPath({ attachmentsDir, attachment })!, "utf8") !==
+      "count-46"
+  )
+    throw new Error("Restart lost native history, relatives or the suspended state.");
+  const resumed = await action({ kind: "resume", target: child });
+  const duplicate = await action({ kind: "resume", target: child }).then(
+    () => true,
+    () => false,
+  );
+  if (duplicate) throw new Error("An obsolete address reopened a second copy of the family.");
+  const family = (await view(resumed)).terminals;
+  const resumedParent = family.find((t) => !t.native?.parent);
+  if (
+    family.length !== 2 ||
+    !resumedParent ||
+    resumedParent.address === parent.address ||
+    resumed.address === child.address ||
+    family.find((t) => t.address === resumed.address)?.native?.parent !== resumedParent.address
+  )
+    throw new Error("Native sessions did not move together.");
+  const recipient = { coreId, address: resumedParent.address, createdAt: resumedParent.createdAt };
+  wait(resumed);
+  wait(recipient);
+  if ((await view(resumed)).conversation?.messages?.length !== 2)
+    throw new Error("A restored chat lost or replayed its first turn.");
+  await action({ kind: "delegate", from: recipient, target: resumed, text: "once-more" });
+  wait(recipient);
+  const result = (await view(recipient)).conversation?.messages;
+  const follower = (await view(resumed)).conversation?.messages;
+  if (result?.length !== 4 || follower?.length !== 4)
+    throw new Error(
+      `Expected four messages per resumed log, got ${result?.length ?? "no parent"} and ${follower?.length ?? "no child"}.`,
+    );
+  if (result[0]?.attachments?.[0]?.id !== attachment.id)
+    throw new Error("Original attachment changed after resume.");
+  if (
+    result[2]?.text !== "continued-review" ||
+    result[2]?.from !== resumed.address ||
+    follower[0]?.from !== recipient.address ||
+    follower[2]?.from !== recipient.address
+  )
+    throw new Error(
+      "Native resumption lost the association between the original and current senders.",
+    );
+  await action({ kind: "end", target: resumed });
+  await action({ kind: "end", target: recipient });
+  if (
+    (await view(recipient)).terminals.find((t) => t.address === recipient.address)?.native
+      ?.resumeCount !== 1
+  )
+    throw new Error("An ended helper would be started without selection.");
+  NodeFS.writeFileSync(NodePath.join(root, "simulate-exit"), "test");
+  const failed = await action({ kind: "resume", target: recipient });
+  wait(failed);
+  const failure = await view(failed);
+  if (
+    failure.nativeExit?.code !== 17 ||
+    failure.output ||
+    failure.conversation?.messages?.length !== 4
+  )
+    throw new Error(
+      "Launch failure must preserve old messages and report the exit without exposing the terminal.",
+    );
+  const details = await observeCore(
+    socket,
+    { chat: true, includeFinished: true, target: failed, conversation: { screen: true } },
+    AbortSignal.timeout(8000),
+    config,
+    history,
+  );
+  if (!details.output?.text.includes("fixture account unavailable"))
+    throw new Error("Archived screen unavailable after a launch failure.");
+}
+
 try {
   hc("server", "start");
   try {
@@ -183,6 +388,12 @@ try {
     if ((await chat()).conversation?.messages?.[1]?.text !== "verified-42")
       throw new Error("A stopped chat lost its verified history.");
     await control({ kind: "end", target: parent });
+    if (platform !== "win32") {
+      await checkRecovery(list.coreId);
+      NodeProcess.stdout.write(
+        "Native history, attachment recovery, cold restart, family resume, no repeated prompts and another verified handoff passed (local fixtures).\n",
+      );
+    }
     NodeProcess.stdout.write(
       `Herdr Core ${list.version} passed observation, chat history, parent/child launch, verified reply, two-way delivery, keys and shutdown (local fixtures).\n`,
     );

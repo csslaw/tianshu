@@ -14,6 +14,7 @@ import {
   CornerDownRightIcon,
   FolderIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   SquarePenIcon,
   SquareTerminalIcon,
   WrenchIcon,
@@ -35,6 +36,7 @@ import { useAlmaGo } from "../workbenchMode";
 import { cn } from "../lib/utils";
 import type { TimelineEntry } from "../session-logic";
 import { TerminalOutput, useIssueText } from "./HerdrPage";
+import { UploadedMessageAttachments } from "../components/chat/UploadedMessageAttachments";
 import { useHerdr } from "./HerdrProvider";
 import { useStatusLabel } from "./HerdrSidebar";
 import { NativeBar, NativeInput, agentName } from "./NativeSession";
@@ -48,11 +50,12 @@ function textEntries(
   messages: readonly HerdrChatMessage[],
   rows: readonly HerdrTerminal[],
 ): TimelineEntry[] {
-  return messages.flatMap(({ role, text, time, offset, from }): TimelineEntry[] => {
+  return messages.flatMap(({ role, text, time, offset, from, attachments }): TimelineEntry[] => {
     if (role === "tool") return [];
     const id = String(offset);
     const sender = rows.find((row) => row.address === from)?.native;
     const createdAt = new Date(time).toISOString();
+    const content = [text, ...(attachments?.map((a) => "📎 " + a.name) ?? [])].join("\n");
     return [
       {
         kind: "message",
@@ -61,7 +64,7 @@ function textEntries(
         message: {
           id: MessageId.make(id),
           role,
-          text: from ? (sender ? agentName(sender.agent) : from) + " · " + text : text,
+          text: from ? (sender ? agentName(sender.agent) : from) + " · " + content : content,
           runId: null,
           streaming: false,
           createdAt,
@@ -83,6 +86,7 @@ function ChatRow({
 }) {
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const gt = useGT();
+  const connection = useHerdr();
   const { text, role, from } = message;
   const user = role === "user";
   const sender = rows.find((row) => row.address === from)?.native;
@@ -116,6 +120,14 @@ function ChatRow({
               <span aria-label={from}>{sender ? agentName(sender.agent) : from}</span>
             </div>
           ) : null}
+          {!!message.attachments?.length && connection && (
+            <div data-testid="native-sent-files" className="max-w-[88%]">
+              <UploadedMessageAttachments
+                environmentId={connection.environment.environmentId}
+                attachments={message.attachments}
+              />
+            </div>
+          )}
           <div
             dir="auto"
             className="max-w-[88%] px-3.5 py-2 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap"
@@ -261,7 +273,7 @@ function Timeline({
               <div className="m-auto max-w-sm py-4 text-center text-sm text-muted-foreground">
                 {gt("Use the terminal keys to answer the prompt.")}
               </div>
-            ) : count === 0 && !active ? (
+            ) : count === 0 && !active && !(row.status === "finished" && row.native?.origin) ? (
               <div className="m-auto max-w-sm py-4 text-center text-sm text-muted-foreground">
                 {row.status === "finished" || row.status === "done"
                   ? gt("No verified messages yet. Check the live screen.")
@@ -301,6 +313,10 @@ function Conversation({
   const [reading, setReading] = useState(false);
   const issue = useIssueText(state.actionIssue);
   const live = row.status !== "finished" && state.canControl;
+  const archived = !!row.native?.origin && row.status === "finished";
+  const count = row.native?.resumeCount ?? 0;
+  const failure = archived ? state.snapshot?.nativeExit : undefined;
+  const screenLabel = failure ? gt("Last screen") : gt("Live screen");
   const attention = row.status === "blocked" || row.status === "unknown" || row.status === "error";
   const key = state.target && sessionKey(state.target);
   const canRead =
@@ -318,14 +334,16 @@ function Conversation({
             <span className="px-1">/</span>
           </div>
           <h1 className="min-w-0 truncate text-ui-body font-medium">
-            {(key && state.titles.get(key)) || agentName(agent)}
+            {row.native?.caption || (key && state.titles.get(key)) || agentName(agent)}
           </h1>
         </div>
         <div className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground [-webkit-app-region:no-drag]">
           <span data-testid="native-status" data-state={row.status}>
             {row.status === "unknown" && state.output?.text.trim()
               ? labels.blocked
-              : labels[row.status]}
+              : count
+                ? gt("History")
+                : labels[row.status]}
           </span>
           {canRead ? (
             <Button
@@ -340,17 +358,19 @@ function Conversation({
               <BookOpenIcon />
             </Button>
           ) : null}
-          <Button
-            size="icon-sm"
-            variant="ghost-muted"
-            aria-label={gt("Live screen")}
-            title={gt("Live screen")}
-            data-testid="native-screen"
-            aria-pressed={state.screen}
-            onClick={() => state.showScreen(!state.screen)}
-          >
-            <SquareTerminalIcon />
-          </Button>
+          {(!archived || failure) && (
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={screenLabel}
+              title={screenLabel}
+              data-testid="native-screen"
+              aria-pressed={state.screen}
+              onClick={() => state.showScreen(!state.screen)}
+            >
+              <SquareTerminalIcon />
+            </Button>
+          )}
           {project ? (
             <Button
               size="icon-sm"
@@ -392,6 +412,43 @@ function Conversation({
           {issue}
         </div>
       ) : null}
+      {archived && state.canControl && (
+        <div
+          data-testid="native-history"
+          className="mx-auto flex w-full max-w-(--chat-content-max-width) shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border/60 px-5 py-4"
+        >
+          <div className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-muted-foreground">
+            {failure && (
+              <div role="status" data-testid="native-exit" className="mb-1 text-foreground">
+                {gt("{agent} exited with code {code}. Check the last screen for details.", {
+                  agent: agentName(failure.agent),
+                  code: failure.code,
+                })}
+              </div>
+            )}
+            {count
+              ? gt("Continue with the original context. Previous tasks will not be sent again.")
+              : gt("No verified session is available to resume.")}
+          </div>
+          {count > 0 && state.target && (
+            <Button
+              data-testid="native-resume"
+              size="sm"
+              disabled={!!state.pending}
+              onClick={() => {
+                if (state.target) void state.operate({ kind: "resume", target: state.target });
+              }}
+            >
+              <RotateCcwIcon />
+              {state.pending === "resume"
+                ? gt("Resuming…")
+                : count > 1
+                  ? gt("Resume {count} agents", { count })
+                  : gt("Resume conversation")}
+            </Button>
+          )}
+        </div>
+      )}
       {live ? (
         <div data-chat-composer-overlay="" className="max-h-[43svh] shrink-0 overflow-y-auto pt-1">
           <div className="chat-composer-lane">

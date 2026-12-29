@@ -91,7 +91,8 @@ export function NativeChatList() {
                 ? "blocked"
                 : row.status;
             const Icon = row.native.agent === "codex" ? OpenAI : ClaudeAI;
-            const title = state.titles.get(key) ?? label + " · " + row.address;
+            const title =
+              row.native.caption ?? state.titles.get(key) ?? label + " · " + row.address;
             return (
               <Tooltip key={key}>
                 <TooltipTrigger
@@ -124,7 +125,11 @@ export function NativeChatList() {
                             : "text-muted-foreground",
                         )}
                       >
-                        {status === "idle" || status === "done" ? "" : labels[status]}
+                        {row.native.archived
+                          ? gt("History")
+                          : status === "idle" || status === "done"
+                            ? ""
+                            : labels[status]}
                       </span>
                     </button>
                   }

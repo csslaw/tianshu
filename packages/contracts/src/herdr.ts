@@ -1,5 +1,14 @@
 import * as Schema from "effect/Schema";
 import { NonNegativeInt } from "./baseSchemas.ts";
+import {
+  ChatFileAttachment,
+  ChatImageAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "./chatAttachment.ts";
+
+const NativeFiles = Schema.Array(Schema.Union([ChatImageAttachment, ChatFileAttachment])).check(
+  Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+);
 
 // A short address can be reused by a different Core or a new terminal.
 export const HerdrTarget = Schema.Struct({
@@ -22,6 +31,7 @@ export const HerdrChatMessage = Schema.Struct({
   text: Schema.String,
   time: NonNegativeInt,
   from: Schema.optionalKey(HerdrTarget.fields.address),
+  attachments: Schema.optionalKey(NativeFiles),
 });
 export type HerdrChatMessage = typeof HerdrChatMessage.Type;
 
@@ -35,6 +45,7 @@ export type HerdrConversation = typeof HerdrConversation.Type;
 export const HerdrSnapshotInput = Schema.Struct({
   target: Schema.NullOr(HerdrTarget),
   includeFinished: Schema.Boolean,
+  chat: Schema.optionalKey(Schema.Boolean),
   conversation: Schema.optionalKey(HerdrConversationRequest),
 });
 export type HerdrSnapshotInput = typeof HerdrSnapshotInput.Type;
@@ -60,19 +71,21 @@ export const HerdrControlInput = Schema.Struct({
       target: HerdrTarget,
       from: Schema.NullOr(HerdrTarget),
       text: HerdrMessage,
+      attachments: Schema.optionalKey(NativeFiles),
     }),
     Schema.Struct({
       kind: Schema.Literal("delegate"),
       target: HerdrTarget,
       from: HerdrTarget,
       text: HerdrMessage,
+      attachments: Schema.optionalKey(NativeFiles),
     }),
     Schema.Struct({
       kind: Schema.Literal("key"),
       target: HerdrTarget,
       key: Schema.Literals(["up", "down", "left", "right", "enter", "esc", "tab"]),
     }),
-    Schema.Struct({ kind: Schema.Literals(["interrupt", "end"]), target: HerdrTarget }),
+    Schema.Struct({ kind: Schema.Literals(["interrupt", "end", "resume"]), target: HerdrTarget }),
   ]),
 });
 export type HerdrControlInput = typeof HerdrControlInput.Type;
@@ -86,6 +99,10 @@ export const HerdrTerminal = Schema.Struct({
     Schema.Struct({
       agent: HerdrAgent,
       parent: Schema.NullOr(HerdrTarget.fields.address),
+      origin: Schema.optionalKey(HerdrTarget),
+      archived: Schema.optionalKey(Schema.Boolean),
+      resumeCount: Schema.optionalKey(NonNegativeInt),
+      caption: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(160))),
     }),
   ),
   workspace: Schema.String,
@@ -103,6 +120,8 @@ export const HerdrSnapshot = Schema.Struct({
       workspace: Schema.String,
       chatProjectId: Schema.optionalKey(Schema.String),
       chatRootHash: Schema.optionalKey(Schema.Int),
+      persistent: Schema.optionalKey(Schema.Boolean),
+      files: Schema.optionalKey(Schema.Boolean),
       agents: Schema.Array(
         Schema.Struct({
           agent: HerdrAgent,
@@ -116,6 +135,7 @@ export const HerdrSnapshot = Schema.Struct({
   terminals: Schema.Array(HerdrTerminal),
   hiddenFinished: NonNegativeInt,
   conversation: Schema.optionalKey(HerdrConversation),
+  nativeExit: Schema.optionalKey(Schema.Struct({ agent: HerdrAgent, code: Schema.Int })),
   output: Schema.NullOr(
     Schema.Struct({
       text: Schema.String,
@@ -137,6 +157,8 @@ export class HerdrError extends Schema.TaggedError<HerdrError>()("HerdrError", {
     "unsupported",
     "uncertain",
     "held",
+    "history",
+    "attachment",
   ]),
 }) {}
 export const isHerdrError = Schema.is(HerdrError);

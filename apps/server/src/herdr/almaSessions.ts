@@ -1,4 +1,4 @@
-/* Generated from yetone/alma 9d6f6b4d6658734e93ef29c85745adc59ebc629b · electron/herdr/{claude-session,codex-session,transcript}.ts
+/* Generated from yetone/alma 9d6f6b4d6658734e93ef29c85745adc59ebc629b · electron/herdr/{claude-session,codex-session,transcript,restart}.ts
 MIT License
 
 Copyright (c) 2025-2026 yetone
@@ -120,6 +120,126 @@ export function parseLsofOpenRollouts(text: string): Map<string, string[]> {
       out.set(pid, [...(out.get(pid) ?? []), line.slice(1)]);
   }
   return out;
+}
+
+interface FlagTable {
+  /** Flags that take one value. */
+  value: string[];
+  /** Flags that take every value up to the next flag. */
+  variadic: string[];
+  /** Flags that take no value, so a word after one is the prompt. */
+  bool: string[];
+  /** Session flags, dropped: the restart picks the session itself. */
+  dropBool: string[];
+  dropValue: string[];
+  /** A subcommand that opens a session, dropped with its words (codex resume <id>). */
+  dropSub?: string[];
+}
+
+const FLAGS: Record<"codex", FlagTable> = {
+  codex: {
+    value: [
+      "-m",
+      "--model",
+      "-c",
+      "--config",
+      "-p",
+      "--profile",
+      "-s",
+      "--sandbox",
+      "-a",
+      "--ask-for-approval",
+      "-C",
+      "--cd",
+      "--local-provider",
+      "--add-dir",
+      "--enable",
+      "--disable",
+      "--env",
+      "--remote",
+      "--remote-auth-token-env",
+    ],
+    variadic: ["-i", "--image"],
+    bool: [
+      "--yolo",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "--full-auto",
+      "--search",
+      "--oss",
+      "--no-alt-screen",
+      "--no-daemon",
+      "--approve-for-me",
+      "--dangerously-bypass-hook-trust",
+      "--strict-config",
+      "--cloud",
+    ],
+    // --worktree makes another worktree, and `codex resume` refuses it.
+    dropBool: ["--last", "--all", "--include-non-interactive", "--worktree"],
+    dropValue: [],
+    dropSub: ["resume", "fork"],
+  },
+};
+
+function keptFlags(agent: "codex", argv: string[]): string[] {
+  const t = FLAGS[agent];
+  const names: string[] = [agent];
+  const self = argv.findIndex((a) => names.includes(a.split("/").pop() ?? ""));
+  const words = self >= 0 ? argv.slice(self + 1) : [];
+  const out: string[] = [];
+  const isFlag = (w: string) => w.startsWith("-") && w !== "-";
+  // A word that can be a flag's value though the flag isn't known to take
+  // one (or how many): never the subcommand that opens a session. `codex
+  // --no-daemon resume <id>` kept "resume" as --no-daemon's value, and the
+  // next start ran `codex --no-daemon resume resume <id>` (X: @Xiao_mig).
+  const value = (i: number) =>
+    i < words.length && !isFlag(words[i]!) && !t.dropSub?.includes(words[i]!);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (w === "--") break; // what follows is the prompt
+    if (!isFlag(w)) {
+      if (t.dropSub?.includes(w)) {
+        while (i + 1 < words.length && !isFlag(words[i + 1]!)) i++;
+      }
+      continue; // a prompt, or what's left of a dropped subcommand
+    }
+    const [name, inline] = w.includes("=") ? [w.slice(0, w.indexOf("=")), true] : [w, false];
+    if (name === "-r" || name === "--resume") {
+      // An optional session id after it.
+      if (!inline && i + 1 < words.length && !isFlag(words[i + 1]!)) i++;
+      continue;
+    }
+    if (t.dropBool.includes(name)) continue;
+    if (t.dropValue.includes(name)) {
+      if (!inline) i++;
+      continue;
+    }
+    out.push(w);
+    if (inline || t.bool.includes(name)) continue;
+    if (t.variadic.includes(name)) {
+      while (value(i + 1)) out.push(words[++i]!);
+    } else if (t.value.includes(name) || value(i + 1)) {
+      // A flag we don't know is taken to have a value when a word follows.
+      if (i + 1 < words.length) out.push(words[++i]!);
+    }
+  }
+  return out;
+}
+
+export function resumeArgs(agent: "codex" | "claude", flags: string[], session: string): string[] {
+  if (agent === "codex") {
+    // Codex brings back the chat's own folders, and refuses --add-dir on
+    // resume, so the chat would not open (openai/codex#69148).
+    const kept = keptFlags(agent, [agent, ...flags]);
+    return [
+      ...kept.filter(
+        (arg, i) =>
+          arg !== "--add-dir" && !arg.startsWith("--add-dir=") && kept[i - 1] !== "--add-dir",
+      ),
+      "resume",
+      session,
+    ];
+  }
+  return [...flags, "--resume", session];
 }
 
 const RE_CODEX_MEM_CITATION = /<oai-mem-citation>[\s\S]*?<\/oai-mem-citation>/g;
