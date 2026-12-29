@@ -199,6 +199,52 @@ describe("remote native client", () => {
     ).rejects.toMatchObject({ reason: "account" });
     expect(calls.some((c) => c.call === "talk" || c.call === "open")).toBe(false);
   });
+  it("merges a host transcript with its delivery across pages without collapsing real repeats", async () => {
+    const { options, id } = fixture();
+    const heard = {
+      event: "heard",
+      text: "same",
+      from: { kind: "user" },
+      turn: "one",
+      delivery: "first",
+      at: "2026-01-01T12:00:00.174Z",
+    };
+    const native = {
+      event: "heard",
+      text: "same",
+      message: { id: "host-message" },
+      at: "2026-01-01T12:00:00.000Z",
+    };
+    const entries = timeline([
+      native,
+      heard,
+      { ...heard, turn: "two", delivery: "second" },
+      { ...native, text: "terminal only", message: { id: "terminal-input" } },
+      { ...native, message: { id: "earlier" } },
+      { ...heard, turn: "three", delivery: "third", at: "2026-01-01T12:05:00.000Z" },
+    ]);
+    const client = worldClient({
+      ...options,
+      call: async (q, ...rest) => {
+        if (q.call !== "timeline") return options.call(q, ...rest);
+        const latest = fields(fields(q.request).from).from === "latest";
+        return {
+          kind: "page",
+          through: entries.length,
+          revision: entries.length,
+          ...(latest ? { older: { item: "item-1" } } : {}),
+          events: latest ? entries.slice(1) : entries.slice(0, 1),
+        };
+      },
+    });
+    expect(await client.history(id, "/", signal)).toMatchObject([
+      { id: "item-1", role: "user", text: "same" },
+      { id: "item-2", role: "user", text: "same" },
+      { id: "item-3", role: "user", text: "terminal only" },
+      { id: "item-4", role: "user", text: "same" },
+      { id: "item-5", role: "user", text: "same" },
+    ]);
+  });
   it("routes a single native decision and a typed answer to the original session, rechecking the grant", async () => {
     const { options, hub, id } = fixture();
     const prompt = Promise.withResolvers<string>();

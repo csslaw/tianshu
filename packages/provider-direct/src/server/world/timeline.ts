@@ -125,23 +125,35 @@ async function* pages(
 }
 
 export async function history(call: WorldCall, target: Timeline, signal: AbortSignal) {
-  const lines = new Map<string, HistoricalLine>();
+  const origins = new Map<string, "host" | "delivery" | undefined>();
   const groups: HistoricalLine[][] = [];
   for await (const p of pages(call, target, signal)) {
     const group: HistoricalLine[] = [];
     for (const entry of rows(p.events)) {
       const id = key(entry);
-      if (!id || lines.has(id)) continue;
+      if (!id || origins.has(id)) continue;
       const event = contents(entry);
       const at = string(event.at);
       const record = { id, ...(at ? { at } : {}) };
       let line: HistoricalLine | undefined;
+      let origin: "host" | "delivery" | undefined;
       if (
         event.event === "heard" &&
         (!event.from || fields(event.from).kind === "user") &&
         string(event.text)
       ) {
         line = { ...record, role: "user", text: String(event.text) };
+        const message = fields(event.message);
+        if (event.turn && event.delivery && fields(event.from).kind === "user") origin = "delivery";
+        if (
+          !event.turn &&
+          !event.delivery &&
+          !event.from &&
+          string(message.id) &&
+          !rows(message.images).length &&
+          !rows(message.attachments).length
+        )
+          origin = "host";
       }
       if (event.event === "finished") {
         const item = fromItem(fields(event.item), id, false);
@@ -149,13 +161,30 @@ export async function history(call: WorldCall, target: Timeline, signal: AbortSi
           line = { ...record, role: item.kind, text: item.text };
       }
       if (line) {
-        lines.set(id, line);
+        origins.set(id, origin);
         group.push(line);
       }
     }
     groups.push(group);
   }
-  return groups.reverse().flat();
+  // Claude's transcript can precede the same World delivery by a fraction of a second, even across pages.
+  return groups
+    .reverse()
+    .flat()
+    .filter((line, i, lines) => {
+      const next = lines[i + 1];
+      if (
+        origins.get(line.id) !== "host" ||
+        !next ||
+        origins.get(next.id) !== "delivery" ||
+        line.text !== next.text ||
+        !line.at ||
+        !next.at
+      )
+        return true;
+      const elapsed = Date.parse(next.at) - Date.parse(line.at);
+      return !(elapsed >= 0 && elapsed < 1000);
+    });
 }
 
 export class Cursor {
