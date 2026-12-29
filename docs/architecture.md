@@ -39,7 +39,9 @@
 
 **观察终端。** [Herdr 页](../apps/web/src/herdr/)经[共享命令](../packages/client-runtime/src/state/herdr.ts)请求 [herdr.snapshot](../packages/contracts/src/herdr.ts)。目标环境检查 `terminal:read` 后，由[服务](../apps/server/src/herdr/)连接同一台机器上的 Core。先列出本地终端，选中后才读最近输出。每次读取都核对 Core 标识、地址与创建时间，防止旧地址被复用。视图隐藏或离开时停止刷新。
 
-**Alma Go 原生聊天。** 试用构建和宿主同时开启后，[普通新建入口](../apps/web/src/herdr/NativeDraft.tsx)只接管指定本地项目的全新单模型草稿。已经输入内容的原有草稿、工作树、远端调度和其他项目沿用原链路。选择「更多模型与工具」会把尚未发送的文字交给原输入框。已有线程不变更身份。原生会话独立列在聊天侧栏，URL 用目标环境、Core 实例、地址和创建时间区分。首条只在当前页面等到新 CLI 空闲才提交，碰到确认提示或离开后留作草稿。
+**Alma Go 原生聊天。** 构建和宿主同时开启后，[普通新建入口](../apps/web/src/herdr/NativeDraft.tsx)只接管支持的本地项目的全新单模型草稿。已有内容的原草稿、工作树、远端调度和未开启的项目沿用原链路。选择「更多模型与工具」会把尚未发送的文字交给原输入框。已有线程不变更身份。原生会话独立列在聊天侧栏，URL 用目标环境、项目、Core 实例、地址和创建时间区分。首条只在当前页面等到新 CLI 空闲才提交，碰到确认提示或离开后留作草稿。
+
+[桌面宿主](../apps/server/src/herdr/desktopCore.ts)可在 macOS 上单独管理一个 Core。只有私有配置明确启用才会启动，随桌面服务关闭。每次请求由服务端按项目 ID 读取现有项目目录，拒绝已删除和已归档的项目。项目读取和操作还分别检查 `orchestration:read` 和 `orchestration:operate`。发出操作时核对当前实例为该目录生成的绑定，防止切换或替换目录后把消息发错。应用重启后重新取得绑定，持久索引仍按项目独立保存。外部指定套接字的单项目方式继续可用。
 
 [原生对话](../apps/web/src/herdr/NativeConversation.tsx)请求同一个快照，由[服务端](../apps/server/src/herdr/nativeChat.ts)根据受管进程和固定工作目录定位记录。返回用户与助手文字、工具名，按文件字节分页。没有新内容时只回版本。正文留在 CLI。只有用户打开实时画面或 CLI 需要处理时才请求屏幕。
 

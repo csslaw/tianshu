@@ -86,6 +86,30 @@ T3_REQUIRE_ALMA_GO=1 T3_REQUIRE_ALMA_READER=1 node scripts/smoke-desktop-app.ts 
 - 运行 `vp test run apps/server/src/herdr apps/server/src/auth/RpcAuthorization.test.ts`。在 Herdr 页用独立测试会话确认切换终端不串内容，隐藏页面停止刷新，断线清空，恢复后旧地址不会指向新进程。再验证已结束的终端、目标机器无权限、未启用 Core 时的行为。
 - 不兼容时恢复原先可用的 Core 与配置。天枢常规会话独立工作，无需迁移或回写。测试用目录和终端输出不进入构建产物。
 
+### macOS 桌面按项目启用原生聊天
+
+先构建 Go 阅读器。打包时设置 `VITE_TIANSHU_HERDR_CHAT=1`，可同时设置 `VITE_TIANSHU_ALMA_GO_TRIAL=1` 作为首次布局。升级保留已有的布局选择，已有线程和待发送的旧草稿使用原通道。先用隔离数据核对两个项目的启动、切换、重开和附件，再在应用停止后备份旧包与资料。
+
+在目标天枢数据目录的 `userdata/herdr/` 下准备 `desktop.json`。目录、文件只能由当前用户读写，分别使用 `0700` 和 `0600`，使用真实路径。示例中的路径、唯一归属标记及模型都需要按本机实际情况填写，至少开启一种 CLI，不要写入凭据。
+
+```json
+{
+  "version": 1,
+  "owner": "replace-with-unique-id",
+  "core": "/path/to/hc",
+  "codex": {
+    "program": "/path/to/codex",
+    "sessions": "/path/to/codex-home",
+    "model": "local-model"
+  },
+  "claude": { "program": "/path/to/claude", "sessions": "/path/to/claude-home", "model": "haiku" }
+}
+```
+
+宿主提供 `HC_SOCKET` 时优先采用下方单项目方式。否则桌面服务按私有配置启动专用 Core，使用独立的套接字、索引与状态。两种 CLI 仍使用本机账号和工具权限。不会扫描项目树，只有查看或操作当前项目时才核对目录。新建聊天右侧可切换项目。历史和附件在对应项目内打开。不要从客户端传入目录或 CLI 命令。
+
+停用时先结束运行中的工作并退出应用。保留目录及原生记录，把 `desktop.json` 移到独立安全位置再重启，或切回旧包。可在界面切回原布局，也可在新聊天中选「更多模型与工具」。两者都不删除数据。
+
 ### 启用独立原生会话
 
 仅在独立实例中启用。为每个试用实例新建私有目录、工作区和 Core，分别隔离 Core 的状态目录和天枢的用户数据。同一实例重启要复用这些目录及其归属标签。Core 使用本机受保护的 CLI 入口及其账号。原生执行可能消耗额度，CLI 可能保留会话、信任和配置记录。工作目录不限制本机账号的全部访问能力。勿在测试中导入实际资料、凭据或生产数据库。
@@ -99,7 +123,7 @@ T3_REQUIRE_ALMA_GO=1 T3_REQUIRE_ALMA_READER=1 node scripts/smoke-desktop-app.ts 
 | 启动器变量加 `_MODEL`、`_ROUTED_MODEL`                        | 可选。传给 CLI 的模型名和宿主已知的实际路由显示名。后者不参与选模。                                                                                                                                                                |
 | 启动器变量加 `_HOME`                                          | 普通聊天和自动回传需要。允许按本机 PID 定位记录。Claude Code 读取该目录的会话登记和项目记录。Codex 通过 macOS 的 `/usr/sbin/lsof` 仅查询该进程打开的文件，排除审批等辅助记录后须能唯一确定同目录的交互会话。未配置时仍可手工回传。 |
 
-仅试用构建设置 `VITE_TIANSHU_ALMA_GO_TRIAL=1`，新资料目录初次进入 Alma Go。保留已有布局选择。在独立测试 Core 上配置两个本地样例入口，给上述打包启动检查加 `T3_REQUIRE_HERDR_TRIAL=1`，校验首选布局和两个入口，不启动模型。
+独立试用可设置 `VITE_TIANSHU_ALMA_GO_TRIAL=1`，没有布局选择时初次进入 Alma Go。保留已有布局选择。在独立测试 Core 上配置两个本地样例入口，给上述打包启动检查加 `T3_REQUIRE_HERDR_TRIAL=1`，校验首选布局和两个入口，不启动模型。
 
 普通聊天额外设置构建变量 `VITE_TIANSHU_HERDR_CHAT=1`。给服务进程指定项目和两个 CLI 的记录目录。在上述桌面示例测试中项目 ID 为 `launch-check-project`，加入 `T3_REQUIRE_HERDR_CHAT=1` 检查从聊天侧栏新建、选择双方、转交未发草稿和重开旧会话。关闭普通聊天只需移除服务端的项目绑定并重启，原有工作台继续可用。
 

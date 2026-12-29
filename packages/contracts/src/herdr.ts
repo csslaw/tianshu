@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { NonNegativeInt } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId } from "./baseSchemas.ts";
 import {
   ChatFileAttachment,
   ChatImageAttachment,
@@ -43,6 +43,7 @@ const HerdrConversation = Schema.Struct({
 export type HerdrConversation = typeof HerdrConversation.Type;
 
 export const HerdrSnapshotInput = Schema.Struct({
+  projectId: Schema.optionalKey(ProjectId),
   target: Schema.NullOr(HerdrTarget),
   includeFinished: Schema.Boolean,
   chat: Schema.optionalKey(Schema.Boolean),
@@ -58,7 +59,10 @@ export const HerdrMessage = Schema.String.check(
   Schema.isPattern(/^[^\x00-\x09\x0b-\x1f\x7f-\x9f]*$/u),
 );
 
+const ProjectBinding = Schema.String.check(Schema.isPattern(/^[0-9a-f-]{36}$/));
+
 export const HerdrControlInput = Schema.Struct({
+  project: Schema.optionalKey(Schema.Struct({ id: ProjectId, binding: ProjectBinding })),
   coreId: HerdrTarget.fields.coreId,
   action: Schema.Union([
     Schema.Struct({
@@ -120,6 +124,7 @@ export const HerdrSnapshot = Schema.Struct({
       workspace: Schema.String,
       chatProjectId: Schema.optionalKey(Schema.String),
       chatRootHash: Schema.optionalKey(Schema.Int),
+      projectBinding: Schema.optionalKey(ProjectBinding),
       persistent: Schema.optionalKey(Schema.Boolean),
       files: Schema.optionalKey(Schema.Boolean),
       agents: Schema.Array(

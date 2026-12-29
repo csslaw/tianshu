@@ -1,10 +1,16 @@
 import { useGT } from "gt-react";
 import * as Hash from "effect/Hash";
 import { useState } from "react";
-import { CornerDownRightIcon, ChevronRightIcon, SquarePenIcon } from "lucide-react";
+import {
+  CornerDownRightIcon,
+  ChevronRightIcon,
+  ChevronDownIcon,
+  SquarePenIcon,
+} from "lucide-react";
 import { ClaudeAI, OpenAI } from "../components/Icons";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { Button } from "../components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { useSidebar } from "../components/ui/sidebar";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProjects } from "../state/entities";
@@ -24,18 +30,18 @@ export function useChatProject() {
       item.id === state?.snapshot?.launch?.chatProjectId &&
       Hash.string(item.workspaceRoot) === state.snapshot?.launch?.chatRootHash,
   );
-  const create = () =>
-    project &&
+  const create = (destination = project) =>
+    destination &&
     start(
-      { environmentId: project.environmentId, projectId: project.id },
+      { environmentId: destination.environmentId, projectId: destination.id },
       { forceNew: true, envMode: "local" },
     );
-  return { project, create };
+  return { project, create, projects };
 }
 
 export function NativeChatList() {
   const state = useHerdr();
-  const { project, create } = useChatProject();
+  const { project, create, projects } = useChatProject();
   const gt = useGT();
   const labels = useStatusLabel();
   const { isMobile, setOpenMobile } = useSidebar();
@@ -47,6 +53,11 @@ export function NativeChatList() {
     if (isMobile) setOpenMobile(false);
   };
   const rows = groupChats(snapshot.terminals);
+  const choices = snapshot.launch.projectBinding
+    ? projects.filter(
+        (item) => item.environmentId === project.environmentId && item.archivedAt == null,
+      )
+    : [];
   return (
     <section
       data-testid="native-chat-list"
@@ -67,6 +78,38 @@ export function NativeChatList() {
           {gt("New chat")}
           <span className="truncate text-2xs font-normal">{project.title}</span>
         </button>
+        {choices.length > 1 ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt("Choose a project")}
+                  title={gt("Choose a project")}
+                  data-testid="native-project-picker"
+                />
+              }
+            >
+              <ChevronDownIcon />
+            </MenuTrigger>
+            <MenuPopup align="start">
+              {choices.map((item) => (
+                <MenuItem
+                  key={item.id}
+                  data-testid={"native-project-" + item.id}
+                  onClick={() => {
+                    close();
+                    void create(item);
+                  }}
+                  title={item.workspaceRoot}
+                >
+                  <span className="max-w-64 truncate">{item.title}</span>
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        ) : null}
         {rows.length > 0 ? (
           <Button
             size="icon-xs"

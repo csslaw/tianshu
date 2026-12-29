@@ -9,6 +9,7 @@ export interface NativeLaunch {
   readonly owner: string;
   readonly archive?: NativeArchive;
   readonly chatProjectId?: string;
+  readonly project?: { readonly binding: string; readonly root: string };
   readonly cwd: string;
   readonly agents: ReadonlyArray<{
     readonly agent: HerdrAgent;
@@ -70,8 +71,12 @@ export function launchChoices(config: NativeLaunch): NonNullable<HerdrSnapshot["
   return {
     workspace: NodePath.basename(config.cwd),
     // This detects a moved project in the UI. Only config.cwd determines where the CLI runs.
+    ...(config.project ? { projectBinding: config.project.binding } : {}),
     ...(config.chatProjectId
-      ? { chatProjectId: config.chatProjectId, chatRootHash: Hash.string(config.cwd) }
+      ? {
+          chatProjectId: config.chatProjectId,
+          chatRootHash: Hash.string(config.project?.root ?? config.cwd),
+        }
       : {}),
     ...(config.archive ? { persistent: true, files: !!config.archive.attachmentsDir } : {}),
     agents: config.agents.map(({ agent, argv, model, routedModel, sessionHome }) => ({

@@ -6,11 +6,13 @@ import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
+  ProjectId,
   type ChatFileAttachment,
   type ChatImageAttachment,
 } from "@t3tools/contracts";
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
-import { nativeLaunch } from "./native.ts";
+import { nativeLaunch, launchChoices } from "./native.ts";
+import { DesktopProjects, startDesktopCore } from "./desktopCore.ts";
 import { NativeChatIndex } from "./nativeChat.ts";
 import { prepareNativeFiles } from "./nativeFiles.ts";
 
@@ -321,4 +323,67 @@ it("restores a message with an embedded image larger than a history page at its 
     attachments: [{ name: item.name }],
   });
   expect(page?.before).toBeNull();
+});
+
+it("rechecks the project, its directory and the selected desktop instance on each operation", async () => {
+  await using test = await setup();
+  const project = {
+    projectId: ProjectId.make("one"),
+    workspaceRoot: test.cwd,
+    archivedAt: null,
+    deletedAt: null,
+  };
+  const env = {
+    HC_SOCKET: NodePath.join(test.root, "core.sock"),
+    TIANSHU_HERDR_OWNER: "fixture",
+    TIANSHU_HERDR_HISTORY_DIR: test.history,
+    TIANSHU_HERDR_CLAUDE: "/opt/claude",
+    TIANSHU_HERDR_CLAUDE_HOME: test.home,
+  };
+  const host = () => new DesktopProjects(env, test.attachmentsDir, test.home);
+  const live = host();
+  const first = await live.resolve(project);
+  const lease = launchChoices(first).projectBinding!;
+  const id = NodeCrypto.randomUUID();
+  first.archive!.started(id, "claude", target, null);
+  expect(await live.resolve(project, lease)).toBe(first);
+  const second = { ...project, projectId: ProjectId.make("two") };
+  expect((await live.resolve(second)).archive!.find(target)).toBeUndefined();
+  await expect(live.resolve(second, lease)).rejects.toMatchObject({ reason: "unavailable" });
+  for (const invalid of [
+    { archivedAt: "archived" },
+    { deletedAt: "deleted" },
+    { workspaceRoot: test.home },
+    { workspaceRoot: test.root },
+    { workspaceRoot: "." },
+  ]) {
+    await expect(live.resolve({ ...project, ...invalid }, lease)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+  }
+  const after = host();
+  await expect(after.resolve(project, lease)).rejects.toMatchObject({ reason: "unavailable" });
+  expect((await after.resolve(project)).archive!.find(target)?.id).toBe(id);
+  await NodeFSP.rename(test.cwd, test.cwd + "-old");
+  await NodeFSP.mkdir(test.cwd);
+  await expect(live.resolve(project, lease)).rejects.toMatchObject({ reason: "unavailable" });
+  expect((await live.resolve(project)).archive!.find(target)).toBeUndefined();
+});
+
+it("leaves unconfigured desktop installs alone and rejects shared or linked host settings", async () => {
+  await using test = await setup();
+  const { uid } = await NodeFSP.stat(test.root);
+  const run = () => startDesktopCore(test.root, test.attachmentsDir, test.home, uid, "fixture");
+  await expect(run()).resolves.toBeUndefined();
+  const root = NodePath.join(test.root, "herdr");
+  const file = NodePath.join(root, "desktop.json");
+  await NodeFSP.mkdir(root, { mode: 0o700 });
+  await NodeFSP.writeFile(file, "{}", { mode: 0o600 });
+  await NodeFSP.chmod(file, 0o644);
+  await expect(run()).rejects.toMatchObject({ reason: "unavailable" });
+  const source = NodePath.join(test.root, "external");
+  await NodeFSP.rename(file, source);
+  await NodeFSP.chmod(source, 0o600);
+  await NodeFSP.symlink(source, file);
+  await expect(run()).rejects.toMatchObject({ reason: "unavailable" });
 });

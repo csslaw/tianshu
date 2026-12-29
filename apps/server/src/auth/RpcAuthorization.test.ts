@@ -201,6 +201,25 @@ it.effect("requires terminal access before asking Herdr for the terminal list or
       yield* observer[WS_METHODS.herdrSnapshot](input);
     }
     expect(handled).toEqual(["list", "t2"]);
+    const project = {
+      projectId: ProjectId.make("web"),
+      target: null,
+      chat: true,
+      includeFinished: false,
+    };
+    expect(yield* observer[WS_METHODS.herdrSnapshot](project).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    const member = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handler,
+          RpcAuthorization.layer([AuthTerminalReadScope, AuthOrchestrationReadScope]),
+        ),
+      ),
+    );
+    yield* member[WS_METHODS.herdrSnapshot](project);
+    expect(handled).toEqual(["list", "t2", "list"]);
   }).pipe(Effect.scoped),
 );
 
@@ -281,6 +300,15 @@ it.effect("rejects Herdr mutations before they reach the local Core on read-only
       requiredPermission: AuthTerminalOperateScope,
     });
     expect(yield* withFiles[WS_METHODS.herdrControl](input)).toEqual(target);
+    const scoped = {
+      coreId: "fixture",
+      project: { id: ProjectId.make("web"), binding: "018c28e2-7d35-7aa9-b109-28b98eb54a61" },
+      action: { kind: "start", agent: "codex", parent: null },
+    } as const;
+    expect(yield* operator[WS_METHODS.herdrControl](scoped).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* withFiles[WS_METHODS.herdrControl](scoped)).toEqual(target);
   }).pipe(Effect.scoped),
 );
 

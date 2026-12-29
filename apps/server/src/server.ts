@@ -1008,7 +1008,7 @@ const layerMakeRoutes = Layer.mergeAll(
       DynamicWorkflows.layer,
       Swarms.layer,
       VibeLearning.layer,
-      Herdr.layer,
+      Herdr.layer.pipe(Layer.provide(ProjectStore.layer)),
     ),
   ),
   // Each thread's plan: shown in the side panel, read and written by agents over /mcp.

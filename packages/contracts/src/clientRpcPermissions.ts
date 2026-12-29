@@ -15,7 +15,7 @@ import {
 } from "./auth.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
-import { HerdrControlInput } from "./herdr.ts";
+import { HerdrControlInput, HerdrSnapshotInput } from "./herdr.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
@@ -117,15 +117,25 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeHerdr = Schema.decodeUnknownSync(HerdrControlInput);
+const decodeHerdrRead = Schema.decodeUnknownSync(HerdrSnapshotInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (
+    method === WS_METHODS.herdrSnapshot &&
+    input !== undefined &&
+    decodeHerdrRead(input).projectId
+  )
+    return [AuthTerminalReadScope, AuthOrchestrationReadScope];
   if (method === WS_METHODS.herdrControl && input !== undefined) {
-    const { action } = decodeHerdr(input);
-    if ((action.kind === "send" || action.kind === "delegate") && action.attachments?.length)
+    const { action, project } = decodeHerdr(input);
+    if (
+      project ||
+      ((action.kind === "send" || action.kind === "delegate") && action.attachments?.length)
+    )
       return [AuthTerminalOperateScope, AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {

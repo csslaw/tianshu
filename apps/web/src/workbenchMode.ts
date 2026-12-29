@@ -14,6 +14,23 @@ export const useAlmaLayout = () => useWorkbenchLayout() !== "classic";
 export const useAlmaGo = () => useWorkbenchLayout() === "go";
 
 export type WorkbenchMode = "custom" | "full" | "focus";
+export function restoreWorkbenchPreferences(stored: unknown, defaultGo: boolean) {
+  const state = stored as {
+    mode?: unknown;
+    resumeMode?: unknown;
+    almaGo?: unknown;
+    alma?: unknown;
+    preferAlmaReader?: unknown;
+  } | null;
+  return {
+    almaGo: typeof state?.almaGo === "boolean" ? state.almaGo : defaultGo,
+    alma: state?.alma !== false,
+    preferAlmaReader: state?.preferAlmaReader === true,
+    mode: state?.mode === "full" || state?.mode === "focus" ? state.mode : "custom",
+    resumeMode: state?.resumeMode === "full" ? "full" : "custom",
+  } as const;
+}
+
 export const useWorkbenchMode = create<{
   mode: WorkbenchMode;
   alma: boolean;
@@ -47,20 +64,10 @@ export const useWorkbenchMode = create<{
         almaGo,
         preferAlmaReader,
       }),
-      merge: (stored, current) => {
-        const mode = (stored as { mode?: unknown } | null)?.mode;
-        const resumeMode = (stored as { resumeMode?: unknown } | null)?.resumeMode;
-        return {
-          ...current,
-          almaGo:
-            stored == null ? current.almaGo : (stored as { almaGo?: unknown }).almaGo === true,
-          alma: (stored as { alma?: unknown } | null)?.alma !== false,
-          preferAlmaReader:
-            (stored as { preferAlmaReader?: unknown } | null)?.preferAlmaReader === true,
-          mode: mode === "full" || mode === "focus" ? mode : "custom",
-          resumeMode: resumeMode === "full" ? "full" : "custom",
-        };
-      },
+      merge: (stored, current) => ({
+        ...current,
+        ...restoreWorkbenchPreferences(stored, current.almaGo),
+      }),
     },
   ),
 );

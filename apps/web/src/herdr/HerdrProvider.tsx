@@ -6,6 +6,8 @@ import {
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  ProjectId,
   isHerdrError,
   type HerdrControlInput,
   type HerdrConversation,
@@ -17,7 +19,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter, useSearch } from "@tanstack/react-router";
 import {
   asTarget,
   chatTitle,
@@ -43,6 +45,7 @@ import {
 } from "../components/chat/uploadAttachmentFile";
 import { NativeDrafts } from "./nativeDrafts";
 import { useAlmaGo } from "../workbenchMode";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
 
 const command = createHerdrSnapshotCommand(connectionAtomRuntime);
 const control = createHerdrControlCommand(connectionAtomRuntime);
@@ -51,6 +54,7 @@ type Action = HerdrControlInput["action"];
 
 type Issue = HerdrError["reason"] | "permission" | "disconnected";
 interface Observation {
+  projectId: ProjectId | undefined;
   snapshot: HerdrSnapshot | null;
   target: HerdrTarget | null;
   issue: Issue | null;
@@ -108,6 +112,7 @@ async function applyAction(
   coreId: string,
   action: Action,
   files: readonly PickedFile[],
+  project: HerdrControlInput["project"],
 ): Promise<HerdrTarget | Issue> {
   const uploaded: Awaited<ReturnType<typeof uploadAttachmentFile>>[] = [];
   try {
@@ -126,7 +131,7 @@ async function applyAction(
     const reply = await runAtomCommand(
       appAtomRegistry,
       control,
-      { environmentId, input: { coreId, action } },
+      { environmentId, input: { coreId, action, ...(project ? { project } : {}) } },
       { reportDefect: false, reportFailure: false },
     );
     if (reply._tag === "Success") return reply.value;
@@ -144,6 +149,16 @@ function ConnectedHerdr({ children, chat }: { children: ReactNode; chat: boolean
   const primary = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const [chosen, changeEnvironment] = useState<EnvironmentId | null>(null);
+  const { activeDraftThread, activeThread, defaultProjectRef } = useHandleNewThread();
+  const onRoute = useSearch({ strict: false, select: (params) => params.nativeProject });
+  const active = activeDraftThread ?? activeThread ?? defaultProjectRef;
+  const projectId = !chat
+    ? undefined
+    : machine && onRoute
+      ? ProjectId.make(onRoute)
+      : active?.environmentId === (machine ?? primary)
+        ? active.projectId
+        : undefined;
   const environment = chat
     ? environments.find((item) => item.environmentId === (machine ?? primary))
     : (environments.find((item) => item.environmentId === (chosen ?? primary)) ?? environments[0]);
@@ -151,6 +166,7 @@ function ConnectedHerdr({ children, chat }: { children: ReactNode; chat: boolean
   return (
     <Observer
       key={environment.environmentId}
+      projectId={projectId}
       environment={environment}
       chat={chat}
       environments={environments}
@@ -162,6 +178,7 @@ function ConnectedHerdr({ children, chat }: { children: ReactNode; chat: boolean
 }
 
 interface ObserverProps {
+  projectId: ProjectId | undefined;
   chat: boolean;
   environment: EnvironmentPresentation;
   environments: EnvironmentPresentation[];
@@ -170,7 +187,10 @@ interface ObserverProps {
 }
 
 function Observer(props: ObserverProps) {
-  const permitted = useAtomValue(command.permissionAtom(props.environment.environmentId));
+  const read = useEnvironmentScope(props.environment.environmentId, AuthOrchestrationReadScope);
+  const permitted =
+    useAtomValue(command.permissionAtom(props.environment.environmentId)) &&
+    (!props.projectId || read);
   return (
     <ObservationSession key={permitted ? "allowed" : "denied"} permitted={permitted} {...props} />
   );
@@ -188,18 +208,21 @@ function viewRequest(
   session: string | undefined,
   screen: boolean,
   options: HerdrSnapshotInput,
+  projectId: ProjectId | undefined,
 ): HerdrSnapshotInput {
   if (!chat) return options;
   const target = sessionTarget(session);
   return {
     target,
     chat: true,
+    ...(projectId ? { projectId } : {}),
     includeFinished: true,
     ...(target ? { conversation: { screen } } : {}),
   };
 }
 
 function ObservationSession({
+  projectId,
   chat,
   environment,
   environments,
@@ -230,7 +253,7 @@ function ObservationSession({
     });
   const [screenFor, setScreenFor] = useState<string | null>(null);
   const screen = !!session && session === screenFor;
-  const input = viewRequest(chat, session, screen, options);
+  const input = viewRequest(chat, session, screen, options, projectId);
   const navigate = useNavigate();
   const router = useRouter();
   const [drafts] = useState(() => new NativeDrafts());
@@ -241,9 +264,11 @@ function ObservationSession({
     void navigate({
       to: "/chat/$machine/$session",
       params: { machine: environmentId, session: sessionKey(to) },
+      search: projectId ? { nativeProject: projectId } : {},
     });
   };
-  const [result, setResult] = useState<Observation | null>(null);
+  const [latest, setResult] = useState<Observation | null>(null);
+  const result = latest?.projectId === projectId ? latest : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving a new conversation must revoke its unsent first-turn intent, even when coming back via browser history.
   useEffect(() => {
     const targetOnRoute = chat ? sessionTarget(session) : null;
@@ -262,7 +287,7 @@ function ObservationSession({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one in-flight observation per visible Herdr view, cancelled on target, connection or permission change.
   useEffect(() => {
     if (!permitted || (chat && !go)) return;
-    const request = viewRequest(chat, session, screen, options);
+    const request = viewRequest(chat, session, screen, options, projectId);
     const { target } = request;
     let timer: number | undefined;
     let current: AbortController | undefined;
@@ -296,6 +321,7 @@ function ObservationSession({
           );
         }
         setResult({
+          projectId,
           snapshot: page ? { ...reply.value, conversation: page } : reply.value,
           issue: null,
           target,
@@ -304,6 +330,7 @@ function ObservationSession({
         if (target) drafts.delete(draftKey(environmentId, target, "opening"));
         const error = squashAtomCommandFailure(reply);
         setResult({
+          projectId,
           snapshot: null,
           target,
           issue: isHerdrError(error) ? error.reason : "disconnected",
@@ -334,7 +361,7 @@ function ObservationSession({
       stop();
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [drafts, environmentId, permitted, chat, go, session, screen, options]);
+  }, [drafts, environmentId, permitted, chat, go, session, screen, options, projectId]);
 
   const { target, includeFinished } = input;
   const matched =
@@ -350,7 +377,12 @@ function ObservationSession({
   const pending = operations.get(chat && actual ? sessionKey(actual) : slot) ?? null;
   const canAttach = canUpload && !!snapshot?.launch?.files;
   const canControl =
-    go && operator && !!snapshot?.launch && (!chat || !!snapshot.launch.chatProjectId);
+    go &&
+    operator &&
+    !!snapshot?.launch &&
+    (!chat || !!snapshot.launch.chatProjectId) &&
+    (!snapshot.launch.projectBinding ||
+      (canUpload && !!projectId && snapshot.launch.chatProjectId === projectId));
   const earlier = async (before: number) => {
     if (!chat || !target || !selected?.native || !permitted) return undefined;
     const reply = await runAtomCommand(
@@ -383,7 +415,14 @@ function ObservationSession({
     for (const key of locks) inFlight.current.set(key, action.kind);
     setOperations(new Map(inFlight.current));
     setActionIssue(null);
-    const result = await applyAction(environmentId, snapshot.coreId, action, picked);
+    const binding = snapshot.launch?.projectBinding;
+    const result = await applyAction(
+      environmentId,
+      snapshot.coreId,
+      action,
+      picked,
+      binding && projectId ? { id: projectId, binding } : undefined,
+    );
     for (const key of locks) inFlight.current.delete(key);
     setOperations(new Map(inFlight.current));
     if (filesKey && picked.length && (typeof result !== "string" || result === "held"))
