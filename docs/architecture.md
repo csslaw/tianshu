@@ -8,7 +8,7 @@
 智能体 → MCP 工具 → 工具权限与调用身份 ──────────────────────┘
                                               ├→ 会话命令 → 事件事务 → 执行队列 → 驱动 → 原生工具
                                               ├→ 领域服务 → 各自的持久化与订阅
-                                              └→ Herdr 只读服务 → 本机 Core 的套接字
+                                              └→ Herdr 服务 → 本机 Core → 独立原生终端
 ```
 
 图中箭头表示调用。编译时客户端和服务端共同依赖 contracts。MCP 有独立的身份与工具权限检查，只有开放给工具的操作才走这个入口。随行客户端另有[连接服务](../tianshu-pocket/README.md)，需要单独核对支持范围。
@@ -39,7 +39,11 @@
 
 **观察终端。** [Herdr 页](../apps/web/src/herdr/)经[共享命令](../packages/client-runtime/src/state/herdr.ts)请求 [herdr.snapshot](../packages/contracts/src/herdr.ts)。目标环境检查 `terminal:read` 后，由[服务](../apps/server/src/herdr/)连接同一台机器上的 Core。先列出本地终端，选中后才读最近输出。每次读取都核对 Core 标识、地址与创建时间，防止旧地址被复用。视图隐藏或离开时停止刷新。
 
-Herdr 拥有进程和终端历史。观察结果只在页面内显示，服务不把它写进会话、运行事件、笔记或知识库。工作区名只用于筛选，授权范围是整台目标环境，不能用同名目录区分访问权。这里不开放 MCP 工具，协作室、编排和蜂群继续走原生执行链。
+**原生协作。** 在 [Alma Go 的 Herdr 页](../apps/web/src/herdr/NativeSession.tsx)，`herdr.control` 另查 `terminal:operate` 和[宿主启动配置](../apps/server/src/herdr/native.ts)。[适配器](../apps/server/src/herdr/core.ts)把启动、发送、按键、中断和结束交给独立 Core。Core 持有终端和父子关系，Claude Code 和 Codex 自己执行、处理权限和保存记录。这个入口不经过 T3 的 provider 或 ACP。每次操作重新核对实例、创建时间、标签、程序参数和目录。客户端只选代理、终端和有限动作。禁止结束仍有活动子终端的父会话。
+
+派工和回传均使用 Core 的 `caller`，只能在直接父子之间传递。默认由用户审阅再发送。单次勾选自动回传时，服务等待子轮结束，通过[上游解析函数](../apps/server/src/herdr/almaSessions.ts)定位当前进程记录。[回传核对](../apps/server/src/herdr/nativeReply.ts)只采用派工后精确匹配的最终文字，再查双方轮次和进程。超时、拦截、换轮或记录缺失时不猜测、不自动重发。原生 CLI 的权限提示交给用户。
+
+工作区名只用于筛选，终端读取授权覆盖整台目标环境。Herdr 的终端文本不写入普通会话、执行事件、笔记或知识库。这里不开放 MCP 工具。原有协作室、蜂群、计划及工作流继续使用原有服务，历史会话、检查点和撤回逻辑不变。切回原布局只隐藏控制入口，关闭执行能力要撤下宿主配置，见[运行说明](operations/upstream.md#验证-herdr-core-升级)。
 
 **保存每日笔记。** [页面](../apps/web/src/routes/_chat.daily-notes.tsx)进入编辑器。选区、键盘和拖放只改变本地编辑状态。[受版本控制的 Lody 代码](../apps/web/src/dailyNotes/lody/)给出编辑意图、光标位置和放置目标，控制器提供天枢的 DOM 几何、输入法接口和会话引用。Lody 代码不读服务器、业务凭据或项目目录。
 

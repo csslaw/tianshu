@@ -4,18 +4,23 @@ import * as NodePath from "node:path";
 import {
   HerdrError,
   isHerdrError,
+  type HerdrControlInput,
+  type HerdrTarget,
   type HerdrSnapshot,
   type HerdrSnapshotInput,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { observeCore } from "./core.ts";
+import { controlCore, observeCore } from "./core.ts";
+import { nativeLaunch } from "./native.ts";
 
 export class Herdr extends Context.Service<
   Herdr,
   {
+    readonly control: (input: HerdrControlInput) => Effect.Effect<HerdrTarget, HerdrError>;
     readonly snapshot: (input: HerdrSnapshotInput) => Effect.Effect<HerdrSnapshot, HerdrError>;
   }
 >()("t3/herdr/Herdr") {}
@@ -50,10 +55,31 @@ const endpoint = Effect.gen(function* () {
 
 const make = Effect.gen(function* () {
   const socket = yield* endpoint;
+  const clock = yield* Clock.Clock;
+  const now = () => clock.currentTimeMillisUnsafe();
+  const launch = nativeLaunch(yield* HostProcess.Environment);
+  const control = Effect.fn("Herdr.control")(function* (input: HerdrControlInput) {
+    if (!socket || !launch) return yield* new HerdrError({ reason: "unsupported" });
+    return yield* Effect.tryPromise({
+      try: (signal) => controlCore(socket, input, signal, launch, now),
+      catch: (error) => (isHerdrError(error) ? error : new HerdrError({ reason: "uncertain" })),
+    }).pipe(
+      Effect.timeoutOrElse({
+        // Herdr lets the user finish an unsent draft for up to 60 seconds before pasting.
+        duration:
+          input.action.kind === "delegate"
+            ? "240 seconds"
+            : input.action.kind === "send"
+              ? "75 seconds"
+              : "12 seconds",
+        orElse: () => Effect.fail(new HerdrError({ reason: "uncertain" })),
+      }),
+    );
+  });
   const snapshot = Effect.fn("Herdr.snapshot")(function* (input: HerdrSnapshotInput) {
     if (!socket) return yield* new HerdrError({ reason: "offline" });
     return yield* Effect.tryPromise({
-      try: (signal) => observeCore(socket, input, signal),
+      try: (signal) => observeCore(socket, input, signal, launch),
       catch: (error) => (isHerdrError(error) ? error : new HerdrError({ reason: "offline" })),
     }).pipe(
       Effect.timeoutOrElse({
@@ -62,10 +88,11 @@ const make = Effect.gen(function* () {
       }),
     );
   });
-  return Herdr.of({ snapshot });
+  return Herdr.of({ snapshot, control });
 });
 export const layer = Layer.effect(Herdr, make);
 
 export const unavailable = Herdr.of({
+  control: Effect.fn("Herdr.control")(() => Effect.fail(new HerdrError({ reason: "unsupported" }))),
   snapshot: Effect.fn("Herdr.snapshot")(() => Effect.fail(new HerdrError({ reason: "offline" }))),
 });

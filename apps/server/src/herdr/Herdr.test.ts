@@ -5,12 +5,14 @@ import * as NodeOS from "node:os";
 import * as NodeCrypto from "node:crypto";
 import * as NodeReadline from "node:readline";
 import { expect, it } from "@effect/vitest";
-import { HerdrSnapshotInput } from "@t3tools/contracts";
+import { HerdrControlInput, HerdrSnapshotInput } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Herdr from "./Herdr.ts";
 
+const acceptsControl = Schema.is(HerdrControlInput);
+const decodeControl = Schema.decodeUnknownSync(HerdrControlInput);
 const target = { coreId: "fixture", address: "t7", createdAt: 100 };
 const terminal = {
   address: "t7",
@@ -29,7 +31,10 @@ const hello = {
   methods: ["terminal.list", "terminal.read"],
 };
 
-function withCore(platform: NodeJS.Platform, reply: (method: string) => unknown) {
+function withCore(
+  platform: NodeJS.Platform,
+  reply: (method: string, params: Record<string, unknown>) => unknown,
+) {
   const name = `ts-${NodeCrypto.randomUUID().slice(0, 10)}`;
   const path = platform === "win32" ? `\\\\.\\pipe\\${name}` : NodePath.join(NodeOS.tmpdir(), name);
   const methods: string[] = [];
@@ -38,10 +43,9 @@ function withCore(platform: NodeJS.Platform, reply: (method: string) => unknown)
     lines.on("line", (line) => {
       const { id, method, params } = JSON.parse(line);
       methods.push(method);
-      const body = JSON.stringify({ jsonrpc: "2.0", id, result: reply(method) });
+      const body = JSON.stringify({ jsonrpc: "2.0", id, result: reply(method, params) });
       client.write(body.slice(0, 10));
       client.write(body.slice(10) + "\n");
-      if (method === "terminal.read") expect(params).toEqual({ terminal: "t7", lines: 200 });
     });
   });
   return Effect.acquireRelease(
@@ -56,10 +60,10 @@ function withCore(platform: NodeJS.Platform, reply: (method: string) => unknown)
   );
 }
 
-function observer(path: string) {
+function observer(path: string, env: NodeJS.ProcessEnv = {}) {
   return Effect.service(Herdr.Herdr).pipe(
     Effect.provide(Herdr.layer),
-    Effect.provideService(HostProcess.Environment, { HC_SOCKET: path }),
+    Effect.provideService(HostProcess.Environment, { HC_SOCKET: path, ...env }),
   );
 }
 
@@ -67,8 +71,9 @@ it.live(
   "observes a local terminal only after selection, without exposing the full process or following a reused address",
   () =>
     Effect.gen(function* () {
-      const core = yield* withCore(yield* HostProcess.Platform, (method) => {
+      const core = yield* withCore(yield* HostProcess.Platform, (method, params) => {
         if (method === "hello") return hello;
+        if (method === "terminal.read") expect(params).toEqual({ terminal: "t7", lines: 200 });
         if (method === "terminal.list")
           return {
             terminals: [
@@ -163,5 +168,206 @@ it.live("keeps a bounded recent excerpt when an output line is very long", () =>
     expect(output?.text.endsWith("\nnew")).toBe(true);
     expect(output?.text.isWellFormed()).toBe(true);
     expect(output?.complete).toBe(false);
+  }).pipe(Effect.scoped),
+);
+
+it("restricts the native control protocol to two agents, plain messages and named keys", () => {
+  const accepts = (action: unknown) => acceptsControl({ coreId: "fixture", action });
+  expect(accepts({ kind: "start", agent: "/bin/sh", parent: null })).toBe(false);
+  expect(accepts({ kind: "key", target, key: "ctrl+c" })).toBe(false);
+  expect(accepts({ kind: "send", from: null, target, text: "请核对\nA + B" })).toBe(true);
+  for (const text of ["", "\n  ", "\r", "\t", "\u001b[201~", "x\u0000", "a".repeat(16385)]) {
+    expect(accepts({ kind: "send", from: null, target, text })).toBe(false);
+  }
+});
+
+const ops = [
+  "terminal.run",
+  "terminal.send",
+  "terminal.keys",
+  "terminal.interrupt",
+  "terminal.kill",
+];
+const env = {
+  TIANSHU_HERDR_OWNER: "isolated",
+  TIANSHU_HERDR_WORKSPACE: terminal.cwd,
+  TIANSHU_HERDR_CLAUDE: "/guarded/claude-magpie",
+  TIANSHU_HERDR_CODEX: "/guarded/codex",
+  TIANSHU_HERDR_CODEX_MODEL: "luna",
+};
+
+it.live(
+  "requires opt-in, confirms agent ownership and relationship on the current Core, and never sends over a permission prompt",
+  () =>
+    Effect.gen(function* () {
+      const parent = {
+        ...terminal,
+        labels: { tianshu: "isolated", agent: "claude" },
+        argv: [env.TIANSHU_HERDR_CLAUDE, "--permission-mode", "default"],
+        status: { state: "idle" },
+      };
+      const child = { ...parent, address: "t8", parent: "t7" };
+      const rows = [
+        parent,
+        child,
+        { ...parent, address: "t9", labels: terminal.labels },
+        { ...parent, address: "t10", argv: terminal.argv },
+        { ...parent, address: "t11", status: { state: "blocked" } },
+        { ...parent, address: "t12", cwd: "/other" },
+        { ...parent, address: "t13" },
+        { ...parent, address: "t14", status: { state: "unknown" } },
+        { ...parent, address: "t15", status: { state: "working" } },
+      ];
+      const sent: unknown[] = [];
+      const views: unknown[] = [];
+      const core = yield* withCore(yield* HostProcess.Platform, (method, params) => {
+        if (method === "hello") return { ...hello, methods: [...hello.methods, ...ops] };
+        if (method === "terminal.list") return { terminals: rows, hidden_finished: 0 };
+        if (method === "terminal.read") {
+          views.push(params);
+          return { text: "Current screen", complete: true };
+        }
+        sent.push(params);
+        return { turn: 1 };
+      });
+      const readOnly = yield* observer(core.path);
+      const apply = (action: HerdrControlInput["action"]) => ({ coreId: "fixture", action });
+      expect(
+        yield* readOnly
+          .control(apply({ kind: "start", agent: "codex", parent: null }))
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "unsupported" });
+      expect(core.methods).toEqual([]);
+      const api = yield* observer(core.path, env);
+      const view = yield* api.snapshot({ target, includeFinished: false });
+      expect(views).toEqual([{ terminal: "t7", lines: 0 }]);
+      expect(view.launch?.agents.map((a) => a.launcher)).toEqual(["claude-magpie", "codex"]);
+      expect(view.terminals[1]?.native).toEqual({ agent: "claude", parent: "t7" });
+      expect(view.terminals[2]?.native).toBeUndefined();
+      expect(JSON.stringify(view)).not.toMatch(/guarded|isolated|private/);
+      const send = (address: string, from: typeof target | null = null) =>
+        api.control(apply({ kind: "send", target: { ...target, address }, from, text: "review" }));
+      for (const address of ["t9", "t10", "t12", "machine/t7"]) {
+        expect((yield* send(address).pipe(Effect.flip)).reason).toBe("unavailable");
+      }
+      expect((yield* send("t11").pipe(Effect.flip)).reason).toBe("blocked");
+      expect((yield* send("t14").pipe(Effect.flip)).reason).toBe("blocked");
+      expect((yield* send("t15").pipe(Effect.flip)).reason).toBe("busy");
+      expect((yield* send("t13", target).pipe(Effect.flip)).reason).toBe("unavailable");
+      expect((yield* send("t8", { ...target, createdAt: 99 }).pipe(Effect.flip)).reason).toBe(
+        "unavailable",
+      );
+      expect((yield* api.control(apply({ kind: "end", target })).pipe(Effect.flip)).reason).toBe(
+        "busy",
+      );
+      for (const stale of [
+        { ...target, createdAt: 99 },
+        { ...target, coreId: "other" },
+      ]) {
+        yield* api.control(apply({ kind: "key", target: stale, key: "enter" })).pipe(Effect.flip);
+        yield* api
+          .control(apply({ kind: "start", agent: "codex", parent: stale }))
+          .pipe(Effect.flip);
+      }
+      yield* api
+        .control({ coreId: "other", action: { kind: "start", agent: "codex", parent: null } })
+        .pipe(Effect.flip);
+      expect(sent).toEqual([]);
+      yield* send("t8", target);
+      yield* send("t7", { ...target, address: "t8" });
+      expect(sent).toEqual([
+        { terminal: "t8", caller: "t7", text: "review" },
+        { terminal: "t7", caller: "t8", text: "review" },
+      ]);
+    }).pipe(Effect.scoped),
+);
+
+it.live(
+  "pins the executable and workspace and strips any client-supplied arguments and flags",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* withCore(yield* HostProcess.Platform, (method, params) => {
+        if (method === "hello") return { ...hello, methods: [...hello.methods, ...ops] };
+        if (method === "terminal.list") return { terminals: [], hidden_finished: 0 };
+        expect(params).toMatchObject({
+          cwd: terminal.cwd,
+          argv: [
+            env.TIANSHU_HERDR_CODEX,
+            "--no-daemon",
+            "--sandbox",
+            "workspace-write",
+            "--ask-for-approval",
+            "on-request",
+            "--model",
+            "luna",
+          ],
+          labels: { tianshu: "isolated", agent: "codex" },
+          no_parent: true,
+          no_notify: true,
+        });
+        expect(params).not.toHaveProperty("line");
+        expect(params).not.toHaveProperty("env");
+        return { ...terminal, ...params };
+      });
+      const agent = yield* observer(core.path, env);
+      const input = decodeControl({
+        coreId: "fixture",
+        action: {
+          kind: "start",
+          agent: "codex",
+          parent: null,
+          argv: ["/bin/sh"],
+          line: "bad",
+          env: { HOME: "/wrong" },
+          cwd: "/wrong",
+        },
+      });
+      expect(yield* agent.control(input)).toEqual(target);
+      expect(core.methods).toEqual(["hello", "terminal.list", "terminal.run"]);
+    }).pipe(Effect.scoped),
+);
+
+it.live("never auto-forwards an unverified, timed out or mismatched child turn", () =>
+  Effect.gen(function* () {
+    const parent = {
+      ...terminal,
+      pid: 12,
+      turn: 3,
+      labels: { tianshu: "isolated", agent: "claude" },
+      argv: [env.TIANSHU_HERDR_CLAUDE, "--permission-mode", "default"],
+      status: { state: "idle" },
+    };
+    const child = { ...parent, address: "t8", pid: 14, parent: "t7" };
+    const sent: unknown[] = [];
+    const done = { ended: true, status: "done", terminal: "t8", turn: 4 };
+    const waits = [
+      { ...done, ended: false },
+      { ...done, status: "blocked" },
+      { ...done, terminal: "t7" },
+      { ...done, turn: 5 },
+      null,
+    ];
+    const core = yield* withCore(yield* HostProcess.Platform, (method, params) => {
+      if (method === "hello") return { ...hello, methods: [...hello.methods, ...ops] };
+      if (method === "terminal.list") return { terminals: [parent, child], hidden_finished: 0 };
+      sent.push(params);
+      return { turn: 3, wait: waits[sent.length - 1] };
+    });
+    const api = yield* observer(core.path, { ...env, TIANSHU_HERDR_CLAUDE_HOME: "/gated" });
+    const input = decodeControl({
+      coreId: "fixture",
+      action: {
+        kind: "delegate",
+        from: target,
+        target: { ...target, address: "t8" },
+        text: "check",
+      },
+    });
+    for (const _ of waits) {
+      expect((yield* api.control(input).pipe(Effect.flip)).reason).toBe("held");
+    }
+    expect(sent).toEqual(
+      waits.map(() => ({ terminal: "t8", caller: "t7", text: "check", wait: true, timeout: 90 })),
+    );
   }).pipe(Effect.scoped),
 );

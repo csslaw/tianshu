@@ -11,3 +11,12 @@ export function createHerdrSnapshotCommand<R, E>(
     tag: WS_METHODS.herdrSnapshot,
   });
 }
+
+export function createHerdrControlCommand<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  return createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:herdr:control",
+    tag: WS_METHODS.herdrControl,
+  });
+}

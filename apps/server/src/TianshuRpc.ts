@@ -189,6 +189,7 @@ export const makeHandlers = Effect.fn("TianshuRpc.makeHandlers")(function* () {
     [WS_METHODS.writeThreadPlan]: (input) => threadPlans.write({ ...input, updatedBy: "user" }),
     [WS_METHODS.dailyNotesList]: () => dailyNotes.list,
     [WS_METHODS.herdrSnapshot]: (input) => herdr.snapshot(input),
+    [WS_METHODS.herdrControl]: (input) => herdr.control(input),
     [WS_METHODS.dailyNotesGet]: (input) => dailyNotes.get(input.date),
     [WS_METHODS.dailyNotesSave]: (input) => dailyNotes.save(input),
   } satisfies RpcGroup.HandlersFrom<TianshuRpc>;

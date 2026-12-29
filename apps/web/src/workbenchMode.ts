@@ -30,7 +30,7 @@ export const useWorkbenchMode = create<{
       mode: "custom",
       alma: true,
       setAlma: (alma) => set({ alma, almaGo: false }),
-      almaGo: false,
+      almaGo: import.meta.env?.VITE_TIANSHU_ALMA_GO_TRIAL === "1",
       setAlmaGo: (almaGo) => set({ almaGo }),
       preferAlmaReader: false,
       setPreferAlmaReader: (preferAlmaReader) => set({ preferAlmaReader }),
@@ -52,7 +52,8 @@ export const useWorkbenchMode = create<{
         const resumeMode = (stored as { resumeMode?: unknown } | null)?.resumeMode;
         return {
           ...current,
-          almaGo: (stored as { almaGo?: unknown } | null)?.almaGo === true,
+          almaGo:
+            stored == null ? current.almaGo : (stored as { almaGo?: unknown }).almaGo === true,
           alma: (stored as { alma?: unknown } | null)?.alma !== false,
           preferAlmaReader:
             (stored as { preferAlmaReader?: unknown } | null)?.preferAlmaReader === true,

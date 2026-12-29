@@ -5,13 +5,17 @@ import {
   HerdrError,
   isHerdrError,
   HerdrTarget,
+  type HerdrControlInput,
   type HerdrSnapshot,
   type HerdrSnapshotInput,
   type HerdrTerminal,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-// Generation 1 plain JSON-RPC. Decode only the fields the observer consumes.
+import { launchChoices, launchParams, managedAgent, type NativeLaunch } from "./native.ts";
+import { nativeReply } from "./nativeReply.ts";
+
+// Generation 1 plain JSON-RPC. Decode only the fields the adapter consumes.
 const Hello = Schema.Struct({
   generation: Schema.Literal(1),
   framed: Schema.Literal(false),
@@ -27,6 +31,8 @@ const Terminal = Schema.Struct({
   finished_ms: optionalInt,
   status_ms: optionalInt,
   exit_code: optionalInt,
+  pid: optionalInt,
+  turn: optionalInt,
   state: Schema.Literals(["live", "finished"]),
   status: Schema.optionalKey(
     Schema.NullOr(
@@ -38,6 +44,8 @@ const Terminal = Schema.Struct({
     ),
   ),
   argv: Schema.Array(Schema.String),
+  labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  parent: optionalString,
   name: optionalString,
   title: optionalString,
   cwd: Schema.String,
@@ -86,9 +94,11 @@ function status(row: typeof Terminal.Type): HerdrTerminal["status"] {
   }
 }
 
-function summarize(row: typeof Terminal.Type): HerdrTerminal {
+function summarize(row: typeof Terminal.Type, config?: NativeLaunch): HerdrTerminal {
+  const agent = managedAgent(config, row);
   const program = label(row.status?.app || basename(row.argv[0] ?? ""));
   return {
+    ...(agent ? { native: { agent, parent: localAddress(row.parent) ? row.parent : null } } : {}),
     address: row.address,
     createdAt: row.created_ms,
     title: label(row.status?.title || row.name || row.title || program) || row.address,
@@ -122,26 +132,47 @@ async function* responses(socket: NodeNet.Socket) {
   }
 }
 
-export async function observeCore(
+type Operation =
+  | "terminal.run"
+  | "terminal.send"
+  | "terminal.keys"
+  | "terminal.interrupt"
+  | "terminal.kill";
+type Request = (
+  method: Operation | "terminal.read" | "terminal.list",
+  params: Record<string, unknown>,
+) => Promise<unknown>;
+
+const Failure = Schema.Struct({ data: Schema.Struct({ kind: Schema.String }) });
+const isFailure = Schema.is(Failure);
+
+async function withCore<A>(
   path: string,
-  input: HerdrSnapshotInput,
+  all: boolean,
   signal: AbortSignal,
-): Promise<HerdrSnapshot> {
+  use: (hello: typeof Hello.Type, list: typeof List.Type, request: Request) => Promise<A>,
+): Promise<A> {
   const socket = NodeNet.createConnection({ path, signal });
   const lines = responses(socket);
   let id = 0;
+  let writing = false;
   async function request(
-    method: "hello" | "terminal.list" | "terminal.read",
+    method: "hello" | "terminal.list" | Parameters<Request>[0],
     params: Record<string, unknown>,
   ) {
+    writing = method !== "hello" && method !== "terminal.list" && method !== "terminal.read";
     id += 1;
     socket.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     const next = await lines.next();
-    if (next.done) throw new HerdrError({ reason: "offline" });
+    if (next.done) throw new HerdrError({ reason: writing ? "uncertain" : "offline" });
     const reply = decodeReply(next.value);
-    if (reply.id !== id) throw new HerdrError({ reason: "incompatible" });
-    if (reply.error !== undefined)
+    if (reply.id !== id) throw new HerdrError({ reason: writing ? "uncertain" : "incompatible" });
+    if (reply.error !== undefined) {
+      const kind = isFailure(reply.error) ? reply.error.data.kind : null;
+      if (kind === "agent_blocked") throw new HerdrError({ reason: "blocked" });
+      if (kind === "busy" || kind === "draft") throw new HerdrError({ reason: "busy" });
       throw new HerdrError({ reason: method === "hello" ? "incompatible" : "unavailable" });
+    }
     return reply.result;
   }
   try {
@@ -149,19 +180,51 @@ export async function observeCore(
     if (!hello.methods.includes("terminal.list") || !hello.methods.includes("terminal.read")) {
       throw new HerdrError({ reason: "incompatible" });
     }
-    const list = decodeList(await request("terminal.list", { all: input.includeFinished }));
+    const list = decodeList(await request("terminal.list", { all }));
+    return await use(hello, list, request);
+  } catch (cause) {
+    if (isHerdrError(cause)) throw cause;
+    // Protocol failures may contain raw terminal text, command lines and private host details.
+    if (writing) throw new HerdrError({ reason: "uncertain" });
+    throw new HerdrError({ reason: Schema.isSchemaError(cause) ? "incompatible" : "offline" });
+  } finally {
+    socket.destroy();
+    await lines.return(undefined);
+  }
+}
+
+const operations = [
+  "terminal.run",
+  "terminal.send",
+  "terminal.keys",
+  "terminal.interrupt",
+  "terminal.kill",
+] as const;
+const supportsControl = (hello: typeof Hello.Type) =>
+  operations.every((method) => hello.methods.includes(method));
+
+export function observeCore(
+  path: string,
+  input: HerdrSnapshotInput,
+  signal: AbortSignal,
+  config?: NativeLaunch,
+): Promise<HerdrSnapshot> {
+  return withCore(path, input.includeFinished, signal, async (hello, list, request) => {
+    const launch = config && supportsControl(hello) ? config : undefined;
     const terminals = list.terminals
       .filter((row) => localAddress(row.address) && (input.includeFinished || row.state === "live"))
-      .map(summarize);
+      .map((row) => summarize(row, launch));
     const target = input.target;
     let output = null;
-    if (
-      target &&
-      target.coreId === hello.core.id &&
-      terminals.some((t) => t.address === target.address && t.createdAt === target.createdAt)
-    ) {
+    const current =
+      target && target.coreId === hello.core.id
+        ? terminals.find((t) => t.address === target.address && t.createdAt === target.createdAt)
+        : undefined;
+    if (current) {
+      // Requesting scrollback makes Core scroll a live fullscreen TUI to reconstruct its history.
+      const lines = current.native && current.status !== "finished" ? 0 : 200;
       const read = decodeOutput(
-        await request("terminal.read", { terminal: target.address, lines: 200 }),
+        await request("terminal.read", { terminal: current.address, lines }),
       );
       const text = NodeUtil.stripVTControlCharacters(read.text);
       output = {
@@ -172,16 +235,188 @@ export async function observeCore(
     return {
       coreId: hello.core.id,
       version: hello.version,
+      ...(launch ? { launch: launchChoices(launch) } : {}),
       terminals,
       hiddenFinished: list.hidden_finished,
       output,
     };
-  } catch (cause) {
-    if (isHerdrError(cause)) throw cause;
-    // Protocol failures may contain raw terminal text, command lines and private host details.
-    throw new HerdrError({ reason: Schema.isSchemaError(cause) ? "incompatible" : "offline" });
-  } finally {
-    socket.destroy();
-    await lines.return(undefined);
-  }
+  });
+}
+
+const decodeTerminal = Schema.decodeUnknownSync(Terminal);
+const decodeDelivery = Schema.decodeUnknownSync(Schema.Struct({ turn: Schema.Int }));
+const decodeWait = Schema.decodeUnknownSync(
+  Schema.Struct({
+    turn: Schema.Int,
+    wait: Schema.NullOr(
+      Schema.Struct({
+        terminal: Schema.String,
+        ended: Schema.Boolean,
+        status: optionalString,
+        turn: Schema.Int,
+      }),
+    ),
+  }),
+);
+const ready = (row: typeof Terminal.Type) =>
+  row.status?.state === "done" || row.status?.state === "idle";
+const decodeInterrupt = Schema.decodeUnknownSync(Schema.Struct({ outcome: Schema.String }));
+
+export function controlCore(
+  path: string,
+  input: HerdrControlInput,
+  signal: AbortSignal,
+  config: NativeLaunch,
+  now: () => number,
+): Promise<HerdrTarget> {
+  return withCore(path, false, signal, async (hello, list, request) => {
+    if (!supportsControl(hello)) throw new HerdrError({ reason: "unsupported" });
+    const coreId = hello.core.id;
+    if (input.coreId !== coreId) throw new HerdrError({ reason: "unavailable" });
+    const resolve = (target: HerdrTarget, rows = list.terminals) => {
+      const row = rows.find(
+        (t) => t.address === target.address && t.created_ms === target.createdAt,
+      );
+      if (
+        target.coreId !== coreId ||
+        !localAddress(target.address) ||
+        !row ||
+        row.state !== "live" ||
+        !managedAgent(config, row)
+      ) {
+        throw new HerdrError({ reason: "unavailable" });
+      }
+      return row;
+    };
+    const { action } = input;
+    if (action.kind === "start") {
+      const parent = action.parent ? resolve(action.parent) : null;
+      const params = launchParams(config, action.agent, parent?.address);
+      const row = decodeTerminal(await request("terminal.run", params));
+      if (
+        !localAddress(row.address) ||
+        managedAgent(config, row) !== action.agent ||
+        (row.parent ?? null) !== (parent?.address ?? null)
+      )
+        throw new HerdrError({ reason: "uncertain" });
+      return { coreId, address: row.address, createdAt: row.created_ms };
+    }
+    const row = resolve(action.target);
+    const terminal = row.address;
+    switch (action.kind) {
+      case "delegate": {
+        const parent = resolve(action.from);
+        const agent = managedAgent(config, row);
+        const home = config.agents.find((item) => item.agent === agent)?.sessionHome;
+        if (
+          row.parent !== parent.address ||
+          !agent ||
+          !home ||
+          !row.pid ||
+          row.pid < 1 ||
+          parent.name
+        )
+          throw new HerdrError({ reason: "unsupported" });
+        if (!ready(row) || !ready(parent)) throw new HerdrError({ reason: "busy" });
+        const since = now();
+        const sent = decodeWait(
+          await request("terminal.send", {
+            terminal,
+            caller: parent.address,
+            text: action.text,
+            wait: true,
+            timeout: 90,
+          }),
+        );
+        const waited = sent.wait;
+        if (
+          !waited?.ended ||
+          waited.terminal !== terminal ||
+          waited.status !== "done" ||
+          sent.turn !== (row.turn ?? 0) ||
+          waited.turn !== sent.turn + 1
+        ) {
+          throw new HerdrError({ reason: "held" });
+        }
+        const answer = await nativeReply(
+          {
+            agent,
+            home,
+            pid: row.pid,
+            cwd: row.cwd,
+            since,
+            prompt: '<hc from="' + parent.address + '">' + action.text + "</hc>",
+          },
+          signal,
+        );
+        if (!answer) throw new HerdrError({ reason: "held" });
+        const latest = decodeList(await request("terminal.list", { all: false })).terminals;
+        const recipient = resolve(action.from, latest);
+        const source = resolve(action.target, latest);
+        if (
+          !ready(recipient) ||
+          recipient.turn !== parent.turn ||
+          recipient.pid !== parent.pid ||
+          source.pid !== row.pid ||
+          source.turn !== waited.turn ||
+          source.status?.state !== "done" ||
+          source.parent !== recipient.address
+        ) {
+          throw new HerdrError({ reason: "held" });
+        }
+        signal.throwIfAborted();
+        decodeDelivery(
+          await request("terminal.send", {
+            terminal: recipient.address,
+            caller: terminal,
+            text: answer,
+          }),
+        );
+        return action.from;
+      }
+      case "send": {
+        const from = action.from ? resolve(action.from) : null;
+        if (from && from.parent !== terminal && row.parent !== from.address) {
+          throw new HerdrError({ reason: "unavailable" });
+        }
+        if (status(row) === "blocked" || status(row) === "unknown")
+          throw new HerdrError({ reason: "blocked" });
+        if (status(row) === "working") throw new HerdrError({ reason: "busy" });
+        decodeDelivery(
+          await request("terminal.send", {
+            terminal,
+            text: action.text,
+            ...(from ? { caller: from.address } : {}),
+          }),
+        );
+        break;
+      }
+      case "key":
+        decodeDelivery(await request("terminal.keys", { terminal, keys: [action.key] }));
+        break;
+      case "interrupt": {
+        const result = decodeInterrupt(
+          await request("terminal.interrupt", { terminal, timeout: 4 }),
+        );
+        if (result.outcome === "still_working") throw new HerdrError({ reason: "busy" });
+        break;
+      }
+      case "end": {
+        // Core would otherwise also hang up all live descendants, including external ones.
+        if (list.terminals.some((t) => t.parent === terminal && t.state === "live")) {
+          throw new HerdrError({ reason: "busy" });
+        }
+        const ended = decodeTerminal(await request("terminal.kill", { terminal }));
+        if (
+          ended.state !== "finished" ||
+          ended.address !== terminal ||
+          ended.created_ms !== row.created_ms
+        ) {
+          throw new HerdrError({ reason: "uncertain" });
+        }
+        break;
+      }
+    }
+    return action.target;
+  });
 }

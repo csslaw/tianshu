@@ -6,15 +6,19 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { observeCore } from "../src/herdr/core.ts";
+import type { HerdrControlInput, HerdrTarget } from "@t3tools/contracts";
+import { controlCore, observeCore } from "../src/herdr/core.ts";
+import type { NativeLaunch } from "../src/herdr/native.ts";
 
 const { values } = NodeUtil.parseArgs({ options: { binary: { type: "string" } } });
 const binary = values.binary ? NodePath.resolve(values.binary) : "hc";
+const clock = Effect.runSync(Clock.Clock);
 const platform = Effect.runSync(Effect.service(HostProcess.Platform));
 const executable = Effect.runSync(Effect.service(HostProcess.ExecutablePath));
 const host = Effect.runSync(Effect.service(HostProcess.Environment));
-const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "hc-"));
+const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "hc-")));
 const session = NodePath.basename(root);
 const socket =
   platform === "win32" ? `\\\\.\\pipe\\tianshu-${session}` : NodePath.join(root, "hc.sock");
@@ -59,8 +63,93 @@ try {
     );
     if (read.output?.text.trim() !== marker)
       throw new Error("Unexpected result from terminal.read in the isolated session.");
+    const fixture = NodePath.join(root, "reply.cjs");
+    NodeFS.writeFileSync(
+      fixture,
+      String.raw`
+      const fs = require("node:fs");
+      const cwd = process.cwd();
+      const status = value => process.stdout.write("\x1b]7501;state=" + value + "\x1b\\");
+      const lines = require("node:readline").createInterface({input:process.stdin,terminal:false});
+      lines.on("line", text => {
+        status("working");
+        if (text.includes("count-41")) {
+          const sessionId = "fixture-1";
+          const project = "projects/" + cwd.replace(/[^A-Za-z0-9]/g,"-");
+          fs.mkdirSync("sessions");
+          fs.mkdirSync(project, {recursive:true});
+          fs.writeFileSync("sessions/" + process.pid + ".json", JSON.stringify({sessionId, cwd}));
+          const records = [
+            {type:"user",message:{content:text}},
+            {type:"assistant",message:{stop_reason:"end_turn",content:[{type:"text",text:"verified-42"}]}},
+          ];
+          fs.writeFileSync(project + "/" + sessionId + ".jsonl",
+            records.map(row => JSON.stringify({...row,cwd,timestamp:new Date().toISOString()})).join("\n")+"\n");
+        }
+        console.log("received:" + text);
+        status("done");
+      });
+      status("idle");
+    `,
+    );
+    const echo = [executable, fixture];
+    const config: NativeLaunch = {
+      cwd: root,
+      owner: session,
+      agents: [
+        { agent: "claude", argv: echo, model: null, sessionHome: root },
+        { agent: "codex", argv: echo, model: null },
+      ],
+    };
+    const control = (action: HerdrControlInput["action"]) =>
+      controlCore(
+        socket,
+        { coreId: list.coreId, action },
+        AbortSignal.timeout(15_000),
+        config,
+        () => clock.currentTimeMillisUnsafe(),
+      );
+    const parent = await control({ kind: "start", agent: "codex", parent: null });
+    const child = await control({ kind: "start", agent: "claude", parent });
+    for (const { address } of [parent, child]) hc("wait", address, "--timeout", "4");
+    const relay = async (from: HerdrTarget, to: HerdrTarget, text: string) => {
+      await control({ kind: "send", from, target: to, text });
+      const view = await observeCore(
+        socket,
+        { target: to, includeFinished: false },
+        AbortSignal.timeout(4000),
+        config,
+      );
+      if (
+        !view.output?.text.includes(text) ||
+        view.terminals.find((t) => t.address === child.address)?.native?.parent !== parent.address
+      ) {
+        throw new Error("The isolated Herdr parent and child did not exchange messages.");
+      }
+    };
+    const returned = await control({
+      kind: "delegate",
+      from: parent,
+      target: child,
+      text: "count-41",
+    });
+    if (returned.address !== parent.address) throw new Error("Reply was not routed to the parent.");
+    hc("wait", parent.address, "--timeout", "4");
+    const report = await observeCore(
+      socket,
+      { target: parent, includeFinished: false },
+      AbortSignal.timeout(4000),
+      config,
+    );
+    if (!report.output?.text.includes('<hc from="' + child.address + '">verified-42</hc>'))
+      throw new Error("Missing the verified result or child attribution.");
+    await relay(parent, child, "review-41");
+    await relay(child, parent, "answer-42");
+    await control({ kind: "key", target: child, key: "esc" });
+    await control({ kind: "end", target: child });
+    await control({ kind: "end", target: parent });
     NodeProcess.stdout.write(
-      `Herdr Core ${list.version} passed hello, terminal.list and terminal.read.\n`,
+      `Herdr Core ${list.version} passed observation, parent/child launch, verified reply, two-way delivery, keys and shutdown (local fixtures).\n`,
     );
   } finally {
     hc("server", "stop");

@@ -134,11 +134,27 @@ try {
     step = "opening the thread";
     await thread.click();
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
-    const verifyGo = process.env.T3_REQUIRE_ALMA_GO === "1";
+    const verifyHerdr = process.env.T3_REQUIRE_HERDR_TRIAL === "1";
+    const verifyGo = verifyHerdr || process.env.T3_REQUIRE_ALMA_GO === "1";
     const switchLayout = async () => {
       await page.getByTestId("workbench-more").click({ timeout: STEP_TIMEOUT_MS });
       await page.getByTestId("workbench-go-toggle").click({ timeout: STEP_TIMEOUT_MS });
     };
+    if (verifyHerdr) {
+      step = "checking the preview starts in Alma Go and reaches its independent Core";
+      await page.locator("[data-alma-go]").waitFor({ timeout: STEP_TIMEOUT_MS });
+      const modes = page.locator('[data-alma-switch] [role="radio"]');
+      await modes.last().click({ timeout: STEP_TIMEOUT_MS });
+      for (const agent of ["claude", "codex"]) {
+        await page.getByTestId("native-start-" + agent).waitFor({ timeout: STEP_TIMEOUT_MS });
+      }
+      await modes.first().click({ timeout: STEP_TIMEOUT_MS });
+      await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+      await switchLayout();
+      console.log(
+        "Desktop Herdr check passed with both launchers available. No model was started.",
+      );
+    }
     const draft = "Unsent desktop draft";
     if (verifyGo) {
       step = "checking the original layout and switching to Alma Go";

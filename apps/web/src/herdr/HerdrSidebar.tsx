@@ -5,6 +5,7 @@ import {
   ChevronRightIcon,
   CircleDotIcon,
   MonitorIcon,
+  PlusIcon,
   SquareTerminalIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -22,6 +23,8 @@ import { Tooltip, TooltipTrigger, TooltipPopup } from "../components/ui/tooltip"
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
 import { useHerdr } from "./HerdrProvider";
+import { agentName } from "./NativeSession";
+import { Button } from "../components/ui/button";
 import { terminalGroups } from "./terminalGroups";
 
 export function useStatusLabel() {
@@ -79,7 +82,14 @@ function TerminalSection({ label, rows }: { label: string; rows: readonly HerdrT
                       attention && "text-warning-foreground",
                     )}
                   />
-                  <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {row.native
+                      ? (row.native.parent ? "↳ " : "") +
+                        agentName(row.native.agent) +
+                        " · " +
+                        row.address
+                      : row.title}
+                  </span>
                   <span
                     className={cn(
                       "max-w-24 truncate text-2xs font-normal text-muted-foreground",
@@ -104,6 +114,7 @@ function TerminalSection({ label, rows }: { label: string; rows: readonly HerdrT
 }
 
 function TerminalList() {
+  const { isMobile, setOpenMobile } = useSidebar();
   const gt = useGT();
   const state = useHerdr();
   const [workspace, filter] = useState<string | null>(null);
@@ -140,6 +151,24 @@ function TerminalList() {
           <span className="truncate font-medium">{environment.label}</span>
         )}
       </div>
+      {state.canControl && (
+        <div className="mt-2 px-1">
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="native-new"
+            disabled={!!state.pending}
+            onClick={() => {
+              filter(null);
+              state.select(null);
+              if (isMobile) setOpenMobile(false);
+            }}
+          >
+            <PlusIcon />
+            {gt("New native session")}
+          </Button>
+        </div>
+      )}
       {folders.length ? (
         <div className="mt-4">
           <h3 className="mb-1.5 px-2 text-2xs font-medium tracking-wide text-muted-foreground">

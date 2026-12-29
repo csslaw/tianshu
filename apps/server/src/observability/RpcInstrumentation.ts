@@ -236,6 +236,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.terminalAttach]: "terminal",
   [WS_METHODS.terminalObserve]: "terminal",
   [WS_METHODS.herdrSnapshot]: "terminal",
+  [WS_METHODS.herdrControl]: "terminal",
   [WS_METHODS.terminalWrite]: "terminal",
   [WS_METHODS.terminalResize]: "terminal",
   [WS_METHODS.terminalClear]: "terminal",

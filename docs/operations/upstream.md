@@ -7,7 +7,7 @@
 | [T3 Code](https://github.com/pingdotgg/t3code)                   | 天枢与其共用 Git 历史，客户端、会话内核和驱动均有本地改动                                         | 用下方命令检查整树或单个提交。优先选连同测试可以独立落下的修复。扩展注册与处理放在 `tianshuRpc.ts` 和 `TianshuRpc.ts`        |
 | [星尘历史版](https://github.com/zds-xiaoxin/stardust-legacy)     | 中文化、界面与交互的历史来源                                                                      | 后续改动由天枢维护。新功能按独立提交评估，避免和 T3 重复合并同一段历史                                                       |
 | [Alma](https://github.com/yetone/alma)                           | [锁定子集](../../apps/web/src/alma/upstream/)含原生设计参数、图标和早期 React 组件与逻辑          | `sync:alma` 按[来源表](../../scripts/sync-alma.ts)提取。保留天枢自己的路由、编辑器、工具入口和会话                           |
-| [Herdr Core](https://github.com/herdrdev/herdr-core)             | [服务端适配器](../../apps/server/src/herdr/)直接连接目标环境上的 Core                             | 按协议代际和所需方法协商。天枢不内置 Core 二进制，不导入或接管终端                                                           |
+| [Herdr Core](https://github.com/herdrdev/herdr-core)             | [服务端适配器](../../apps/server/src/herdr/)直接连接目标环境上的 Core                             | 按协议代际和所需方法协商。天枢不内置 Core 二进制，只操作按宿主配置启动的终端                                                 |
 | [Lody Today](https://github.com/LodyAI/Lody)                     | [锁定子集](../../apps/web/src/dailyNotes/lody/)含光标几何、提及键、快捷键、拖放、拖放测试和许可证 | `sync:lody` 根据[来源表](../../scripts/sync-lody.ts)生成。其余笔记代码仍是本地适配，尤其是会话引用、输入法接口、控制器和存储 |
 | [OpenCode 预览代码](../../apps/web/src/components/files/office/) | T3 移植的 Office 预览实现，保留原许可                                                             | 优先跟进 T3 已集成的修复。独立 OpenCode 运行时走 provider，二者升级互不替代                                                  |
 | Codex、Claude、ACP 等原生工具                                    | 由各自驱动和[桥接程序](../../bridges/)调用独立运行时                                              | 先测支持的协议和能力，再改适配器。生成协议的包用其自身生成脚本，检查协议差异及续接                                           |
@@ -79,12 +79,27 @@ T3_REQUIRE_ALMA_GO=1 T3_REQUIRE_ALMA_READER=1 node scripts/smoke-desktop-app.ts 
 
 ## 验证 Herdr Core 升级
 
-安装和更新由运行 Core 的机器自行管理。参考[第 1 代协议](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md)。天枢服务连接本机 Core，使用非分帧 JSON-RPC。只允许 `hello`、`terminal.list` 和 `terminal.read`。输出按最近 200 行请求，再限制到 64 Ki 个 UTF-16 代码单元。终端标题和输出可能含敏感信息，核对能读取该环境终端的所有客户端。
+安装和更新由运行 Core 的机器自行管理。参考[第 1 代协议](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md)。天枢服务连接本机 Core，使用非分帧 JSON-RPC。默认只调用 `hello`、`terminal.list` 和 `terminal.read`。普通终端请求最近 200 行，受管的活动终端只请求当前屏，避免回滚原生界面。输出上限为 64 Ki 个 UTF-16 代码单元。终端标题和输出可能含敏感信息，核对能读取该环境终端的所有客户端。
 
 - 默认读取 `HC_SESSION` 所指会话或 `default`。Unix 依次采用 `XDG_RUNTIME_DIR`、可用的 `/run/user/<uid>`，再回到 `XDG_STATE_HOME` 或 `~/.local/state` 下的会话目录。Windows 使用命名管道。若在 Core 配置中指定了其他套接字，显式设置天枢服务进程的 `HC_SOCKET`。客户端无法传入路径。
-- `vp run check:herdr` 使用本机 `hc` 启动独立的临时 Core，运行一个输出固定文字的 Node 进程，用实际适配器读取结果，最后停止测试 Core。候选版本可用 `vp run check:herdr --binary <候选程序路径>` 验证。只使用可信的本机程序。
+- `vp run check:herdr` 使用本机 `hc` 启动独立的临时 Core，用本地样例检查观察、父子启动、单轮自动回传、双向发送、按键和退出，最后停止测试 Core。候选版本可用 `vp run check:herdr --binary <候选程序路径>` 验证。只使用可信的本机程序。
 - 运行 `vp test run apps/server/src/herdr apps/server/src/auth/RpcAuthorization.test.ts`。在 Herdr 页用独立测试会话确认切换终端不串内容，隐藏页面停止刷新，断线清空，恢复后旧地址不会指向新进程。再验证已结束的终端、目标机器无权限、未启用 Core 时的行为。
 - 不兼容时恢复原先可用的 Core 与配置。天枢常规会话独立工作，无需迁移或回写。测试用目录和终端输出不进入构建产物。
+
+### 启用独立原生会话
+
+仅在独立实例中启用。每次试用新建私有目录、工作区和 Core，分别隔离 Core 的状态目录和天枢的用户数据。Core 使用本机受保护的 CLI 入口及其账号。原生执行可能消耗额度，CLI 可能保留会话、信任和配置记录。工作目录不限制本机账号的全部访问能力。勿在测试中导入实际资料、凭据或生产数据库。
+
+| 天枢服务进程的设置                                            | 用途                                                                                                                                                                                                                     |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `HC_SOCKET`、`TIANSHU_HERDR_OWNER`、`TIANSHU_HERDR_WORKSPACE` | 专用套接字、本次实例唯一标签和工作目录绝对路径。标签用于核对归属，权限仍由服务端检查。                                                                                                                                   |
+| `TIANSHU_HERDR_CLAUDE`、`TIANSHU_HERDR_CODEX`                 | 至少一个受信任的启动器绝对路径。Core 必须同时支持 `terminal.run/send/keys/interrupt/kill`。                                                                                                                              |
+| 启动器变量加 `_MODEL`、`_ROUTED_MODEL`                        | 可选。传给 CLI 的模型名和宿主已知的实际路由显示名。后者不参与选模。                                                                                                                                                      |
+| 启动器变量加 `_HOME`                                          | 可选。允许按本机 PID 核对单次派工回复。Claude Code 读取该目录的会话登记和项目记录。Codex 通过 macOS 的 `/usr/sbin/lsof` 仅查询该进程打开的文件，排除审批等辅助记录后须能唯一确定同目录的交互会话。未配置时仍可手工回传。 |
+
+仅试用构建设置 `VITE_TIANSHU_ALMA_GO_TRIAL=1`，新资料目录初次进入 Alma Go。保留已有布局选择。在独立测试 Core 上配置两个本地样例入口，给上述打包启动检查加 `T3_REQUIRE_HERDR_TRIAL=1`，校验首选布局和两个入口，不启动模型。先在 Herdr 新建主会话，再邀请另一方。用无敏感内容的小任务分别验证两个方向，确认子会话收到带来源的任务，主会话收到子会话的最终答复。不要自动应答权限提示。核对失败时先看两边的原生屏幕，避免重复发送。结束时先子后父，关闭独立 Core，撤下上述服务进程配置后重启试用实例即可恢复只读。
+
+[同步工具](../../scripts/build-alma-reader.ts)从与 Go 设计相同的锁定提交提取 Alma 的会话识别和文字处理函数，保留许可。用 `vp run build:alma --sync-sessions` 重新生成，`vp run build:alma --check-design` 同时核对设计数据和源码。升级时检查差异，用 `vp test run apps/server/src/herdr` 验证记录格式、会话隔离及丢失回复的处理，保持天枢的安全策略和路由在生成文件之外。
 
 ## 更新 Lody 的锁定文件
 

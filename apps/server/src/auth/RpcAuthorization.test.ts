@@ -69,6 +69,7 @@ describe("RPC authorization scopes", () => {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalReadScope);
     }
     for (const method of [
+      WS_METHODS.herdrControl,
       WS_METHODS.terminalAttach,
       WS_METHODS.terminalOpen,
       WS_METHODS.terminalWrite,
@@ -199,6 +200,52 @@ it.effect("requires terminal access before asking Herdr for the terminal list or
       yield* observer[WS_METHODS.herdrSnapshot](input);
     }
     expect(handled).toEqual(["list", "t2"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("rejects Herdr mutations before they reach the local Core on read-only connections", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.herdrControl> =>
+          tag !== WS_METHODS.herdrControl,
+      ),
+    );
+    const handled: string[] = [];
+    const target = { coreId: "fixture", address: "t3", createdAt: 1 };
+    const handler = group.toLayerHandler(WS_METHODS.herdrControl, ({ action }) =>
+      Effect.sync(() => {
+        handled.push(action.kind);
+        return target;
+      }),
+    );
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handler,
+          RpcAuthorization.layer([AuthTerminalReadScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthTerminalOperateScope]))),
+    );
+    for (const action of [
+      { kind: "start", agent: "claude", parent: null },
+      { kind: "send", target, from: null, text: "Review" },
+      { kind: "delegate", target, from: { ...target, address: "t2" }, text: "check" },
+      { kind: "key", target, key: "enter" },
+      { kind: "interrupt", target },
+      { kind: "end", target },
+    ] as const) {
+      const input = { coreId: "fixture", action };
+      expect(yield* reader[WS_METHODS.herdrControl](input).pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthTerminalOperateScope,
+      });
+      expect(yield* operator[WS_METHODS.herdrControl](input)).toEqual(target);
+    }
+    expect(handled).toEqual(["start", "send", "delegate", "key", "interrupt", "end"]);
   }).pipe(Effect.scoped),
 );
 

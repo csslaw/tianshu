@@ -1,8 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createHerdrSnapshotCommand } from "@t3tools/client-runtime/state/herdr";
+import {
+  createHerdrControlCommand,
+  createHerdrSnapshotCommand,
+} from "@t3tools/client-runtime/state/herdr";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   isHerdrError,
+  type HerdrControlInput,
   type HerdrError,
   type HerdrSnapshotInput,
   type HerdrTarget,
@@ -10,7 +14,7 @@ import {
   type HerdrTerminal,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -20,7 +24,11 @@ import {
   type EnvironmentPresentation,
 } from "../state/environments";
 
+import { useAlmaGo } from "../workbenchMode";
+
 const command = createHerdrSnapshotCommand(connectionAtomRuntime);
+const control = createHerdrControlCommand(connectionAtomRuntime);
+type Action = HerdrControlInput["action"];
 
 type Issue = HerdrError["reason"] | "permission" | "disconnected";
 interface Observation {
@@ -42,6 +50,10 @@ const Context = createContext<{
   includeFinished: boolean;
   showFinished: (show: boolean) => void;
   refresh: () => void;
+  canControl: boolean;
+  pending: Action["kind"] | null;
+  actionIssue: Issue | null;
+  operate: (action: Action) => Promise<boolean>;
 } | null>(null);
 
 export function useHerdr() {
@@ -51,6 +63,26 @@ export function useHerdr() {
 export function HerdrProvider({ active, children }: { active: boolean; children: ReactNode }) {
   if (!active) return children;
   return <ConnectedHerdr>{children}</ConnectedHerdr>;
+}
+
+async function applyAction(
+  environmentId: EnvironmentId,
+  coreId: string,
+  action: Action,
+): Promise<HerdrTarget | Issue> {
+  try {
+    const reply = await runAtomCommand(
+      appAtomRegistry,
+      control,
+      { environmentId, input: { coreId, action } },
+      { reportDefect: false, reportFailure: false },
+    );
+    if (reply._tag === "Success") return reply.value;
+    const error = squashAtomCommandFailure(reply);
+    return isHerdrError(error) ? error.reason : "uncertain";
+  } catch {
+    return "uncertain";
+  }
 }
 
 function ConnectedHerdr({ children }: { children: ReactNode }) {
@@ -94,6 +126,12 @@ function ObservationSession({
   permitted,
 }: ObserverProps & { permitted: boolean }) {
   const { environmentId } = environment;
+  const operator = useAtomValue(control.permissionAtom(environmentId));
+  const go = useAlmaGo();
+  const inFlight = useRef<Action["kind"] | null>(null);
+  const assisting = useRef(false);
+  const [pending, setPending] = useState<Action["kind"] | null>(null);
+  const [actionIssue, setActionIssue] = useState<Issue | null>(null);
   const [input, setInput] = useState<HerdrSnapshotInput>({ target: null, includeFinished: false });
   const [result, setResult] = useState<Observation | null>(null);
 
@@ -124,7 +162,16 @@ function ObservationSession({
           issue: isHerdrError(error) ? error.reason : "disconnected",
         });
       }
-      timer = window.setTimeout(observe, reply._tag === "Failure" ? 8_000 : target ? 2_000 : 5_000);
+      const interactive =
+        reply._tag === "Success" &&
+        target &&
+        reply.value.terminals.some(
+          (row) => row.address === target.address && row.native && row.status !== "finished",
+        );
+      timer = window.setTimeout(
+        observe,
+        reply._tag === "Failure" ? 8_000 : interactive ? 900 : target ? 2_000 : 5_000,
+      );
     };
     const stop = () => {
       current?.abort();
@@ -150,7 +197,45 @@ function ObservationSession({
           (row) => row.address === target.address && row.createdAt === target.createdAt,
         ) ?? null)
       : null;
+  const canControl = go && operator && !!snapshot?.launch;
+  const operate = async (action: Action) => {
+    if (!canControl || !snapshot || assisting.current) return false;
+    const assist =
+      inFlight.current === "delegate" && (action.kind === "key" || action.kind === "interrupt");
+    if (inFlight.current && !assist) return false;
+    if (assist) assisting.current = true;
+    else {
+      inFlight.current = action.kind;
+      setPending(action.kind);
+    }
+    setActionIssue(null);
+    const result = await applyAction(environmentId, snapshot.coreId, action);
+    if (assist) assisting.current = false;
+    else {
+      inFlight.current = null;
+      setPending(null);
+    }
+    if (typeof result === "string") {
+      setActionIssue(result);
+      setInput((current) => ({ ...current }));
+      return result === "held";
+    }
+    setInput((current) => {
+      if (current.target !== target) return { ...current };
+      if (action.kind === "end") return { target: result, includeFinished: true };
+      if (
+        action.kind === "start" ||
+        action.kind === "delegate" ||
+        (action.kind === "send" && action.from)
+      ) {
+        return { ...current, target: result };
+      }
+      return { ...current };
+    });
+    return true;
+  };
   const select = (row: HerdrTerminal | null) => {
+    setActionIssue(null);
     setInput({
       ...input,
       target:
@@ -178,7 +263,14 @@ function ObservationSession({
           });
         },
         output: selected && result?.target === target ? (snapshot?.output ?? null) : null,
-        refresh: () => setInput({ ...input }),
+        canControl,
+        pending,
+        actionIssue,
+        operate,
+        refresh: () => {
+          setActionIssue(null);
+          setInput((current) => ({ ...current }));
+        },
       }}
     >
       {children}

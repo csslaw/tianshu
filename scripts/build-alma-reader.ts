@@ -16,6 +16,7 @@ const { values } = NodeUtil.parseArgs({
     from: { type: "string" },
     update: { type: "string" },
     "check-design": { type: "boolean" },
+    "sync-sessions": { type: "boolean" },
   },
 });
 if (values["check-design"] && values.update)
@@ -42,6 +43,55 @@ if (
   /^notice(?:\.|$)/im.test(git("ls-tree", "--name-only", commit))
 ) {
   throw new Error("Review the Alma license and notices before building.");
+}
+
+const sessionsPath = NodePath.join(root, "apps/server/src/herdr/almaSessions.ts");
+
+async function sessionHelpers() {
+  const source = (name: string) => git("show", commit + ":electron/herdr/" + name + ".ts");
+  const codex = source("codex-session");
+  const transcript = source("transcript");
+  function select(body: string, name: string) {
+    const start = body.indexOf("function " + name + "(");
+    const end = body.indexOf("\n}", start);
+    if (start < 0 || end < 0) throw new Error("Review Alma helper " + name);
+    return body.slice(start, end + 2);
+  }
+  const rollout = codex.match(/^export interface Rollout \{[\s\S]*?^\}/m)?.[0];
+  if (!rollout) throw new Error("Review Alma rollout metadata.");
+  const expression = transcript.match(/^const RE_CODEX_MEM_CITATION = .+;$/m)?.[0];
+  if (!expression) throw new Error("Review Alma citation filter.");
+  const assistant = select(transcript, "lastAssistantText");
+  const block = assistant.slice(assistant.indexOf("    for (let i = lines.length"));
+  if (!block.startsWith("    for (let i = lines.length"))
+    throw new Error("Review Claude message extraction.");
+  const body = [
+    "/* Generated from yetone/alma " +
+      commit +
+      " · electron/herdr/{claude-session,codex-session,transcript}.ts\n" +
+      license.trim() +
+      "\n*/",
+    "export " + select(source("claude-session"), "parseClaudeSessionFile"),
+    rollout.slice("export ".length),
+    select(codex, "isSideThread"),
+    "export " + select(codex, "parseRolloutMeta"),
+    select(codex, "isRollout"),
+    "export " + select(codex, "parseLsofOpenRollouts"),
+    expression,
+    "export " + select(transcript, "stripCodexCitations"),
+    "export function lastAssistantText(lines: readonly string[]): string {\n" +
+      block.replace("lines[i].trim()", "(lines[i] ?? '').trim()"),
+  ].join("\n\n");
+  const { code, errors } = await format("almaSessions.ts", body);
+  if (errors.length) throw new Error("Review Alma session helper syntax.");
+  return code;
+}
+
+if (values["sync-sessions"]) {
+  if (values.update || values["check-design"]) throw new Error("Sync only the locked version.");
+  NodeFS.writeFileSync(sessionsPath, await sessionHelpers());
+  NodeProcess.stdout.write("Alma native session helpers synchronized from " + commit + "\n");
+  NodeProcess.exit(0);
 }
 
 const temp = NodeFS.realpathSync(
@@ -220,12 +270,15 @@ try {
   const designPath = NodePath.join(project, "workbench.json");
   const design = values.update || values["check-design"] ? await renderDesign() : null;
   if (values["check-design"]) {
+    if ((await sessionHelpers()) !== NodeFS.readFileSync(sessionsPath, "utf8"))
+      throw new Error("Review native session changes with build:alma --sync-sessions.");
     if (design !== NodeFS.readFileSync(designPath, "utf8"))
       throw new Error("Alma Go workbench changed. Review the native controls before updating.");
     NodeProcess.stdout.write("Alma Go workbench matches " + commit + "\n");
   } else {
     buildReader();
     if (values.update && design) {
+      NodeFS.writeFileSync(sessionsPath, await sessionHelpers());
       NodeFS.writeFileSync(designPath, design);
       NodeFS.writeFileSync(
         NodePath.join(project, "source.json"),

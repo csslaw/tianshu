@@ -5,6 +5,7 @@ import {
   CheckIcon,
   CopyIcon,
   EyeIcon,
+  RadioIcon,
   RefreshCwIcon,
   SquareTerminalIcon,
 } from "lucide-react";
@@ -18,8 +19,17 @@ import { isElectron } from "../env";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useHerdr } from "./HerdrProvider";
 import { useStatusLabel } from "./HerdrSidebar";
+import { NativeBar, NativeInput, NativeStart } from "./NativeSession";
 
-function TerminalOutput({ text, complete }: { text: string; complete: boolean }) {
+function TerminalOutput({
+  text,
+  complete,
+  live,
+}: {
+  text: string;
+  complete: boolean;
+  live: boolean;
+}) {
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const viewport = useRef<HTMLPreElement>(null);
@@ -67,7 +77,7 @@ function TerminalOutput({ text, complete }: { text: string; complete: boolean })
       </pre>
       <div className="mt-2 flex min-h-9 shrink-0 items-center gap-1 border-t border-border/70 pt-2 text-xs text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">
-          {complete ? gt("Read only") : gt("Read only · Recent output")}
+          {live ? gt("Live screen") : complete ? gt("Read only") : gt("Read only · Recent output")}
         </span>
         <Button
           size="sm"
@@ -92,14 +102,16 @@ function TerminalOutput({ text, complete }: { text: string; complete: boolean })
   );
 }
 
-function EmptyObservation() {
+function useIssueText(issue: NonNullable<ReturnType<typeof useHerdr>>["issue"]) {
   const gt = useGT();
-  const state = useHerdr();
-  const { isMobile, setOpenMobile, setOpen } = useSidebar();
-  const { issue, snapshot, target, selected } = state ?? {};
-  const problem = issue
+  return issue
     ? {
         permission: gt("Terminal read access is required on this machine."),
+        held: gt("The task was sent. Check the child session and return the result manually."),
+        unsupported: gt("Native sessions are not enabled on this machine."),
+        blocked: gt("Use the terminal keys to answer the prompt."),
+        busy: gt("The terminal is busy. Check for active children or a draft."),
+        uncertain: gt("Delivery is uncertain. Check the terminal before trying again."),
         disconnected: gt("Cannot reach this Tianshu server. Check its connection and version."),
         offline: gt("Herdr Core is offline. Run hc server start on the selected machine."),
         incompatible: gt("This version of Herdr Core does not support the observation protocol."),
@@ -108,6 +120,15 @@ function EmptyObservation() {
         unavailable: gt("The terminal is unavailable. Select it again or refresh the list."),
       }[issue]
     : null;
+}
+
+function EmptyObservation() {
+  const gt = useGT();
+  const state = useHerdr();
+  const { isMobile, setOpenMobile, setOpen } = useSidebar();
+  const { issue, snapshot, target, selected } = state ?? {};
+  const problem = useIssueText(issue ?? null);
+  if (state?.canControl && !target) return <NativeStart />;
   const description =
     problem ??
     (!snapshot || selected
@@ -148,6 +169,15 @@ export function HerdrPage() {
   const labels = useStatusLabel();
   const back = useNavigateToMainApp();
   const selected = state?.selected;
+  const [drafts] = useState(() => new Map<string, string>());
+  const actionProblem = useIssueText(state?.actionIssue ?? null);
+  const live = Boolean(state?.canControl && selected?.native && selected.status !== "finished");
+  const id = [
+    state?.environment.environmentId,
+    state?.snapshot?.coreId,
+    selected?.address,
+    selected?.createdAt,
+  ].join(":");
   return (
     <SidebarInset className="h-dvh min-h-0 min-w-0 overflow-hidden" data-testid="herdr-page">
       <WorkspacePageHeader electron={isElectron} showQuota={false}>
@@ -175,8 +205,17 @@ export function HerdrPage() {
         <div className="flex shrink-0 items-center gap-2 text-2xs text-muted-foreground [-webkit-app-region:no-drag]">
           <span className="hidden sm:inline">{state?.snapshot?.version}</span>
           <span className="flex items-center gap-1">
-            <EyeIcon className="size-3.5" />
-            {gt("Read only")}
+            {live || (state?.canControl && !selected) ? (
+              <>
+                <RadioIcon className="size-3.5" />
+                {gt("Native execution")}
+              </>
+            ) : (
+              <>
+                <EyeIcon className="size-3.5" />
+                {gt("Read only")}
+              </>
+            )}
           </span>
           <Button
             size="icon-sm"
@@ -190,9 +229,17 @@ export function HerdrPage() {
         </div>
       </WorkspacePageHeader>
       <main className="mx-2 mb-3 flex min-h-0 flex-1 flex-col rounded-xl bg-card px-4 pt-4 pb-3 sm:mx-5 sm:mb-5">
+        {actionProblem && (
+          <div
+            className="mb-2 shrink-0 rounded-lg bg-destructive/10 p-2 text-xs text-destructive"
+            role="alert"
+          >
+            {actionProblem}
+          </div>
+        )}
         {selected && state?.output ? (
           <>
-            <div className="mb-5 flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+            <div className="mb-2 flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
               <SquareTerminalIcon className="size-4" />
               <span className="truncate">{selected.program}</span>
               <code>{selected.address}</code>
@@ -200,7 +247,9 @@ export function HerdrPage() {
                 {labels[selected.status]} {selected.exitCode}
               </span>
             </div>
-            <TerminalOutput key={selected.address} {...state.output} />
+            {live && <NativeBar key={id} />}
+            <TerminalOutput key={id} {...state.output} live={live} />
+            {live && <NativeInput key={id} drafts={drafts} />}
           </>
         ) : (
           <EmptyObservation />
