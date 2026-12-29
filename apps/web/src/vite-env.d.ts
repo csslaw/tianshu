@@ -4,6 +4,7 @@ import type { DesktopBridge, ThreadId } from "@t3tools/contracts";
 
 interface ImportMetaEnv {
   readonly VITE_TIANSHU_ALMA_GO_TRIAL?: string;
+  readonly VITE_TIANSHU_HERDR_CHAT?: string;
   readonly VITE_HTTP_URL: string;
   readonly VITE_WS_URL: string;
   readonly VITE_HOSTED_APP_URL: string;

@@ -7,6 +7,7 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import {
   isHerdrError,
   type HerdrControlInput,
+  type HerdrConversation,
   type HerdrError,
   type HerdrSnapshotInput,
   type HerdrTarget,
@@ -15,6 +16,15 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
+import {
+  asTarget,
+  chatTitle,
+  draftKey,
+  operationSlots,
+  sessionKey,
+  sessionTarget,
+} from "./nativeChat.logic";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -50,19 +60,35 @@ const Context = createContext<{
   includeFinished: boolean;
   showFinished: (show: boolean) => void;
   refresh: () => void;
+  observing: boolean;
   canControl: boolean;
   pending: Action["kind"] | null;
   actionIssue: Issue | null;
-  operate: (action: Action) => Promise<boolean>;
+  operate: (action: Action, opening?: string) => Promise<boolean>;
+  chat: boolean;
+  drafts: Map<string, string>;
+  titles: ReadonlyMap<string, string>;
+  conversation: HerdrConversation | undefined;
+  screen: boolean;
+  showScreen: (open: boolean) => void;
+  earlier: (before: number) => Promise<HerdrConversation | undefined>;
 } | null>(null);
 
 export function useHerdr() {
   return useContext(Context);
 }
 
-export function HerdrProvider({ active, children }: { active: boolean; children: ReactNode }) {
-  if (!active) return children;
-  return <ConnectedHerdr>{children}</ConnectedHerdr>;
+export function HerdrProvider({
+  active,
+  chat,
+  children,
+}: {
+  active: boolean;
+  chat: boolean;
+  children: ReactNode;
+}) {
+  if (!active && !chat) return children;
+  return <ConnectedHerdr chat={chat}>{children}</ConnectedHerdr>;
 }
 
 async function applyAction(
@@ -85,17 +111,20 @@ async function applyAction(
   }
 }
 
-function ConnectedHerdr({ children }: { children: ReactNode }) {
+function ConnectedHerdr({ children, chat }: { children: ReactNode; chat: boolean }) {
+  const machine = useParams({ strict: false, select: (params) => params.machine });
   const primary = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const [chosen, changeEnvironment] = useState<EnvironmentId | null>(null);
-  const environment =
-    environments.find((item) => item.environmentId === (chosen ?? primary)) ?? environments[0];
+  const environment = chat
+    ? environments.find((item) => item.environmentId === (machine ?? primary))
+    : (environments.find((item) => item.environmentId === (chosen ?? primary)) ?? environments[0]);
   if (!environment) return children;
   return (
     <Observer
       key={environment.environmentId}
       environment={environment}
+      chat={chat}
       environments={environments}
       changeEnvironment={changeEnvironment}
     >
@@ -105,6 +134,7 @@ function ConnectedHerdr({ children }: { children: ReactNode }) {
 }
 
 interface ObserverProps {
+  chat: boolean;
   environment: EnvironmentPresentation;
   environments: EnvironmentPresentation[];
   changeEnvironment: (id: EnvironmentId) => void;
@@ -118,7 +148,19 @@ function Observer(props: ObserverProps) {
   );
 }
 
+function viewRequest(
+  chat: boolean,
+  session: string | undefined,
+  screen: boolean,
+  options: HerdrSnapshotInput,
+): HerdrSnapshotInput {
+  if (!chat) return options;
+  const target = sessionTarget(session);
+  return { target, includeFinished: true, ...(target ? { conversation: { screen } } : {}) };
+}
+
 function ObservationSession({
+  chat,
   environment,
   environments,
   changeEnvironment,
@@ -128,19 +170,55 @@ function ObservationSession({
   const { environmentId } = environment;
   const operator = useAtomValue(control.permissionAtom(environmentId));
   const go = useAlmaGo();
-  const inFlight = useRef<Action["kind"] | null>(null);
-  const assisting = useRef(false);
-  const [pending, setPending] = useState<Action["kind"] | null>(null);
-  const [actionIssue, setActionIssue] = useState<Issue | null>(null);
-  const [input, setInput] = useState<HerdrSnapshotInput>({ target: null, includeFinished: false });
+  const inFlight = useRef(new Map<string, Action["kind"]>());
+  const [operations, setOperations] = useState(() => new Map<string, Action["kind"]>());
+  const [actionIssue, setActionIssue] = useState<{ key: string; reason: Issue } | null>(null);
+  const [options, setInput] = useState<HerdrSnapshotInput>({
+    target: null,
+    includeFinished: false,
+  });
+  const session = useParams({ strict: false, select: (params) => params.session });
+  const slot = chat ? (session ?? "new") : "terminal";
+  const pending = operations.get(slot) ?? null;
+  const [screenFor, setScreenFor] = useState<string | null>(null);
+  const screen = !!session && session === screenFor;
+  const input = viewRequest(chat, session, screen, options);
+  const navigate = useNavigate();
+  const router = useRouter();
+  const [drafts] = useState(() => new Map<string, string>());
+  const [titles, setTitles] = useState(() => new Map<string, string>());
+  const openChat = (to: HerdrTarget) => {
+    setScreenFor(null);
+    setActionIssue(null);
+    void navigate({
+      to: "/chat/$machine/$session",
+      params: { machine: environmentId, session: sessionKey(to) },
+    });
+  };
   const [result, setResult] = useState<Observation | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving a new conversation must revoke its unsent first-turn intent, even when coming back via browser history.
+  useEffect(() => {
+    const targetOnRoute = chat ? sessionTarget(session) : null;
+    if (!targetOnRoute) return;
+    const disarm = () => {
+      drafts.delete(draftKey(environmentId, targetOnRoute, "opening"));
+    };
+    const unsubscribe = router.subscribe("onBeforeNavigate", disarm);
+    document.addEventListener("visibilitychange", disarm);
+    return () => {
+      document.removeEventListener("visibilitychange", disarm);
+      unsubscribe();
+    };
+  }, [drafts, environmentId, router, session, chat]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one in-flight observation per visible Herdr view, cancelled on target, connection or permission change.
   useEffect(() => {
-    if (!permitted) return;
-    const { target } = input;
+    if (!permitted || (chat && !go)) return;
+    const request = viewRequest(chat, session, screen, options);
+    const { target } = request;
     let timer: number | undefined;
     let current: AbortController | undefined;
+    let page: HerdrConversation | undefined;
     const observe = async () => {
       if (document.hidden) return;
       const controller = new AbortController();
@@ -148,13 +226,34 @@ function ObservationSession({
       const reply = await runAtomCommand(
         appAtomRegistry,
         command,
-        { environmentId, input },
+        {
+          environmentId,
+          input:
+            page && request.conversation
+              ? { ...request, conversation: { ...request.conversation, revision: page.revision } }
+              : request,
+        },
         { signal: controller.signal, reportDefect: false, reportFailure: false },
       );
       if (controller.signal.aborted) return;
       if (reply._tag === "Success") {
-        setResult({ snapshot: reply.value, issue: null, target });
+        const updated = reply.value.conversation;
+        page = updated && !updated.messages && updated.revision === page?.revision ? page : updated;
+        const first =
+          page?.before === null ? page.messages?.find((m) => m.role === "user") : undefined;
+        if (first && target) {
+          const key = sessionKey(target);
+          setTitles((previous) =>
+            previous.has(key) ? previous : new Map(previous).set(key, chatTitle(first.text)),
+          );
+        }
+        setResult({
+          snapshot: page ? { ...reply.value, conversation: page } : reply.value,
+          issue: null,
+          target,
+        });
       } else {
+        if (target) drafts.delete(draftKey(environmentId, target, "opening"));
         const error = squashAtomCommandFailure(reply);
         setResult({
           snapshot: null,
@@ -187,38 +286,82 @@ function ObservationSession({
       stop();
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [environmentId, permitted, input]);
+  }, [drafts, environmentId, permitted, chat, go, session, screen, options]);
 
   const { target, includeFinished } = input;
+  const matched =
+    target && result?.target
+      ? sessionKey(result.target) === sessionKey(target)
+      : result?.target === target;
   const snapshot = permitted ? (result?.snapshot ?? null) : null;
   const selected =
-    target && snapshot?.coreId === target.coreId
+    target && (!chat || matched) && snapshot?.coreId === target.coreId
       ? (snapshot.terminals.find(
           (row) => row.address === target.address && row.createdAt === target.createdAt,
         ) ?? null)
       : null;
-  const canControl = go && operator && !!snapshot?.launch;
-  const operate = async (action: Action) => {
-    if (!canControl || !snapshot || assisting.current) return false;
-    const assist =
-      inFlight.current === "delegate" && (action.kind === "key" || action.kind === "interrupt");
-    if (inFlight.current && !assist) return false;
-    if (assist) assisting.current = true;
-    else {
-      inFlight.current = action.kind;
-      setPending(action.kind);
+  const canControl =
+    go && operator && !!snapshot?.launch && (!chat || !!snapshot.launch.chatProjectId);
+  const earlier = async (before: number) => {
+    if (!chat || !target || !selected?.native || !permitted) return undefined;
+    const reply = await runAtomCommand(
+      appAtomRegistry,
+      command,
+      { environmentId, input: { ...input, conversation: { screen: false, before } } },
+      { reportDefect: false, reportFailure: false },
+    );
+    return reply._tag === "Success" ? reply.value.conversation : undefined;
+  };
+  const operate = async (action: Action, opening?: string) => {
+    const at = router.state.location;
+    if (!canControl || !snapshot || (chat && target && !matched)) return false;
+    if (chat && (action.kind === "key" || action.kind === "interrupt")) {
+      drafts.delete(draftKey(environmentId, action.target, "opening"));
     }
+    const slots = operationSlots(action, chat);
+    const occupied = slots.some((key) => inFlight.current.has(key));
+    const assist =
+      (action.kind === "key" || action.kind === "interrupt") &&
+      inFlight.current.get(slots[0]!) === "delegate";
+    if (occupied && !assist) return false;
+    const locks = assist ? slots.map((key) => "assist/" + key) : slots;
+    if (locks.some((key) => inFlight.current.has(key))) return false;
+    for (const key of locks) inFlight.current.set(key, action.kind);
+    setOperations(new Map(inFlight.current));
     setActionIssue(null);
     const result = await applyAction(environmentId, snapshot.coreId, action);
-    if (assist) assisting.current = false;
-    else {
-      inFlight.current = null;
-      setPending(null);
-    }
+    for (const key of locks) inFlight.current.delete(key);
+    setOperations(new Map(inFlight.current));
     if (typeof result === "string") {
-      setActionIssue(result);
+      setActionIssue({ key: slot, reason: result });
       setInput((current) => ({ ...current }));
       return result === "held";
+    }
+    if (chat) {
+      if (action.kind === "start" && opening) {
+        drafts.set(draftKey(environmentId, result, "direct"), opening);
+        if (at === router.state.location)
+          drafts.set(draftKey(environmentId, result, "opening"), opening);
+      }
+      const title =
+        opening ?? (action.kind === "send" || action.kind === "delegate" ? action.text : null);
+      if (title) {
+        const key = sessionKey(
+          action.kind === "send" || action.kind === "delegate" ? action.target : result,
+        );
+        setTitles((previous) =>
+          previous.has(key) ? previous : new Map(previous).set(key, chatTitle(title)),
+        );
+      }
+      if (
+        at === router.state.location &&
+        (action.kind === "start" ||
+          action.kind === "delegate" ||
+          (action.kind === "send" && action.from && sessionKey(result) !== session))
+      )
+        openChat(result);
+      setInput((current) => ({ ...current }));
+      return true;
     }
     setInput((current) => {
       if (current.target !== target) return { ...current };
@@ -236,6 +379,7 @@ function ObservationSession({
   };
   const select = (row: HerdrTerminal | null) => {
     setActionIssue(null);
+    if (chat && row && snapshot) return openChat(asTarget(snapshot.coreId, row));
     setInput({
       ...input,
       target:
@@ -262,10 +406,18 @@ function ObservationSession({
             includeFinished: show,
           });
         },
-        output: selected && result?.target === target ? (snapshot?.output ?? null) : null,
+        output: selected && matched ? (snapshot?.output ?? null) : null,
+        observing: !result || !matched,
         canControl,
+        chat: chat && go,
+        drafts,
+        titles,
+        conversation: selected && matched ? snapshot?.conversation : undefined,
+        screen,
+        showScreen: (open) => setScreenFor(open ? (session ?? null) : null),
+        earlier,
         pending,
-        actionIssue,
+        actionIssue: actionIssue?.key === slot ? actionIssue.reason : null,
         operate,
         refresh: () => {
           setActionIssue(null);

@@ -297,6 +297,15 @@ html [data-alma][data-alma-go] {
 [data-go-column] [data-chat-composer-body] {
   padding: 13px 10px 5px;
 }
+[data-go-column] [data-native-message] [data-chat-composer-body] {
+  padding: 2px 4px;
+}
+[data-go-column] [data-native-message] textarea {
+  display: block;
+  resize: none;
+  padding-inline: 0;
+  max-height: min(28svh, 16rem);
+}
 [data-go-column] [data-chat-composer-footer] {
   --control-radius: var(--ag-row-radius);
 }

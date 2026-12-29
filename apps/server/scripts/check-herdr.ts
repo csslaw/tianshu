@@ -10,6 +10,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type { HerdrControlInput, HerdrTarget } from "@t3tools/contracts";
 import { controlCore, observeCore } from "../src/herdr/core.ts";
+import { NativeChatIndex } from "../src/herdr/nativeChat.ts";
 import type { NativeLaunch } from "../src/herdr/native.ts";
 
 const { values } = NodeUtil.parseArgs({ options: { binary: { type: "string" } } });
@@ -96,6 +97,7 @@ try {
     const config: NativeLaunch = {
       cwd: root,
       owner: session,
+      chatProjectId: "fixture",
       agents: [
         { agent: "claude", argv: echo, model: null, sessionHome: root },
         { agent: "codex", argv: echo, model: null },
@@ -143,13 +145,46 @@ try {
     );
     if (!report.output?.text.includes('<hc from="' + child.address + '">verified-42</hc>'))
       throw new Error("Missing the verified result or child attribution.");
+    const history = new NativeChatIndex();
+    const chat = (revision?: string) =>
+      observeCore(
+        socket,
+        {
+          target: child,
+          includeFinished: true,
+          conversation: { screen: false, ...(revision ? { revision } : {}) },
+        },
+        AbortSignal.timeout(4000),
+        config,
+        history,
+      );
+    const view = await chat();
+    const messages = view.conversation?.messages;
+    if (
+      view.output ||
+      !view.conversation ||
+      messages?.length !== 2 ||
+      messages[0]?.from !== parent.address ||
+      messages[0]?.text !== "count-41" ||
+      messages[1]?.role !== "assistant" ||
+      messages[1]?.text !== "verified-42"
+    )
+      throw new Error("The ordinary chat did not receive the verified native exchange.");
+    const cached = await chat(view.conversation.revision);
+    if (
+      cached.conversation?.revision !== view.conversation.revision ||
+      cached.conversation.messages
+    )
+      throw new Error("Unchanged conversation history was lost or retransmitted.");
     await relay(parent, child, "review-41");
     await relay(child, parent, "answer-42");
     await control({ kind: "key", target: child, key: "esc" });
     await control({ kind: "end", target: child });
+    if ((await chat()).conversation?.messages?.[1]?.text !== "verified-42")
+      throw new Error("A stopped chat lost its verified history.");
     await control({ kind: "end", target: parent });
     NodeProcess.stdout.write(
-      `Herdr Core ${list.version} passed observation, parent/child launch, verified reply, two-way delivery, keys and shutdown (local fixtures).\n`,
+      `Herdr Core ${list.version} passed observation, chat history, parent/child launch, verified reply, two-way delivery, keys and shutdown (local fixtures).\n`,
     );
   } finally {
     hc("server", "stop");

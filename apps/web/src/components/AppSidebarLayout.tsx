@@ -7,6 +7,7 @@ import {
   selectWorkbenchLayout,
   useWorkbenchMode,
 } from "../workbenchMode";
+import { trialChat } from "../herdr/nativeChat.logic";
 import { HerdrProvider } from "../herdr/HerdrProvider";
 import { HerdrSidebar } from "../herdr/HerdrSidebar";
 import "../alma/workbench.css";
@@ -491,7 +492,7 @@ export function AppSidebarLayout({
   return (
     <AlmaLayoutContext value={layout}>
       {almaGo ? <style>{goDesign}</style> : null}
-      <HerdrProvider active={herdr}>
+      <HerdrProvider active={herdr} chat={!herdr && trialChat}>
         <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
           <SidebarProvider
             suspended={workbenchMode === "focus" && !pathname.startsWith("/settings") && !herdr}

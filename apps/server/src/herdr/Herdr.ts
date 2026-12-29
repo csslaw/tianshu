@@ -15,6 +15,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { controlCore, observeCore } from "./core.ts";
+import { NativeChatIndex } from "./nativeChat.ts";
 import { nativeLaunch } from "./native.ts";
 
 export class Herdr extends Context.Service<
@@ -55,6 +56,7 @@ const endpoint = Effect.gen(function* () {
 
 const make = Effect.gen(function* () {
   const socket = yield* endpoint;
+  const history = new NativeChatIndex();
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
   const launch = nativeLaunch(yield* HostProcess.Environment);
@@ -79,7 +81,7 @@ const make = Effect.gen(function* () {
   const snapshot = Effect.fn("Herdr.snapshot")(function* (input: HerdrSnapshotInput) {
     if (!socket) return yield* new HerdrError({ reason: "offline" });
     return yield* Effect.tryPromise({
-      try: (signal) => observeCore(socket, input, signal, launch),
+      try: (signal) => observeCore(socket, input, signal, launch, history),
       catch: (error) => (isHerdrError(error) ? error : new HerdrError({ reason: "offline" })),
     }).pipe(
       Effect.timeoutOrElse({

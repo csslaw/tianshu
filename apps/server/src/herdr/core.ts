@@ -13,6 +13,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { launchChoices, launchParams, managedAgent, type NativeLaunch } from "./native.ts";
+import type { NativeChatIndex } from "./nativeChat.ts";
 import { nativeReply } from "./nativeReply.ts";
 
 // Generation 1 plain JSON-RPC. Decode only the fields the adapter consumes.
@@ -208,6 +209,7 @@ export function observeCore(
   input: HerdrSnapshotInput,
   signal: AbortSignal,
   config?: NativeLaunch,
+  history?: NativeChatIndex,
 ): Promise<HerdrSnapshot> {
   return withCore(path, input.includeFinished, signal, async (hello, list, request) => {
     const launch = config && supportsControl(hello) ? config : undefined;
@@ -220,7 +222,36 @@ export function observeCore(
       target && target.coreId === hello.core.id
         ? terminals.find((t) => t.address === target.address && t.createdAt === target.createdAt)
         : undefined;
-    if (current) {
+    let conversation;
+    if (current?.native && launch?.chatProjectId && history && input.conversation && target) {
+      const agent = current.native.agent;
+      const home = launch.agents.find((a) => a.agent === agent)?.sessionHome;
+      const row = list.terminals.find(
+        (t) => t.address === target.address && t.created_ms === target.createdAt,
+      );
+      if (home && row)
+        conversation = await history.read(
+          {
+            target,
+            agent,
+            home,
+            cwd: row.cwd,
+            pid: row.pid ?? undefined,
+            turn: row.turn ?? 0,
+            finished: row.state === "finished",
+          },
+          input.conversation,
+          signal,
+        );
+    }
+    if (
+      current &&
+      (!input.conversation ||
+        input.conversation.screen ||
+        current.status === "blocked" ||
+        current.status === "error" ||
+        current.status === "unknown")
+    ) {
       // Requesting scrollback makes Core scroll a live fullscreen TUI to reconstruct its history.
       const lines = current.native && current.status !== "finished" ? 0 : 200;
       const read = decodeOutput(
@@ -238,6 +269,7 @@ export function observeCore(
       ...(launch ? { launch: launchChoices(launch) } : {}),
       terminals,
       hiddenFinished: list.hidden_finished,
+      ...(conversation ? { conversation } : {}),
       output,
     };
   });

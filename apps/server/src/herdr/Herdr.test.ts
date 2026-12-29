@@ -245,6 +245,23 @@ it.live(
       expect(view.terminals[1]?.native).toEqual({ agent: "claude", parent: "t7" });
       expect(view.terminals[2]?.native).toBeUndefined();
       expect(JSON.stringify(view)).not.toMatch(/guarded|isolated|private/);
+      expect(view.launch?.chatProjectId).toBeUndefined();
+      const chat = yield* observer(core.path, { ...env, TIANSHU_HERDR_CHAT_PROJECT_ID: "demo" });
+      const page = (address: string, screen = false, createdAt = target.createdAt) =>
+        chat.snapshot({
+          target: { ...target, address, createdAt },
+          includeFinished: true,
+          conversation: { screen },
+        });
+      const idle = yield* page("t7");
+      expect(idle.launch?.chatProjectId).toBe("demo");
+      expect(idle.launch?.chatRootHash).toEqual(expect.any(Number));
+      expect(JSON.stringify(idle)).not.toMatch(/guarded|isolated|private/);
+      expect(idle.output).toBeNull();
+      expect((yield* page("t7", true, 99)).output).toBeNull();
+      expect(views).toHaveLength(1);
+      expect((yield* page("t11")).output?.text).toBe("Current screen");
+      expect((yield* page("t7", true)).output?.text).toBe("Current screen");
       const send = (address: string, from: typeof target | null = null) =>
         api.control(apply({ kind: "send", target: { ...target, address }, from, text: "review" }));
       for (const address of ["t9", "t10", "t12", "machine/t7"]) {

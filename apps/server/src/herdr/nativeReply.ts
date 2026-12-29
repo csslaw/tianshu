@@ -50,7 +50,10 @@ async function readChunk(file: string, max: number, part: "head" | "tail") {
   }
 }
 
-async function transcript(job: Assignment, signal: AbortSignal) {
+export async function transcript(
+  job: Pick<Assignment, "agent" | "pid" | "home" | "cwd">,
+  signal: AbortSignal,
+) {
   const { agent, pid, home, cwd } = job;
   if (agent === "claude") {
     // A CLI profile can share the sessions directory. The individual PID and log files must be regular files.
@@ -101,7 +104,7 @@ export async function codexTranscript(
   return found;
 }
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};

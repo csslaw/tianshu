@@ -1,9 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodePath from "node:path";
+import * as Hash from "effect/Hash";
 import { HerdrError, type HerdrAgent, type HerdrSnapshot } from "@t3tools/contracts";
 
 export interface NativeLaunch {
   readonly owner: string;
+  readonly chatProjectId?: string;
   readonly cwd: string;
   readonly agents: ReadonlyArray<{
     readonly agent: HerdrAgent;
@@ -44,12 +46,19 @@ export function nativeLaunch(env: NodeJS.ProcessEnv): NativeLaunch | undefined {
       argv: [program, ...options, ...(model ? ["--model", model] : [])],
     });
   }
-  return agents.length ? { cwd, owner, agents } : undefined;
+  const project = env.TIANSHU_HERDR_CHAT_PROJECT_ID?.trim();
+  return agents.length
+    ? { cwd, owner, agents, ...(project ? { chatProjectId: project } : {}) }
+    : undefined;
 }
 
 export function launchChoices(config: NativeLaunch): NonNullable<HerdrSnapshot["launch"]> {
   return {
     workspace: NodePath.basename(config.cwd),
+    // This detects a moved project in the UI. Only config.cwd determines where the CLI runs.
+    ...(config.chatProjectId
+      ? { chatProjectId: config.chatProjectId, chatRootHash: Hash.string(config.cwd) }
+      : {}),
     agents: config.agents.map(({ agent, argv, model, routedModel, sessionHome }) => ({
       canRelay: !!sessionHome,
       agent,

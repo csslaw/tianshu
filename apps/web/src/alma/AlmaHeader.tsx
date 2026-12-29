@@ -19,6 +19,8 @@ import { useAlmaGo, useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { NativeChatList } from "../herdr/NativeChatList";
+import { trialChat } from "../herdr/nativeChat.logic";
 import { AlmaSideToggle } from "./upstream/AlmaSideToggle";
 
 export function WorkbenchLayoutButton({ onChange }: { onChange: () => void }) {
@@ -202,6 +204,7 @@ export function AlmaHeader({
           else void back();
         }}
       />
+      {go && trialChat && !herdr ? <NativeChatList /> : null}
     </>
   );
 }

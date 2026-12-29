@@ -295,6 +295,8 @@ const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidErro
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
 import { BuildingIcon, PlayIcon, ReplyIcon, SendIcon } from "lucide-react";
+import { NativeDraft } from "../../herdr/NativeDraft";
+import { trialChat } from "../../herdr/nativeChat.logic";
 import { useAlmaLayout } from "../../workbenchMode";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
@@ -564,6 +566,20 @@ const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
+  const editor = <ProviderComposer {...props} />;
+  return trialChat &&
+    props.routeKind === "draft" &&
+    props.draftId &&
+    !props.multipleModelSelections ? (
+    <NativeDraft id={props.draftId} key={props.draftId}>
+      {editor}
+    </NativeDraft>
+  ) : (
+    editor
+  );
+});
+
+const ProviderComposer = memo(function ProviderComposer(props: ChatComposerProps) {
   const alma = useAlmaLayout();
   const gt = useGT();
   const uiText = useUiText();

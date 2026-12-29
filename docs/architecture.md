@@ -8,7 +8,7 @@
 智能体 → MCP 工具 → 工具权限与调用身份 ──────────────────────┘
                                               ├→ 会话命令 → 事件事务 → 执行队列 → 驱动 → 原生工具
                                               ├→ 领域服务 → 各自的持久化与订阅
-                                              └→ Herdr 服务 → 本机 Core → 独立原生终端
+                                              └→ Herdr 服务 → 本机 Core → 原生会话与父子协作
 ```
 
 图中箭头表示调用。编译时客户端和服务端共同依赖 contracts。MCP 有独立的身份与工具权限检查，只有开放给工具的操作才走这个入口。随行客户端另有[连接服务](../tianshu-pocket/README.md)，需要单独核对支持范围。
@@ -39,7 +39,11 @@
 
 **观察终端。** [Herdr 页](../apps/web/src/herdr/)经[共享命令](../packages/client-runtime/src/state/herdr.ts)请求 [herdr.snapshot](../packages/contracts/src/herdr.ts)。目标环境检查 `terminal:read` 后，由[服务](../apps/server/src/herdr/)连接同一台机器上的 Core。先列出本地终端，选中后才读最近输出。每次读取都核对 Core 标识、地址与创建时间，防止旧地址被复用。视图隐藏或离开时停止刷新。
 
-**原生协作。** 在 [Alma Go 的 Herdr 页](../apps/web/src/herdr/NativeSession.tsx)，`herdr.control` 另查 `terminal:operate` 和[宿主启动配置](../apps/server/src/herdr/native.ts)。[适配器](../apps/server/src/herdr/core.ts)把启动、发送、按键、中断和结束交给独立 Core。Core 持有终端和父子关系，Claude Code 和 Codex 自己执行、处理权限和保存记录。这个入口不经过 T3 的 provider 或 ACP。每次操作重新核对实例、创建时间、标签、程序参数和目录。客户端只选代理、终端和有限动作。禁止结束仍有活动子终端的父会话。
+**Alma Go 原生聊天。** 试用构建和宿主同时开启后，[普通新建入口](../apps/web/src/herdr/NativeDraft.tsx)只接管指定本地项目的全新单模型草稿。已经输入内容的原有草稿、工作树、远端调度和其他项目沿用原链路。选择「更多模型与工具」会把尚未发送的文字交给原输入框。已有线程不变更身份。原生会话独立列在聊天侧栏，URL 用目标环境、Core 实例、地址和创建时间区分。首条只在当前页面等到新 CLI 空闲才提交，碰到确认提示或离开后留作草稿。
+
+[原生对话](../apps/web/src/herdr/NativeConversation.tsx)请求同一个快照，由[服务端](../apps/server/src/herdr/nativeChat.ts)根据受管进程和固定工作目录定位记录。返回用户与助手文字、工具名，按文件字节分页。没有新内容时只回版本。会话记录留在 CLI，服务内存只记核实过的文件身份。进程结束后，当前服务仍可读取同一文件，服务重启后不会按短地址猜测历史。只有用户打开实时画面或 CLI 需要处理时才请求屏幕。
+
+**原生协作。** [普通聊天和 Herdr 页](../apps/web/src/herdr/NativeSession.tsx)共用操作逻辑。`herdr.control` 另查 `terminal:operate` 和[宿主启动配置](../apps/server/src/herdr/native.ts)。[适配器](../apps/server/src/herdr/core.ts)把启动、发送、按键、中断和结束交给独立 Core。Core 持有终端和父子关系，Claude Code 和 Codex 自己执行、处理权限和保存记录。这个入口不经过 T3 的 provider 或 ACP。每次操作重新核对实例、创建时间、标签、程序参数和目录。客户端只选代理、终端和有限动作。禁止结束仍有活动子终端的父会话。
 
 派工和回传均使用 Core 的 `caller`，只能在直接父子之间传递。默认由用户审阅再发送。单次勾选自动回传时，服务等待子轮结束，通过[上游解析函数](../apps/server/src/herdr/almaSessions.ts)定位当前进程记录。[回传核对](../apps/server/src/herdr/nativeReply.ts)只采用派工后精确匹配的最终文字，再查双方轮次和进程。超时、拦截、换轮或记录缺失时不猜测、不自动重发。原生 CLI 的权限提示交给用户。
 

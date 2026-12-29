@@ -61,6 +61,9 @@ async function sessionHelpers() {
   if (!rollout) throw new Error("Review Alma rollout metadata.");
   const expression = transcript.match(/^const RE_CODEX_MEM_CITATION = .+;$/m)?.[0];
   if (!expression) throw new Error("Review Alma citation filter.");
+  const wrappers = transcript.match(/^const RE_LEADING_TAG = .+;$/m)?.[0];
+  const reminder = transcript.match(/^const RE_SYSTEM_REMINDER = .+;$/m)?.[0];
+  if (!wrappers || !reminder) throw new Error("Review Alma context filters.");
   const assistant = select(transcript, "lastAssistantText");
   const block = assistant.slice(assistant.indexOf("    for (let i = lines.length"));
   if (!block.startsWith("    for (let i = lines.length"))
@@ -78,6 +81,12 @@ async function sessionHelpers() {
     select(codex, "isRollout"),
     "export " + select(codex, "parseLsofOpenRollouts"),
     expression,
+    wrappers,
+    "export " + reminder,
+    "export " + select(transcript, "isMachineMessage"),
+    "export " + select(transcript, "isCodexContext"),
+    "export " +
+      select(transcript, "isGuardianAssessment").replace("fence[1].trim()", "fence[1]!.trim()"),
     "export " + select(transcript, "stripCodexCitations"),
     "export function lastAssistantText(lines: readonly string[]): string {\n" +
       block.replace("lines[i].trim()", "(lines[i] ?? '').trim()"),

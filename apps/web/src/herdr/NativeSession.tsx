@@ -1,4 +1,4 @@
-import type { HerdrAgent, HerdrSnapshot, HerdrTarget, HerdrTerminal } from "@t3tools/contracts";
+import type { HerdrAgent, HerdrSnapshot } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   ArrowUpIcon,
@@ -11,7 +11,14 @@ import {
   PowerIcon,
   SquareIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
+import { NativeMessageBox } from "./NativeMessageBox";
+import {
+  asTarget,
+  draftKey as chatDraftKey,
+  initialReport,
+  shouldSendFirst,
+} from "./nativeChat.logic";
 import { ClaudeAI, OpenAI } from "../components/Icons";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
@@ -76,10 +83,6 @@ export function NativeStart() {
   );
 }
 
-function asTarget(coreId: string, row: HerdrTerminal): HerdrTarget {
-  return { coreId, address: row.address, createdAt: row.createdAt };
-}
-
 export function NativeBar() {
   const gt = useGT();
   const state = useHerdr();
@@ -95,25 +98,34 @@ export function NativeBar() {
   return (
     <div className="mb-2 flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 pb-2 text-xs">
       {parent && (
-        <Button size="sm" variant="ghost-muted" onClick={() => state.select(parent)}>
+        <Button
+          size={state.chat ? "compact" : "sm"}
+          variant="ghost-muted"
+          title={parent.address}
+          onClick={() => state.select(parent)}
+        >
           <CornerUpLeftIcon />
-          {gt("Parent")} · {parent.address}
+          {gt("Parent")}
+          {state.chat ? null : " · " + parent.address}
         </Button>
       )}
       {children.map((child) => (
         <Button
-          size="sm"
+          size={state.chat ? "compact" : "sm"}
           variant="secondary"
           key={child.address}
+          title={child.address}
           onClick={() => state.select(child)}
         >
           <GitBranchIcon />
-          {child.address}
+          {state.chat && child.native
+            ? agentName(child.native.agent) + (children.length > 1 ? " · " + child.address : "")
+            : child.address}
         </Button>
       ))}
       {peer && !ending && (
         <Button
-          size="sm"
+          size={state.chat ? "compact" : "sm"}
           variant="outline"
           data-testid="native-invite"
           disabled={!!state.pending}
@@ -126,11 +138,15 @@ export function NativeBar() {
       <div className="ml-auto flex items-center gap-1">
         {ending ? (
           <>
-            <Button size="sm" variant="ghost-muted" onClick={() => setEnding(false)}>
+            <Button
+              size={state.chat ? "compact" : "sm"}
+              variant="ghost-muted"
+              onClick={() => setEnding(false)}
+            >
               {gt("Cancel")}
             </Button>
             <Button
-              size="sm"
+              size={state.chat ? "compact" : "sm"}
               variant="destructive"
               disabled={!!state.pending}
               data-testid="native-confirm-end"
@@ -141,18 +157,20 @@ export function NativeBar() {
           </>
         ) : (
           <>
+            {(!state.chat || selected.status === "working" || state.pending === "delegate") && (
+              <Button
+                size={state.chat ? "compact" : "sm"}
+                variant="ghost-muted"
+                disabled={!!state.pending && state.pending !== "delegate"}
+                data-testid="native-interrupt"
+                onClick={() => void state.operate({ kind: "interrupt", target })}
+              >
+                <SquareIcon />
+                {gt("Interrupt turn")}
+              </Button>
+            )}
             <Button
-              size="sm"
-              variant="ghost-muted"
-              disabled={!!state.pending && state.pending !== "delegate"}
-              data-testid="native-interrupt"
-              onClick={() => void state.operate({ kind: "interrupt", target })}
-            >
-              <SquareIcon />
-              {gt("Interrupt turn")}
-            </Button>
-            <Button
-              size="sm"
+              size={state.chat ? "compact" : "sm"}
               variant="ghost-muted"
               disabled={!!state.pending || children.length > 0}
               data-testid="native-end"
@@ -192,15 +210,37 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
   const [keys, showKeys] = useState(false);
   const [autoReply, setAutoReply] = useState(false);
   const draftKey = (mode: Route) =>
-    [
-      state?.environment.environmentId,
-      target?.coreId,
-      target?.address,
-      target?.createdAt,
-      mode,
-    ].join("/");
+    state?.chat && target
+      ? chatDraftKey(state.environment.environmentId, target, mode)
+      : [
+          state?.environment.environmentId,
+          target?.coreId,
+          target?.address,
+          target?.createdAt,
+          mode,
+        ].join("/");
   const id = draftKey(route);
   const [text, setText] = useState(() => drafts.get(id) ?? "");
+  const opening =
+    state?.chat && target ? chatDraftKey(state.environment.environmentId, target, "opening") : null;
+  const startWhenReady = useEffectEvent(() => {
+    if (!opening || !state || !target || !selected?.native || !snapshot) return;
+    const intended = drafts.get(opening);
+    if (!intended) return;
+    const action = shouldSendFirst(selected.status, text, intended);
+    if (action === "wait") return;
+    drafts.delete(opening);
+    if (action !== "send" || !state.canControl || document.hidden || route !== "direct") return;
+    void state.operate({ kind: "send", target, from: null, text: intended }).then((delivered) => {
+      if (!delivered || drafts.get(id) !== intended) return;
+      drafts.delete(id);
+      setText("");
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consume the user's first send once after the new CLI becomes ready.
+  useEffect(() => {
+    if (opening && !state?.pending && selected?.status) void startWhenReady();
+  }, [opening, selected?.status, state?.pending]);
   if (!state || !selected?.native || !target || !snapshot) return null;
   const parentTarget = parent ? asTarget(snapshot.coreId, parent) : null;
   const from = route === "delegate" ? parentTarget : route === "report" ? target : null;
@@ -215,6 +255,18 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
   const recipient = (route === "report" ? parent : selected)?.status;
   const blocked = recipient === "blocked" || recipient === "unknown";
   const showPrompt = selected.status === "blocked" || selected.status === "unknown";
+  const keyboard = (
+    <Button
+      variant="ghost-muted"
+      size="icon-sm"
+      aria-label={gt("Terminal keys")}
+      title={gt("Terminal keys")}
+      aria-expanded={keys || showPrompt}
+      onClick={() => showKeys(!keys)}
+    >
+      <KeyboardIcon />
+    </Button>
+  );
   const disabled =
     !!state.pending ||
     !to ||
@@ -223,8 +275,9 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
     recipient === "working" ||
     !text.trim();
   const update = (value: string) => {
+    if (opening) drafts.delete(opening);
     setText(value);
-    if (value) drafts.set(id, value);
+    if (value || (state.chat && route === "report")) drafts.set(id, value);
     else drafts.delete(id);
   };
   const send = async () => {
@@ -235,7 +288,10 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
         ? { kind: "delegate", target: to, from, text: text.trim() }
         : { kind: "send", target: to, from, text: text.trim() },
     );
-    if (ok) update("");
+    if (ok) {
+      update("");
+      drafts.delete(id);
+    }
   };
   const action =
     route === "report"
@@ -244,58 +300,67 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
         ? gt("Assign task")
         : gt("Send message to agent");
   return (
-    <div className="flex shrink-0 flex-col gap-1.5 pt-1 text-xs" data-testid="native-compose">
-      <div className="flex flex-wrap items-center gap-1">
-        <Button
-          size="sm"
-          variant={route === "direct" ? "secondary" : "ghost-muted"}
-          aria-pressed={route === "direct"}
-          data-testid="native-direct"
-          disabled={!!state.pending}
-          onClick={() => {
-            setAutoReply(false);
-            changeRoute("direct");
-            setText(drafts.get(draftKey("direct")) ?? "");
-          }}
-        >
-          <MessageSquareIcon />
-          {gt("Message {address}", { address: selected.address })}
-        </Button>
-        {parent &&
-          (["delegate", "report"] as const).map((mode) => (
-            <Button
-              key={mode}
-              size="sm"
-              data-testid={"native-" + mode}
-              variant={route === mode ? "secondary" : "ghost-muted"}
-              aria-pressed={route === mode}
-              disabled={!!state.pending}
-              onClick={() => {
-                setAutoReply(false);
-                changeRoute(mode);
-                setText(drafts.get(draftKey(mode)) ?? "");
-              }}
-            >
-              {mode === "delegate" ? gt("Assign task") : gt("Report back")}
-              <span className="font-mono text-2xs">
-                {mode === "delegate"
-                  ? parent.address + " → " + selected.address
-                  : selected.address + " → " + parent.address}
-              </span>
-            </Button>
-          ))}
-        <div className="ml-auto">
+    <div
+      className={
+        state.chat
+          ? "relative z-10 flex min-w-0 flex-col gap-0.5 px-2 pt-1 text-xs"
+          : "flex shrink-0 flex-col gap-1.5 pt-1 text-xs"
+      }
+      data-testid="native-compose"
+    >
+      {(!state.chat || parent) && (
+        <div className="flex flex-wrap items-center gap-1">
           <Button
-            variant="ghost-muted"
-            size="icon-sm"
-            aria-label={gt("Terminal keys")}
-            aria-expanded={keys || showPrompt}
-            onClick={() => showKeys(!keys)}
+            size={state.chat ? "compact" : "sm"}
+            variant={route === "direct" ? "secondary" : "ghost-muted"}
+            aria-pressed={route === "direct"}
+            data-testid="native-direct"
+            disabled={!!state.pending}
+            onClick={() => {
+              setAutoReply(false);
+              changeRoute("direct");
+              setText(drafts.get(draftKey("direct")) ?? "");
+            }}
           >
-            <KeyboardIcon />
+            <MessageSquareIcon />
+            {gt("Message {address}", {
+              address: state.chat ? agentName(selected.native.agent) : selected.address,
+            })}
           </Button>
+          {parent &&
+            (["delegate", "report"] as const).map((mode) => (
+              <Button
+                key={mode}
+                size={state.chat ? "compact" : "sm"}
+                data-testid={"native-" + mode}
+                variant={route === mode ? "secondary" : "ghost-muted"}
+                aria-pressed={route === mode}
+                disabled={!!state.pending}
+                onClick={() => {
+                  setAutoReply(false);
+                  changeRoute(mode);
+                  const previous = drafts.get(draftKey(mode));
+                  setText(
+                    previous ??
+                      (mode === "report" && state.chat && selected.status === "done"
+                        ? initialReport(state.conversation?.messages)
+                        : ""),
+                  );
+                }}
+              >
+                {mode === "delegate" ? gt("Assign task") : gt("Report back")}
+                {!state.chat && (
+                  <span className="font-mono text-2xs">
+                    {mode === "delegate"
+                      ? parent.address + " → " + selected.address
+                      : selected.address + " → " + parent.address}
+                  </span>
+                )}
+              </Button>
+            ))}
+          {!state.chat && <div className="ml-auto">{keyboard}</div>}
         </div>
-      </div>
+      )}
       {canRelay && (
         <label className="flex cursor-pointer items-center gap-1.5 px-1.5 py-1 text-xs text-muted-foreground">
           <input
@@ -332,47 +397,79 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
           ))}
         </div>
       ) : null}
-      <div className="flex items-end gap-2 rounded-2xl border border-border bg-background p-2 shadow-xs focus-within:border-foreground/25">
-        <div className="min-w-0 flex-1">
-          <Textarea
-            unstyled
-            rows={2}
-            value={text}
-            maxLength={16384}
-            aria-label={action}
-            data-testid="native-text"
-            readOnly={!!state.pending}
-            placeholder={
-              blocked
-                ? gt("Use the terminal keys to answer the prompt.")
-                : route === "report"
-                  ? gt("Review or paste the result before sending it to the parent.")
-                  : gt("Write a message. ⌘/Ctrl + Enter sends.")
-            }
-            onChange={(event) => update(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                !event.nativeEvent.isComposing &&
-                event.key === "Enter" &&
-                (event.metaKey || event.ctrlKey)
-              ) {
-                event.preventDefault();
-                void send();
-              }
-            }}
-          />
-        </div>
-        <Button
-          size="sm-pill"
-          aria-label={action}
-          data-testid="native-send"
+      {state.chat ? (
+        <NativeMessageBox
+          text={text}
+          onChange={update}
+          onSend={() => void send()}
+          busy={!!state.pending}
           disabled={disabled}
-          onClick={() => void send()}
+          action={action}
+          placeholder={
+            blocked
+              ? gt("Use the terminal keys to answer the prompt.")
+              : route === "report"
+                ? gt("Review or paste the result before sending it to the parent.")
+                : route === "delegate"
+                  ? gt("Assign a task to {agent}…", { agent: agentName(selected.native.agent) })
+                  : gt("Message {agent}…", { agent: agentName(selected.native.agent) })
+          }
         >
-          <ArrowUpIcon />
-          {state.pending === "send" ? gt("Sending…") : action}
-        </Button>
-      </div>
+          <span className="min-w-0 truncate text-muted-foreground">
+            {route === "report" && parent?.native
+              ? agentName(parent.native.agent)
+              : agentName(selected.native.agent)}
+            {" · "}
+            {route === "direct"
+              ? (snapshot.launch?.agents.find((item) => item.agent === selected.native?.agent)
+                  ?.model ?? selected.program)
+              : action}
+          </span>
+          {keyboard}
+        </NativeMessageBox>
+      ) : (
+        <div className="flex items-end gap-2 rounded-2xl border border-border bg-background p-2 shadow-xs focus-within:border-foreground/25">
+          <div className="min-w-0 flex-1">
+            <Textarea
+              unstyled
+              rows={2}
+              value={text}
+              maxLength={16384}
+              aria-label={action}
+              data-testid="native-text"
+              readOnly={!!state.pending}
+              placeholder={
+                blocked
+                  ? gt("Use the terminal keys to answer the prompt.")
+                  : route === "report"
+                    ? gt("Review or paste the result before sending it to the parent.")
+                    : gt("Write a message. ⌘/Ctrl + Enter sends.")
+              }
+              onChange={(event) => update(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  !event.nativeEvent.isComposing &&
+                  event.key === "Enter" &&
+                  (event.metaKey || event.ctrlKey)
+                ) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+            />
+          </div>
+          <Button
+            size="sm-pill"
+            aria-label={action}
+            data-testid="native-send"
+            disabled={disabled}
+            onClick={() => void send()}
+          >
+            <ArrowUpIcon />
+            {state.pending === "send" ? gt("Sending…") : action}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

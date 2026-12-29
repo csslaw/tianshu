@@ -124,6 +124,45 @@ export function parseLsofOpenRollouts(text: string): Map<string, string[]> {
 
 const RE_CODEX_MEM_CITATION = /<oai-mem-citation>[\s\S]*?<\/oai-mem-citation>/g;
 
+const RE_LEADING_TAG = /^\s*<([a-z][a-z0-9_-]*)[\s>]/;
+
+export const RE_SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+
+export function isMachineMessage(text: string): boolean {
+  const m = RE_LEADING_TAG.exec(text);
+  return !!m && m[1] !== "pasted_content" && text.includes(`</${m[1]}>`);
+}
+
+export function isCodexContext(text: string): boolean {
+  const m = /^\s*<([a-z][a-z0-9_]*)>/.exec(text);
+  if (m && text.includes(`</${m[1]}>`)) return true;
+  // The history Codex rebuilds for its approval reviewer, written as plain
+  // prose: no XML wrapper, but never something the user typed.
+  const head = text.trimStart();
+  return (
+    head.startsWith("The following is the Codex agent history") ||
+    text.includes(">>> RETAINED USER INSTRUCTIONS START")
+  );
+}
+
+export function isGuardianAssessment(text: string): boolean {
+  let t = text.trim();
+  const fence = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/.exec(t);
+  if (fence) t = fence[1]!.trim();
+  if (!t.startsWith("{") || !t.endsWith("}") || !t.includes('"risk_level"')) return false;
+  try {
+    const o = JSON.parse(t) as Record<string, unknown>;
+    return (
+      !!o &&
+      typeof o === "object" &&
+      "risk_level" in o &&
+      ("outcome" in o || "user_authorization" in o || "rationale" in o)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function stripCodexCitations(text: string): string {
   return text.replace(RE_CODEX_MEM_CITATION, "");
 }

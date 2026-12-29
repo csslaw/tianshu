@@ -9,9 +9,33 @@ export const HerdrTarget = Schema.Struct({
 });
 export type HerdrTarget = typeof HerdrTarget.Type;
 
+const HerdrConversationRequest = Schema.Struct({
+  screen: Schema.Boolean,
+  revision: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(96))),
+  before: Schema.optionalKey(NonNegativeInt),
+});
+export type HerdrConversationRequest = typeof HerdrConversationRequest.Type;
+
+export const HerdrChatMessage = Schema.Struct({
+  offset: NonNegativeInt,
+  role: Schema.Literals(["user", "assistant", "tool"]),
+  text: Schema.String,
+  time: NonNegativeInt,
+  from: Schema.optionalKey(HerdrTarget.fields.address),
+});
+export type HerdrChatMessage = typeof HerdrChatMessage.Type;
+
+const HerdrConversation = Schema.Struct({
+  revision: Schema.String,
+  before: Schema.NullOr(NonNegativeInt),
+  messages: Schema.optionalKey(Schema.Array(HerdrChatMessage)),
+});
+export type HerdrConversation = typeof HerdrConversation.Type;
+
 export const HerdrSnapshotInput = Schema.Struct({
   target: Schema.NullOr(HerdrTarget),
   includeFinished: Schema.Boolean,
+  conversation: Schema.optionalKey(HerdrConversationRequest),
 });
 export type HerdrSnapshotInput = typeof HerdrSnapshotInput.Type;
 
@@ -77,6 +101,8 @@ export const HerdrSnapshot = Schema.Struct({
   launch: Schema.optionalKey(
     Schema.Struct({
       workspace: Schema.String,
+      chatProjectId: Schema.optionalKey(Schema.String),
+      chatRootHash: Schema.optionalKey(Schema.Int),
       agents: Schema.Array(
         Schema.Struct({
           agent: HerdrAgent,
@@ -89,6 +115,7 @@ export const HerdrSnapshot = Schema.Struct({
   ),
   terminals: Schema.Array(HerdrTerminal),
   hiddenFinished: NonNegativeInt,
+  conversation: Schema.optionalKey(HerdrConversation),
   output: Schema.NullOr(
     Schema.Struct({
       text: Schema.String,

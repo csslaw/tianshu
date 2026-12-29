@@ -7,6 +7,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { chromium, type Browser } from "playwright-core";
@@ -38,6 +39,19 @@ const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launc
 const t3Home = NodePath.join(home, "t3");
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
 NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
+const verifyChat = process.env.T3_REQUIRE_HERDR_CHAT === "1";
+if (verifyChat) {
+  const root = process.env.TIANSHU_HERDR_WORKSPACE;
+  if (!root || !NodePath.isAbsolute(root)) throw new Error("Missing isolated chat workspace.");
+  const sample = new NodeSqlite.DatabaseSync(NodePath.join(t3Home, "userdata/statev2.sqlite"));
+  try {
+    sample
+      .prepare("UPDATE projection_projects SET workspace_root = ? WHERE project_id = ?")
+      .run(root, "launch-check-project");
+  } finally {
+    sample.close();
+  }
+}
 // A fixed-date migration fixture would otherwise age out of the sidebar after 30 days.
 NodeFS.writeFileSync(
   NodePath.join(t3Home, "userdata/settings.json"),
@@ -134,7 +148,7 @@ try {
     step = "opening the thread";
     await thread.click();
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
-    const verifyHerdr = process.env.T3_REQUIRE_HERDR_TRIAL === "1";
+    const verifyHerdr = verifyChat || process.env.T3_REQUIRE_HERDR_TRIAL === "1";
     const verifyGo = verifyHerdr || process.env.T3_REQUIRE_ALMA_GO === "1";
     const switchLayout = async () => {
       await page.getByTestId("workbench-more").click({ timeout: STEP_TIMEOUT_MS });
@@ -143,6 +157,20 @@ try {
     if (verifyHerdr) {
       step = "checking the preview starts in Alma Go and reaches its independent Core";
       await page.locator("[data-alma-go]").waitFor({ timeout: STEP_TIMEOUT_MS });
+      if (verifyChat) {
+        step = "opening a native draft from the chat sidebar without running a real model";
+        await page.getByTestId("native-new-chat").click({ timeout: STEP_TIMEOUT_MS });
+        const compose = page.getByTestId("native-draft");
+        await compose.getByTestId("native-choose-codex").click({ timeout: STEP_TIMEOUT_MS });
+        await compose.getByTestId("native-choose-claude").click({ timeout: STEP_TIMEOUT_MS });
+        const unsent = "Keep this draft when switching composers";
+        await compose.getByTestId("native-text").fill(unsent);
+        await compose.getByTestId("native-more").click({ timeout: STEP_TIMEOUT_MS });
+        await page.getByText(unsent).waitFor({ timeout: STEP_TIMEOUT_MS });
+        await thread.click({ timeout: STEP_TIMEOUT_MS });
+        await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+        console.log("Desktop native chat check passed with both agents and draft transfer.");
+      }
       const modes = page.locator('[data-alma-switch] [role="radio"]');
       await modes.last().click({ timeout: STEP_TIMEOUT_MS });
       for (const agent of ["claude", "codex"]) {

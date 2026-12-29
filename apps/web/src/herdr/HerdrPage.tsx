@@ -21,7 +21,7 @@ import { useHerdr } from "./HerdrProvider";
 import { useStatusLabel } from "./HerdrSidebar";
 import { NativeBar, NativeInput, NativeStart } from "./NativeSession";
 
-function TerminalOutput({
+export function TerminalOutput({
   text,
   complete,
   live,
@@ -102,7 +102,7 @@ function TerminalOutput({
   );
 }
 
-function useIssueText(issue: NonNullable<ReturnType<typeof useHerdr>>["issue"]) {
+export function useIssueText(issue: NonNullable<ReturnType<typeof useHerdr>>["issue"]) {
   const gt = useGT();
   return issue
     ? {
