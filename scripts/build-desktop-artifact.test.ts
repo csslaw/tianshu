@@ -19,7 +19,6 @@ import * as Sink from "effect/Sink";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
   buildDesktopBundles,
@@ -67,8 +66,11 @@ import {
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
+  DEFAULT_TIANSHU_RELEASE_REPO,
+  DEFAULT_TIANSHU_UPDATE_FEED_URL,
   TIANSHU_BUILD_MARKER_EXTRA_RESOURCE,
   renderTianshuBuildMarker,
+  resolveTianshuBuildMetadata,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
 import {
@@ -557,36 +559,119 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("ships tianshu-build.json on every platform with build metadata and update feed", () =>
+    Effect.gen(function* () {
+      for (const [platform, target] of [
+        ["mac", "dmg"],
+        ["linux", "AppImage"],
+        ["win", "nsis"],
+      ] as const) {
+        const config = yield* createBuildConfig(
+          platform,
+          target,
+          "0.1.0",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.deepInclude(
+          config.extraResources as ReadonlyArray<unknown>,
+          TIANSHU_BUILD_MARKER_EXTRA_RESOURCE,
+          platform,
+        );
+      }
+      assert.strictEqual(TIANSHU_BUILD_MARKER_EXTRA_RESOURCE.to, "tianshu-build.json");
+      assert.deepStrictEqual(JSON.parse(renderTianshuBuildMarker("0.1.0")), {
+        app: "tianshu",
+        version: "0.1.0",
+        buildSeq: 0,
+        channel: "main",
+        updateFeedUrl: DEFAULT_TIANSHU_UPDATE_FEED_URL,
+        releaseRepo: DEFAULT_TIANSHU_RELEASE_REPO,
+      });
+    }),
+  );
+
+  it("resolves tianshu build metadata from env and git head with safe fallbacks", () => {
+    const commitUpper = "ABCDEF0123456789ABCDEF0123456789ABCDEF01";
+    const commitLower = commitUpper.toLowerCase();
+    const fallbackCommit = "1111111111111111111111111111111111111111";
+
+    const fullMeta = resolveTianshuBuildMetadata(
+      {
+        TIANSHU_BUILD_COMMIT: commitUpper,
+        GITHUB_SHA: fallbackCommit,
+        TIANSHU_BUILD_SEQ: "42",
+        GITHUB_RUN_NUMBER: "7",
+        TIANSHU_UPDATE_FEED_URL:
+          "https://github.com/doctorllll/tianshu/releases/latest/download/custom.json",
+      },
+      fallbackCommit,
+    );
+    assert.deepStrictEqual(JSON.parse(renderTianshuBuildMarker("0.1.11", fullMeta)), {
+      app: "tianshu",
+      version: "0.1.11",
+      commit: commitLower,
+      buildSeq: 42,
+      channel: "main",
+      updateFeedUrl: "https://github.com/doctorllll/tianshu/releases/latest/download/custom.json",
+      releaseRepo: DEFAULT_TIANSHU_RELEASE_REPO,
+    });
+
+    const fallbackMeta = resolveTianshuBuildMetadata(
+      {
+        TIANSHU_BUILD_COMMIT: "not-a-sha",
+        TIANSHU_BUILD_SEQ: "-3",
+        GITHUB_RUN_NUMBER: "19",
+      },
+      fallbackCommit,
+    );
+    assert.deepStrictEqual(JSON.parse(renderTianshuBuildMarker("0.1.11", fallbackMeta)), {
+      app: "tianshu",
+      version: "0.1.11",
+      commit: fallbackCommit,
+      buildSeq: 19,
+      channel: "main",
+      updateFeedUrl: DEFAULT_TIANSHU_UPDATE_FEED_URL,
+      releaseRepo: DEFAULT_TIANSHU_RELEASE_REPO,
+    });
+
+    const disabledMeta = resolveTianshuBuildMetadata({
+      TIANSHU_DISABLE_UPDATE_FEED: "1",
+    });
+    assert.notProperty(disabledMeta, "updateFeedUrl");
+    const disabledMarker = JSON.parse(renderTianshuBuildMarker("0.1.11", disabledMeta));
+    assert.deepStrictEqual(disabledMarker, {
+      app: "tianshu",
+      version: "0.1.11",
+      buildSeq: 0,
+      channel: "main",
+      releaseRepo: DEFAULT_TIANSHU_RELEASE_REPO,
+    });
+    assert.notProperty(disabledMarker, "commit");
+    assert.notProperty(disabledMarker, "updateFeedUrl");
+  });
+
   it.effect(
-    "ships tianshu-build.json on every platform so the app reports it has no update feed",
+    "configures unsigned mac zip arm64 builds with zip-only target and no publish feed",
     () =>
       Effect.gen(function* () {
-        for (const [platform, target] of [
-          ["mac", "dmg"],
-          ["linux", "AppImage"],
-          ["win", "nsis"],
-        ] as const) {
-          const config = yield* createBuildConfig(
-            platform,
-            target,
-            "0.1.0",
-            false,
-            false,
-            undefined,
-            undefined,
-          );
-          assert.deepInclude(
-            config.extraResources as ReadonlyArray<unknown>,
-            TIANSHU_BUILD_MARKER_EXTRA_RESOURCE,
-            platform,
-          );
-        }
-        assert.strictEqual(TIANSHU_BUILD_MARKER_EXTRA_RESOURCE.to, "tianshu-build.json");
-        assert.deepEqual(JSON.parse(renderTianshuBuildMarker("0.1.0")), {
-          app: "tianshu",
-          version: "0.1.0",
-        });
-      }),
+        const config = yield* createBuildConfig(
+          "mac",
+          "zip",
+          "0.1.11",
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "arm64",
+        );
+        assert.isNull(config.publish);
+        assert.deepStrictEqual((config.mac as { target: ReadonlyArray<string> }).target, ["zip"]);
+        assert.isUndefined(config.dmg);
+      }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
   );
 
   it.effect("names the Electron window class in the Linux desktop entry", () =>
@@ -1485,36 +1570,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
-  );
-
-  it.effect("packages the macOS preview's PR bundle as untrusted", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workflow = yield* fs.readFileString(
-        yield* path.fromFileUrl(
-          new URL("../.github/workflows/desktop-macos-preview-publish.yml", import.meta.url),
-        ),
-      );
-      const { jobs } = yield* Schema.decodeEffect(
-        fromYaml(
-          Schema.Struct({
-            jobs: Schema.Record(
-              Schema.String,
-              Schema.Struct({
-                uses: Schema.optional(Schema.String),
-                with: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-              }),
-            ),
-          }),
-        ),
-      )(workflow);
-      const packaging = Object.values(jobs).filter(
-        (job) => job.uses === "./.github/workflows/release-desktop.yml",
-      );
-      assert.isNotEmpty(packaging);
-      for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
-    }),
   );
 
   it.effect("rejects a macOS stage without a packaged app", () =>

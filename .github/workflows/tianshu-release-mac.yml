@@ -1,0 +1,224 @@
+name: Release Tianshu (macOS arm64)
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tianshu-release-mac
+  cancel-in-progress: true
+
+jobs:
+  build_bundle:
+    name: Build JS bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+          submodules: false
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: false
+
+      - name: Install Linux build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
+
+      - name: Install workspace dependencies
+        run: vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Build desktop JS bundle
+        env:
+          VITE_TIANSHU_HERDR_CHAT: "1"
+          VITE_TIANSHU_ALMA_GO_TRIAL: "1"
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: doctorllll/tianshu
+        run: vp run build:desktop
+
+      - name: Upload JS bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+  package_mac_arm64:
+    name: Package macOS arm64
+    needs: build_bundle
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 50
+          fetch-tags: true
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+          submodules: false
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: false
+
+      - name: Install desktop dependencies
+        run: vp install --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+
+      - name: Cache resource monitor
+        id: resource_monitor_cache
+        uses: actions/cache@v6
+        with:
+          path: native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor
+          key: resource-monitor-aarch64-apple-darwin-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      - name: Download JS bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: js-bundle
+          path: apps
+
+      - name: Package macOS arm64 zip
+        env:
+          TIANSHU_BUILD_SEQ: ${{ github.run_number }}
+          TIANSHU_BUILD_COMMIT: ${{ github.sha }}
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
+        run: |
+          env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY \
+            TIANSHU_BUILD_SEQ="${{ github.run_number }}" \
+            TIANSHU_BUILD_COMMIT="${{ github.sha }}" \
+            T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}" \
+            vp run dist:desktop:artifact --platform mac --target zip --arch arm64 --skip-build --verbose
+
+      - name: Collect release notes and generate update manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ github.sha }}
+          BUILD_SEQ: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./apps/desktop/package.json').version")"
+          RELEASE_TAG="build-${BUILD_SEQ}"
+          ZIP_PATH="release/Tianshu-${VERSION}-arm64.zip"
+          if [[ ! -f "$ZIP_PATH" ]]; then
+            echo "Expected artifact not found: $ZIP_PATH" >&2
+            ls -la release || true
+            exit 1
+          fi
+
+          PREV_TAG="$(git tag --list 'build-*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
+          NOTES_FILE="${RUNNER_TEMP}/tianshu-release-notes.txt"
+          : > "$NOTES_FILE"
+          if [[ -n "$PREV_TAG" ]] && git merge-base --is-ancestor "$PREV_TAG" HEAD 2>/dev/null; then
+            git log --no-merges -n 15 --format=%s "${PREV_TAG}..HEAD" > "$NOTES_FILE"
+          fi
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            git log --no-merges -n 10 --format=%s HEAD > "$NOTES_FILE"
+          fi
+
+          node scripts/generate-tianshu-update-manifest.ts \
+            --zip "$ZIP_PATH" \
+            --out release/latest-mac-arm64.json \
+            --version "$VERSION" \
+            --commit "$GITHUB_SHA" \
+            --build-seq "$BUILD_SEQ" \
+            --release-tag "$RELEASE_TAG" \
+            --repo "${{ github.repository }}" \
+            --notes-file "$NOTES_FILE"
+
+          {
+            echo "version=$VERSION"
+            echo "release_tag=$RELEASE_TAG"
+            echo "zip_path=$ZIP_PATH"
+          } >> "$GITHUB_OUTPUT"
+
+          NOTES_MD="${RUNNER_TEMP}/tianshu-release-notes.md"
+          node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync("release/latest-mac-arm64.json", "utf8"));
+            const lines = manifest.releaseNotes.length > 0
+              ? manifest.releaseNotes.map((line) => `- ${line}`)
+              : ["- Maintenance build."];
+            fs.writeFileSync(process.argv[1], lines.join("\n") + "\n");
+          ' "$NOTES_MD"
+        id: manifest
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+          RELEASE_TAG: ${{ steps.manifest.outputs.release_tag }}
+          ZIP_PATH: ${{ steps.manifest.outputs.zip_path }}
+          BUILD_SEQ: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          NOTES_MD="${RUNNER_TEMP}/tianshu-release-notes.md"
+          TITLE="Tianshu ${VERSION} (build ${BUILD_SEQ})"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ZIP_PATH" release/latest-mac-arm64.json --clobber
+            gh release edit "$RELEASE_TAG" --title "$TITLE" --notes-file "$NOTES_MD" --latest
+          else
+            gh release create "$RELEASE_TAG" \
+              "$ZIP_PATH" \
+              release/latest-mac-arm64.json \
+              --title "$TITLE" \
+              --notes-file "$NOTES_MD" \
+              --latest
+          fi
+
+      - name: Prune old build releases (keep newest 3)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OLD_TAGS="$(gh release list --limit 100 --json tagName | node -e '
+            const fs = require("node:fs");
+            const releases = JSON.parse(fs.readFileSync(0, "utf8"));
+            const buildTags = releases
+              .map((entry) => entry.tagName)
+              .filter((tag) => /^build-\d+$/u.test(tag))
+              .sort((a, b) => Number(b.slice(6)) - Number(a.slice(6)));
+            for (const tag of buildTags.slice(3)) {
+              console.log(tag);
+            }
+          ')"
+          while IFS= read -r tag; do
+            [[ -z "$tag" ]] && continue
+            echo "Pruning old release and tag: $tag"
+            gh release delete "$tag" --yes --cleanup-tag || true
+          done <<< "$OLD_TAGS"

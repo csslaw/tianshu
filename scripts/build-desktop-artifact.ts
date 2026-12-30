@@ -888,6 +888,30 @@ const resolveGitCommitHash = Effect.fn("resolveGitCommitHash")(function* (repoRo
   return hash.toLowerCase();
 });
 
+const FULL_GIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
+
+const resolveGitFullCommitHash = Effect.fn("resolveGitFullCommitHash")(function* (
+  repoRoot: string,
+) {
+  const result = yield* spawnAndCollectOutput(
+    ChildProcess.make("git", ["rev-parse", "HEAD"], {
+      cwd: repoRoot,
+    }),
+  ).pipe(
+    Effect.orElseSucceed(() => ({
+      stdout: "",
+      stderr: "",
+      exitCode: 1,
+    })),
+  );
+
+  if (result.exitCode !== 0) {
+    return undefined;
+  }
+  const hash = result.stdout.trim();
+  return FULL_GIT_SHA_PATTERN.test(hash) ? hash.toLowerCase() : undefined;
+});
+
 const resolvePythonForNodeGyp = Effect.fn("resolvePythonForNodeGyp")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1126,14 +1150,102 @@ export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
 
-/** DesktopUpdates only checks that this file exists in resources: it turns auto-update off with a Chinese notice. */
+/** Build metadata read by DesktopUpdates for the direct GitHub Releases updater. */
 export const TIANSHU_BUILD_MARKER_NAME = "tianshu-build.json";
 export const TIANSHU_BUILD_MARKER_EXTRA_RESOURCE = {
   from: `apps/desktop/prod-resources/${TIANSHU_BUILD_MARKER_NAME}`,
   to: TIANSHU_BUILD_MARKER_NAME,
 } as const;
-export const renderTianshuBuildMarker = (version: string): string =>
-  `${JSON.stringify({ app: "tianshu", version }, null, 2)}\n`;
+export const DEFAULT_TIANSHU_RELEASE_REPO = "doctorllll/tianshu";
+export const DEFAULT_TIANSHU_UPDATE_FEED_URL = `https://github.com/${DEFAULT_TIANSHU_RELEASE_REPO}/releases/latest/download/latest-mac-arm64.json`;
+
+export interface TianshuBuildMarker {
+  readonly app: "tianshu";
+  readonly version: string;
+  readonly commit?: string;
+  readonly buildSeq: number;
+  readonly channel: string;
+  readonly updateFeedUrl?: string;
+  readonly releaseRepo: string;
+}
+
+export interface TianshuBuildMetadata {
+  readonly commit?: string;
+  readonly buildSeq?: number;
+  readonly channel?: string;
+  readonly updateFeedUrl?: string;
+  readonly releaseRepo?: string;
+  readonly disableUpdateFeed?: boolean;
+}
+
+function parseNonNegativeBuildSeq(value: string | undefined): number | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || !/^\d+$/u.test(trimmed)) return undefined;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+function normalizeFullGitCommit(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || !FULL_GIT_SHA_PATTERN.test(trimmed)) return undefined;
+  return trimmed.toLowerCase();
+}
+
+export function resolveTianshuBuildMetadata(
+  env: Readonly<Record<string, string | undefined>>,
+  gitHeadCommit?: string,
+): TianshuBuildMetadata {
+  const commit =
+    normalizeFullGitCommit(env.TIANSHU_BUILD_COMMIT) ??
+    normalizeFullGitCommit(env.GITHUB_SHA) ??
+    normalizeFullGitCommit(gitHeadCommit);
+  const buildSeq =
+    parseNonNegativeBuildSeq(env.TIANSHU_BUILD_SEQ) ??
+    parseNonNegativeBuildSeq(env.GITHUB_RUN_NUMBER) ??
+    0;
+  const disableUpdateFeed = env.TIANSHU_DISABLE_UPDATE_FEED === "1";
+  const updateFeedUrl = disableUpdateFeed
+    ? undefined
+    : env.TIANSHU_UPDATE_FEED_URL?.trim() || DEFAULT_TIANSHU_UPDATE_FEED_URL;
+
+  return {
+    ...(commit !== undefined ? { commit } : {}),
+    buildSeq,
+    channel: "main",
+    ...(updateFeedUrl !== undefined ? { updateFeedUrl } : { disableUpdateFeed: true }),
+    releaseRepo: DEFAULT_TIANSHU_RELEASE_REPO,
+  };
+}
+
+export const renderTianshuBuildMarker = (
+  version: string,
+  metadata?: TianshuBuildMetadata,
+): string => {
+  const commit = normalizeFullGitCommit(metadata?.commit);
+  const buildSeq =
+    metadata?.buildSeq !== undefined &&
+    Number.isSafeInteger(metadata.buildSeq) &&
+    metadata.buildSeq >= 0
+      ? metadata.buildSeq
+      : 0;
+  const channel = metadata?.channel?.trim() || "main";
+  const releaseRepo = metadata?.releaseRepo?.trim() || DEFAULT_TIANSHU_RELEASE_REPO;
+  const updateFeedUrl = metadata?.disableUpdateFeed
+    ? undefined
+    : metadata?.updateFeedUrl?.trim() || DEFAULT_TIANSHU_UPDATE_FEED_URL;
+
+  const marker: TianshuBuildMarker = {
+    app: "tianshu",
+    version,
+    ...(commit !== undefined ? { commit } : {}),
+    buildSeq,
+    channel,
+    ...(updateFeedUrl !== undefined ? { updateFeedUrl } : {}),
+    releaseRepo,
+  };
+
+  return `${JSON.stringify(marker, null, 2)}\n`;
+};
 
 export interface MacPasskeySigningConfiguration {
   readonly appId: string;
@@ -3916,9 +4028,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
+  const gitHeadCommit = yield* resolveGitFullCommitHash(repoRoot);
   yield* fs.writeFileString(
     path.join(stageAppDir, TIANSHU_BUILD_MARKER_EXTRA_RESOURCE.from),
-    renderTianshuBuildMarker(appVersion),
+    renderTianshuBuildMarker(appVersion, resolveTianshuBuildMetadata(process.env, gitHeadCommit)),
   );
 
   yield* runCommand(
