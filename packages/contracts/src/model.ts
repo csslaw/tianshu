@@ -157,6 +157,10 @@ export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, strin
   [ProviderDriverKind.make("fastctx")]: "default",
   [ProviderDriverKind.make("zcode")]: "default",
   [ProviderDriverKind.make("dsh")]: "default",
+  [ProviderDriverKind.make("mcode")]: "default",
+  [ProviderDriverKind.make("agy")]: "default",
+  [ProviderDriverKind.make("alma")]: "default",
+  [ProviderDriverKind.make("workbuddy")]: "default",
   [OPENCODE_DRIVER_KIND]: "openai/gpt-5",
   [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
 };
@@ -211,5 +215,9 @@ export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>>
   [ProviderDriverKind.make("fastctx")]: "Fastctx",
   [ProviderDriverKind.make("zcode")]: "ZCode",
   [ProviderDriverKind.make("dsh")]: "DSH",
+  [ProviderDriverKind.make("mcode")]: "MiniMax Code",
+  [ProviderDriverKind.make("agy")]: "Antigravity",
+  [ProviderDriverKind.make("alma")]: "Alma",
+  [ProviderDriverKind.make("workbuddy")]: "WorkBuddy",
   [OPENCODE_DRIVER_KIND]: "OpenCode",
 };

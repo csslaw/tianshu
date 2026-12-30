@@ -11,7 +11,30 @@
 </p>
 
 <p align="center">
+  <a href="#支持的智能体" title="Claude Code"><img src="docs/images/agents/claude.svg" width="34" height="34" alt="Claude Code" /></a>&nbsp;
+  <a href="#支持的智能体" title="Codex"><img src="docs/images/agents/codex.svg" width="34" height="34" alt="Codex" /></a>&nbsp;
+  <a href="#支持的智能体" title="Cursor"><img src="docs/images/agents/cursor.svg" width="34" height="34" alt="Cursor" /></a>&nbsp;
+  <a href="#支持的智能体" title="Grok"><img src="docs/images/agents/grok.svg" width="34" height="34" alt="Grok" /></a>&nbsp;
+  <a href="#支持的智能体" title="Antigravity"><img src="docs/images/agents/antigravity.png" width="34" height="34" alt="Antigravity" /></a>&nbsp;
+  <a href="#支持的智能体" title="ZCode"><img src="docs/images/agents/zcode.png" width="34" height="34" alt="ZCode" /></a>&nbsp;
+  <a href="#支持的智能体" title="DeepSeek Harness (DSH)"><img src="docs/images/agents/deepseek.png" width="34" height="34" alt="DeepSeek Harness" /></a>&nbsp;
+  <a href="#支持的智能体" title="MiniMax Code"><img src="docs/images/agents/minimax.png" width="34" height="34" alt="MiniMax Code" /></a>&nbsp;
+  <a href="#支持的智能体" title="Alma"><img src="docs/images/agents/alma.png" width="34" height="34" alt="Alma" /></a>&nbsp;
+  <a href="#支持的智能体" title="WorkBuddy"><img src="docs/images/agents/workbuddy.png" width="34" height="34" alt="WorkBuddy" /></a>&nbsp;
+  <a href="#支持的智能体" title="OpenCode"><img src="docs/images/agents/opencode.svg" width="34" height="34" alt="OpenCode" /></a>&nbsp;
+  <a href="#支持的智能体" title="Pi"><img src="docs/images/agents/pi.svg" width="34" height="34" alt="Pi" /></a>&nbsp;
+  <a href="#支持的智能体" title="Kiro"><img src="docs/images/agents/kiro.svg" width="34" height="34" alt="Kiro" /></a>&nbsp;
+  <a href="#支持的智能体" title="Muse Code"><img src="docs/images/agents/muse.svg" width="34" height="34" alt="Muse Code" /></a>&nbsp;
+  <a href="#支持的智能体" title="fx"><img src="docs/images/agents/fx.svg" width="34" height="34" alt="fx" /></a>
+</p>
+
+<p align="center">
+  <sub>原生聊天（Herdr）· SDK / 原生直连 · 另兼容 Oh My Pi、Amp、Devin、Hermes 及 ACP Registry</sub>
+</p>
+
+<p align="center">
   <a href="#快速上手">🚀&nbsp;快速上手</a>&ensp;
+  <a href="#支持的智能体">🧩&nbsp;支持的智能体</a>&ensp;
   <a href="#选择协作方式">🤝&nbsp;选择协作方式</a>&ensp;
   <a href="#知识库">📚&nbsp;知识库</a>&ensp;
   <a href="#每日工作">📅&nbsp;每日工作</a>&ensp;
@@ -33,15 +56,33 @@ _本页动图录自天枢实际界面。松林书店是虚构项目，智能体�
 2. **打开项目文件夹。** 新建会话，检查输入框下方的项目和工作目录。先从一项只读任务开始，例如「读一下自提规则，列出目前还没说清的三个问题」。
 3. **决定下一步。** 点「对话」切换到「规划」，先把方案想清楚。想听另一份意见，可以从会话顶部点「拉进协作室」。已有明确验收标准，可以直接用「编排」。
 
-### 工作台与终端
+### 工作台与双通道接入
 
-桌面和网页默认使用 Alma 布局。侧栏上方切换「天枢」和「Herdr」，聊天右侧打开文件、变更、计划、终端或浏览器。侧栏底部「… → 切回经典布局」和「设置 → 外观 → Alma 布局」都能切换。会话和草稿共用，分组偏好分别保存。
+桌面和网页默认使用 Alma 布局，聊天右侧可打开文件、变更、计划、终端或浏览器。侧栏底部「… → 切回经典布局」和「设置 → 外观 → Alma 布局」都能切换。会话和草稿共用，分组偏好分别保存。
+
+新建对话的输入框顶部固定提供双通道切换，切换时双向保留草稿文字：
+
+- **原生聊天 (Herdr)**　桌面版内置并零配置自动启停专用 [Herdr Core](https://github.com/herdrdev/herdr-core)，自动发现本机已安装的 CLI（`claude`、`codex`、`agy`、`grok`、`opencode`、`pi`、`omp`、`amp`、`devin`、`hermes`）。直接走你自己的 CLI 账号与额度，支持按会话选择**模型（带搜索与分组）**、**思考等级**、**权限模式（询问确认 / 自动放行）**以及 `/` 斜杠命令与技能补全。
+- **SDK 接入**　通过工作台 SDK 和原生直连驱动调用各类智能体，支持协作室、编排、蜂群、动态工作流、独立 Worktree 与多模型并发。
+
+需要直接查看和接管原生终端会话时，从工具菜单或命令面板进入「原生终端」（`/herdr`），不再占用一级侧栏。
 
 **试用 Alma Go 布局**　点侧栏底部「… → 试用 Alma Go 布局」，或打开「设置 → 外观 → Alma Go 布局」。工具移到会话顶栏，放不下的收进右上角「…」。会话、审批、协作室、笔记、知识库和执行仍由天枢处理，无需安装 Alma 或迁移资料。点「… → 返回原布局」即可恢复试用前的选择。也可以在搜索框输入 `>试用 Alma Go 布局` 或 `>返回原布局` 执行切换。
 
 装有 [Alma 阅读模块](docs/operations/upstream.md#编译-alma-阅读模式)的版本中，等回复结束后，点工具栏的书本图标，用 Alma 的原版气泡和 Markdown 阅读最近 200 条文字消息。在「设置 → 外观」开启「优先使用 Alma 阅读模式」，空闲会话会自动进入阅读模式。点「返回完整会话」可查看工具、附件和更早的内容。回复中或需要审批时自动显示完整会话。第一次打开会按需加载模块。
 
-使用 [Herdr Core](https://github.com/herdrdev/herdr-core) 时，在天枢服务端所在机器启动 `hc server start`。打开 Herdr，选择机器和终端，查看状态与最近输出。需要目标机器的终端读取权限。这里仅供查看，输入、暂停和接管仍在原工具中完成。不用 Herdr 时无需安装。
+## 🧩&nbsp;支持的智能体
+
+天枢支持两条接入通道，优先复用各家原生客户端与会话存储：
+
+| 通道                 | 已支持的智能体                                                                                                                                 | 说明                                                                                           |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| **原生聊天 (Herdr)** | Claude Code、Codex、Antigravity (`agy`)、Grok、OpenCode、Pi、Oh My Pi (`omp`)、Amp、Devin、Hermes                                              | 内置 Herdr Core 自动管理，零配置发现本机 CLI；支持模型、思考等级、权限模式与 `/` 命令/技能补全 |
+| **SDK / 原生直连**   | Claude Code、Codex、Cursor、Grok、Antigravity、ZCode、DeepSeek Harness (DSH)、MiniMax Code、Alma、WorkBuddy、OpenCode、Pi、Kiro、Muse Code、fx | 驱动完整协作室、编排、蜂群、动态工作流、Worktree 与多模型任务                                  |
+| **通用扩展**         | ACP Registry、OpenAI-Compatible 接口                                                                                                           | 接入其他兼容 ACP 或 OpenAI 协议的智能体与自定义模型端点                                        |
+
+- **Alma** 会自动复用运行中的本机服务（默认 `http://127.0.0.1:23001`），未启动时按需拉起无头 `alma-server`，通过 WebSocket `/ws/threads` 实时流式同步，会话直接写入 Alma 原生存储。
+- **WorkBuddy** 直接调用随 `/Applications/WorkBuddy.app` 内置的 CLI（`--print --output-format stream-json`），读取 `~/.workbuddy/models.json` 自定义模型与技能，会话保留在 `~/.workbuddy/projects/`。
 
 ## 🤝&nbsp;选择协作方式
 
@@ -184,7 +225,7 @@ print(await agent(
 
 ### 🧩&nbsp;模型、用量与权限
 
-Claude Code、Codex、Grok 等使用各自的登录与运行环境。ZCode、Antigravity、DeepSeek Harness 等可以通过 ACP（Agent Client Protocol）命令或[桥接程序](bridges/)接入。桥接依赖的本机接口可能随上游版本变化。原生会话能否导入、续接或在原客户端显示，取决于具体工具。
+Claude Code、Codex、Grok、ZCode、DeepSeek Harness (DSH)、MiniMax Code、Antigravity、Alma、WorkBuddy 等均优先走原生直连或 SDK 驱动，直接复用各自登录状态与原生会话存储，无需经过 ACP。其他兼容工具仍可通过 ACP Registry 或自定义 OpenAI-Compatible 接口接入。原生会话能否导入、续接或在原客户端显示，取决于具体工具。
 
 对能读取用量的服务，顶栏和「用量」页会显示套餐剩余额度与重置时间。派发子会话时，天枢会优先推荐剩余额度充足、较快重置的选项。
 
@@ -224,13 +265,15 @@ vp run dist:desktop:dmg:arm64
 <details>
 <summary>🧰&nbsp;开发者入口 · 客户端、服务端、模型适配与品牌资源</summary>
 
-| 目录                                                                                    | 内容                             |
-| --------------------------------------------------------------------------------------- | -------------------------------- |
-| [apps/web](apps/web/) · [apps/desktop](apps/desktop/)                                   | 工作台界面与 Electron 桌面外壳   |
-| [apps/server](apps/server/) · [packages/contracts](packages/contracts/)                 | 会话、协作、知识服务及通信协议   |
-| [packages/provider-acp-registry](packages/provider-acp-registry/) · [bridges](bridges/) | ACP 实例、模型探测和本机工具适配 |
-| [tianshu-pocket](tianshu-pocket/)                                                       | 安卓随行客户端和 Mac 连接服务    |
-| [assets/tianshu](assets/tianshu/)                                                       | 天枢字标、图标和天体素材         |
+| 目录                                                                                    | 内容                                                                    |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| [apps/web](apps/web/) · [apps/desktop](apps/desktop/)                                   | 工作台界面与 Electron 桌面外壳                                          |
+| [apps/server](apps/server/) · [packages/contracts](packages/contracts/)                 | 会话、协作、知识服务及通信协议                                          |
+| [packages/provider-direct](packages/provider-direct/)                                   | ZCode、DSH、MiniMax Code、Antigravity CLI、Alma、WorkBuddy 原生直连驱动 |
+| [integrations/herdr-core](integrations/herdr-core/)                                     | 内置 Herdr Core 版本锁定、平台包校验与暂存                              |
+| [packages/provider-acp-registry](packages/provider-acp-registry/) · [bridges](bridges/) | ACP 实例、模型探测和历史桥接兼容                                        |
+| [tianshu-pocket](tianshu-pocket/)                                                       | 安卓随行客户端和 Mac 连接服务                                           |
+| [assets/tianshu](assets/tianshu/)                                                       | 天枢字标、图标和天体素材                                                |
 
 改动前先看[架构分层](docs/architecture.md)与[上游更新](docs/operations/upstream.md)。更多开发选项见[开发指南](docs/operations/development.md)。涉及界面文案时，请同步更新各语言译文并运行 `vp run i18n:check`。
 

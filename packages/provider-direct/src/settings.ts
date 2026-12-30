@@ -30,12 +30,22 @@ export const AppSettings = makeProviderSettingsSchema(
   { enabled, binaryPath: optionalText("Binary path") },
   { order: ["binaryPath"] },
 );
+export const AlmaSettings = makeProviderSettingsSchema(
+  {
+    enabled,
+    url: optionalText("Server URL"),
+    binaryPath: optionalText("App or bundle path"),
+  },
+  { order: ["url", "binaryPath"] },
+);
 export const directNames = {
   fastctx: "Fastctx",
   zcode: "ZCode",
   dsh: "DSH",
   mcode: "MiniMax Code",
   agy: "Antigravity",
+  alma: "Alma",
+  workbuddy: "WorkBuddy",
 } as const;
 export type DirectName = keyof typeof directNames;
 const base = (path: string) =>

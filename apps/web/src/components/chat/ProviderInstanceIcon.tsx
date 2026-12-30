@@ -129,11 +129,15 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             ? "/agents/minimax.png"
             : props.driverKind === "agy"
               ? "/agents/antigravity.png"
-              : isAcpRegistry &&
-                  props.acpRegistryIconUrl &&
-                  LOCAL_AGENT_ICON_PATH.test(props.acpRegistryIconUrl)
-                ? props.acpRegistryIconUrl
-                : null;
+              : props.driverKind === "alma"
+                ? "/agents/alma.png"
+                : props.driverKind === "workbuddy"
+                  ? "/agents/workbuddy.png"
+                  : isAcpRegistry &&
+                      props.acpRegistryIconUrl &&
+                      LOCAL_AGENT_ICON_PATH.test(props.acpRegistryIconUrl)
+                    ? props.acpRegistryIconUrl
+                    : null;
   const acpRegistryIconUrl = localIconUrl
     ? null
     : resolveProviderInstanceAcpRegistryIconUrl({

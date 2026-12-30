@@ -39,6 +39,10 @@ const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
   "fastctx",
   "zcode",
   "dsh",
+  "mcode",
+  "agy",
+  "alma",
+  "workbuddy",
 ];
 
 const driverRank = (driver: string): number => {

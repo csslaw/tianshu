@@ -51,7 +51,7 @@
 
 **原生附件。** 复用天枢的待上传文件、大小限制和授权预览。携带附件的消息还需 `orchestration:operate`。[服务](../apps/server/src/herdr/nativeFiles.ts)只接受待认领的 ID，在附件库保留原件，向固定工作区内的 `.tianshu-attachments/` 写入独立副本。CLI 接收相对路径。每条消息最多随附 8 KiB 的完整短文本或上传服务已生成的文档提取结果，超出预算的文件只传路径。图片、大文件及其他二进制文件由 CLI 按自身能力和权限打开。聊天按已登记的引用显示文件。未发送的本地文件和首次发送意图不写入草稿存储。
 
-**远端 Claude 和本机客户端。** [原生驱动](../packages/provider-direct/)通过同一套会话命令接收来自工作台、协作室、蜂群、动态工作流、编排循环、移动端、定时任务和 MCP 的输入。远端工作台通过本机节点访问 Hub，在获授权的机器上运行 Claude Code。桌面端负责启动随包提供的客户端和处理账号输入，密码只在桌面 IPC 与本机节点之间传递。节点已有的登录和路由归节点管理。ZCode 走自身的 app-server，DSH 使用其本机服务，MiniMax Code 使用 `mcode exec --output-format stream-json`，Antigravity CLI 使用 `agy --output-format stream-json`。这些路径不要求本机 Core，也不会回退到 ACP。
+**远端 Claude 和本机客户端。** [原生驱动](../packages/provider-direct/)通过同一套会话命令接收来自工作台、协作室、蜂群、动态工作流、编排循环、移动端、定时任务和 MCP 的输入。远端工作台通过本机节点访问 Hub，在获授权的机器上运行 Claude Code。桌面端负责启动随包提供的客户端和处理账号输入，密码只在桌面 IPC 与本机节点之间传递。节点已有的登录和路由归节点管理。ZCode 走自身的 app-server，DSH 使用其本机服务，MiniMax Code 使用 `mcode exec --output-format stream-json`，Antigravity CLI 使用 `agy --output-format stream-json`，Alma 复用运行中的本地服务或按需拉起无头 `alma-server` 并通过 WebSocket `/ws/threads` 推流，WorkBuddy 调用随包内置的 CodeBuddy CLI（`--print --output-format stream-json --include-partial-messages`）。这些路径不要求本机 Core，也不会回退到 ACP。
 
 [旧配置识别](../packages/provider-direct/src/settings.ts)保留实例 ID 和启用状态。仅转换已知的本地启动命令，其他自定义程序继续使用既有驱动。首次续接时须在执行记录写入前解析旧会话 ID，避免下一轮误判为原生历史丢失。远端会话同时核对 Hub、账号代次、机器和授权。失去访问权时保留本地对话记录，禁止转发到另一个账号。旧映射文件在尚有未迁移会话时仍需保留。
 

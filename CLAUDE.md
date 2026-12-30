@@ -20,7 +20,7 @@ apps/server/src/
   mcp/ · vibe-learning/ · dailyNotes/  工具入口、知识服务、每日笔记存储
   herdr/                             本机 Core 适配、原生记录与附件、团队恢复和回传核对
   orchestration-v2/ · provider/      事件提交与执行，调用原生驱动
-packages/provider-direct/            远端 Claude、ZCode、DSH、MiniMax Code 和 Antigravity CLI 的原生会话、附件与旧 ID 转换
+packages/provider-direct/            远端 Claude、ZCode、DSH、MiniMax Code、Antigravity CLI、Alma 和 WorkBuddy 的原生会话、附件与旧 ID 转换
 packages/provider-*/ · bridges/       按协议隔离不同运行时
 scripts/                             测试、升级检查与同步工具
 ```

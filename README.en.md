@@ -11,7 +11,30 @@
 </p>
 
 <p align="center">
+  <a href="#supported-agents" title="Claude Code"><img src="docs/images/agents/claude.svg" width="34" height="34" alt="Claude Code" /></a>&nbsp;
+  <a href="#supported-agents" title="Codex"><img src="docs/images/agents/codex.svg" width="34" height="34" alt="Codex" /></a>&nbsp;
+  <a href="#supported-agents" title="Cursor"><img src="docs/images/agents/cursor.svg" width="34" height="34" alt="Cursor" /></a>&nbsp;
+  <a href="#supported-agents" title="Grok"><img src="docs/images/agents/grok.svg" width="34" height="34" alt="Grok" /></a>&nbsp;
+  <a href="#supported-agents" title="Antigravity"><img src="docs/images/agents/antigravity.png" width="34" height="34" alt="Antigravity" /></a>&nbsp;
+  <a href="#supported-agents" title="ZCode"><img src="docs/images/agents/zcode.png" width="34" height="34" alt="ZCode" /></a>&nbsp;
+  <a href="#supported-agents" title="DeepSeek Harness (DSH)"><img src="docs/images/agents/deepseek.png" width="34" height="34" alt="DeepSeek Harness" /></a>&nbsp;
+  <a href="#supported-agents" title="MiniMax Code"><img src="docs/images/agents/minimax.png" width="34" height="34" alt="MiniMax Code" /></a>&nbsp;
+  <a href="#supported-agents" title="Alma"><img src="docs/images/agents/alma.png" width="34" height="34" alt="Alma" /></a>&nbsp;
+  <a href="#supported-agents" title="WorkBuddy"><img src="docs/images/agents/workbuddy.png" width="34" height="34" alt="WorkBuddy" /></a>&nbsp;
+  <a href="#supported-agents" title="OpenCode"><img src="docs/images/agents/opencode.svg" width="34" height="34" alt="OpenCode" /></a>&nbsp;
+  <a href="#supported-agents" title="Pi"><img src="docs/images/agents/pi.svg" width="34" height="34" alt="Pi" /></a>&nbsp;
+  <a href="#supported-agents" title="Kiro"><img src="docs/images/agents/kiro.svg" width="34" height="34" alt="Kiro" /></a>&nbsp;
+  <a href="#supported-agents" title="Muse Code"><img src="docs/images/agents/muse.svg" width="34" height="34" alt="Muse Code" /></a>&nbsp;
+  <a href="#supported-agents" title="fx"><img src="docs/images/agents/fx.svg" width="34" height="34" alt="fx" /></a>
+</p>
+
+<p align="center">
+  <sub>Native chat (Herdr) · SDK / direct drivers · plus Oh My Pi, Amp, Devin, Hermes &amp; ACP Registry</sub>
+</p>
+
+<p align="center">
   <a href="#get-started">🚀&nbsp;Get&nbsp;started</a>&ensp;
+  <a href="#supported-agents">🧩&nbsp;Agents</a>&ensp;
   <a href="#choose-a-collaboration-mode">🤝&nbsp;Collaboration</a>&ensp;
   <a href="#knowledge-and-memory">📚&nbsp;Knowledge&nbsp;and&nbsp;memory</a>&ensp;
   <a href="#daily-work">📅&nbsp;Daily&nbsp;work</a>&ensp;
@@ -33,15 +56,33 @@ Tianshu builds on [T3 Code](https://github.com/pingdotgg/t3code). It adds collab
 2. Open a project folder, start a thread and check the working directory. Try a read-only request such as “Read the pickup policy and list three questions a store clerk would still have.”
 3. Switch to **Plan** to refine the scope. Invite another agent to review the proposal in a room, or use **Orchestration** when you have clear acceptance criteria.
 
-### Workspace and terminals
+### Workspace and dual channels
 
-Desktop and web open in the Alma layout. Switch between Tianshu and Herdr at the top of the sidebar. Open files, changes, the plan, a terminal or the browser from the tool rail. Use **… → Switch to classic layout** or **Settings → Appearance → Alma layout** to switch back. Both layouts share threads and drafts and remember their own grouping preferences.
+Desktop and web open in the Alma layout. Open files, changes, the plan, a terminal or the browser from the tool rail. Use **… → Switch to classic layout** or **Settings → Appearance → Alma layout** to switch back. Both layouts share threads and drafts and remember their own grouping preferences.
+
+The new-chat composer features a segmented two-channel switcher with bidirectional draft preservation:
+
+- **Native chat (Herdr)** — Desktop bundles and automatically manages [Herdr Core](https://github.com/herdrdev/herdr-core) with zero configuration, auto-discovering installed local CLIs (`claude`, `codex`, `agy`, `grok`, `opencode`, `pi`, `omp`, `amp`, `devin`, `hermes`). Uses your own CLI accounts and quotas, with per-session **model selection (searchable & grouped)**, **reasoning effort**, **permission mode (Ask / Auto-approve)**, and `/` slash command & skill autocomplete.
+- **SDK access** — Connects through Tianshu’s SDK and native direct drivers to power collaboration rooms, orchestration, swarms, dynamic workflows, isolated worktrees and multi-model runs.
+
+Open **Native terminals** (`/herdr`) from the Tools menu or command palette whenever you want to inspect or control terminal sessions directly.
 
 **Try the Alma Go layout** from the **…** menu at the bottom of the sidebar or under **Settings → Appearance**. Conversation tools move to the title bar. Open **…** at the top right to reach tools that do not fit. Tianshu still handles your threads, approvals, rooms, notes, knowledge and agent runs. No Alma installation or data migration is needed. Select **… → Return to previous layout** in the sidebar to switch back. You can also type `>Try Alma Go layout` or `>Return to previous layout` in search.
 
 In builds with the [Alma reader](docs/operations/upstream.md#编译-alma-阅读模式), select the book icon after a reply finishes. Alma’s own message bubbles and Markdown renderer show up to 200 recent text messages. Enable **Settings → Appearance → Prefer the Alma reader** to use it automatically for idle threads. Select **Return to full timeline** to see tools, attachments and older messages. The full timeline appears during replies and approval requests. The reader loads on first use.
 
-To observe [Herdr Core](https://github.com/herdrdev/herdr-core), run `hc server start` on the machine hosting the Tianshu server. Open Herdr, choose a machine and select a terminal to see its status and recent output. This view requires terminal read permission on that machine. Use the original tool to send input or control a process. Herdr is optional.
+## 🧩&nbsp;Supported agents
+
+Tianshu connects agents through two channels, reusing each tool’s native login and session storage whenever possible:
+
+| Channel                  | Supported agents                                                                                                                               | Highlights                                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Native chat (Herdr)**  | Claude Code, Codex, Antigravity (`agy`), Grok, OpenCode, Pi, Oh My Pi (`omp`), Amp, Devin, Hermes                                              | Bundled zero-config Herdr Core with auto-discovery, model/effort/permission controls and `/` autocomplete |
+| **SDK / Direct drivers** | Claude Code, Codex, Cursor, Grok, Antigravity, ZCode, DeepSeek Harness (DSH), MiniMax Code, Alma, WorkBuddy, OpenCode, Pi, Kiro, Muse Code, fx | Full support for rooms, orchestration, swarms, dynamic workflows, worktrees and multi-model runs          |
+| **Extensions**           | ACP Registry, OpenAI-Compatible endpoints                                                                                                      | Add any ACP-compatible tool or custom model endpoint                                                      |
+
+- **Alma** reuses a running local server (`http://127.0.0.1:23001` by default) or starts a headless `alma-server` on demand, streaming turns over `/ws/threads` directly into Alma’s native thread store.
+- **WorkBuddy** runs the CLI bundled inside `/Applications/WorkBuddy.app` (`--print --output-format stream-json`), loading models and skills from `~/.workbuddy/` and keeping sessions under `~/.workbuddy/projects/`.
 
 ## 🤝&nbsp;Choose a collaboration mode
 
@@ -168,7 +209,7 @@ Wiki Memory requires a separate `wiki-engine` installation and a configured vaul
 
 📱 **Connect a phone.** The optional [Tianshu Pocket companion](tianshu-pocket/README.md) lets an Android phone follow rooms and tasks, receive notifications, answer questions and approve requests while the Mac stays awake. Use **Connect phone** to pair a trusted device. The pairing code grants access to files and actions on the host.
 
-🧩 **Agents and usage.** Use existing logins for Claude Code, Codex, Grok and other agents. ZCode, Antigravity and DeepSeek Harness can connect through Agent Client Protocol (ACP) commands or local [bridges](bridges/). Native session import and resume support varies by provider. Changes to upstream apps can affect local bridges.
+🧩 **Agents and usage.** Claude Code, Codex, Grok, ZCode, DeepSeek Harness (DSH), MiniMax Code, Antigravity, Alma, WorkBuddy and others connect via native direct or SDK drivers without going through ACP, reusing existing logins and native session stores. Additional tools remain reachable through ACP Registry or custom OpenAI-compatible endpoints.
 
 The header and usage view show remaining quota and reset times where supported. Sub-session suggestions consider both. The reasoning slider offers the levels supported by the selected model.
 
@@ -199,7 +240,7 @@ vp run dist:desktop:dmg:arm64
 
 Open the DMG in `release/` and drag Tianshu into Applications. Local builds do not include Apple Developer ID signing or notarization by default. Rebuild to upgrade unless you have configured an update feed.
 
-Start with [architecture](docs/architecture.md) and [upstream updates](docs/operations/upstream.md) (in Chinese). See the [development guide](docs/operations/development.md) for additional options. The [web client](apps/web/) runs inside the [desktop shell](apps/desktop/). The [server](apps/server/) and [contracts](packages/contracts/) implement the underlying services. ACP integration lives in the [provider registry](packages/provider-acp-registry/).
+Start with [architecture](docs/architecture.md) and [upstream updates](docs/operations/upstream.md) (in Chinese). See the [development guide](docs/operations/development.md) for additional options. The [web client](apps/web/) runs inside the [desktop shell](apps/desktop/). The [server](apps/server/) and [contracts](packages/contracts/) implement the underlying services. Native direct drivers live in [provider-direct](packages/provider-direct/), bundled Herdr Core packaging lives in [integrations/herdr-core](integrations/herdr-core/), and ACP compatibility lives in the [provider registry](packages/provider-acp-registry/).
 
 ## 💙&nbsp;Credits and licensing
 

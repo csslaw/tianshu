@@ -1,13 +1,14 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { defineProviderClient } from "@t3tools/provider-core/client";
-import { AppSettings, WorldSettings, directNames } from "./settings.ts";
+import { AlmaSettings, AppSettings, WorldSettings, directNames } from "./settings.ts";
 
 export const directClients = Object.entries(directNames).map(([name, label]) =>
   defineProviderClient({
     driverKind: ProviderDriverKind.make(name),
     label,
     hasDefaultInstance: false,
-    settingsSchema: name === "fastctx" ? WorldSettings : AppSettings,
+    settingsSchema:
+      name === "fastctx" ? WorldSettings : name === "alma" ? AlmaSettings : AppSettings,
     badgeLabel:
       name === "fastctx"
         ? "F"
@@ -15,8 +16,10 @@ export const directClients = Object.entries(directNames).map(([name, label]) =>
           ? "D"
           : name === "mcode"
             ? "M"
-            : name === "agy"
+            : name === "agy" || name === "alma"
               ? "A"
-              : "Z",
+              : name === "workbuddy"
+                ? "W"
+                : "Z",
   }),
 );

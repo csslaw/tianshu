@@ -18,7 +18,7 @@ apps/server/src/
   vibe-learning/ · dailyNotes/              知识服务和笔记存取
   herdr/                                    Core 适配、原生记录索引、恢复及附件。almaSessions.ts 由锁定的 Alma 生成
   orchestration-v2/ · provider/             会话事件、事务、执行和驱动调度
-packages/provider-direct/                  远端 Claude、ZCode、DSH、MiniMax Code 和 Antigravity CLI 的原生会话、附件与旧 ID 转换
+packages/provider-direct/                  远端 Claude、ZCode、DSH、MiniMax Code、Antigravity CLI、Alma 和 WorkBuddy 的原生会话、附件与旧 ID 转换
 packages/provider-*/ · bridges/             原生协议与本机桥接，差异留在适配器
 apps/web/src/dailyNotes/lody/               锁定的 Lody 源文件和测试，只通过同步命令更新
 scripts/ · docs/operations/                 验证、上游检查和操作指南
