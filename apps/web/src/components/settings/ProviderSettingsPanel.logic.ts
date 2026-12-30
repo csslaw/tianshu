@@ -4,6 +4,8 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ProjectSettingsOverrides,
+  type ProviderDriverKind,
+  type ProviderInstanceConfig,
   type ProviderInstanceId,
   sessionGrantsScope,
   type ServerSettings,
@@ -80,6 +82,28 @@ export function resolveRemoteOperateAccess(input: {
   if (input.hasError) return "denied";
   if (input.session === null) return input.isPending ? "pending" : "denied";
   return sessionGrantsScope(input.session, AuthProvidersManageScope) ? "granted" : "denied";
+}
+
+export function resolveDefaultProviderInstanceSlot(input: {
+  readonly driver: ProviderDriverKind;
+  readonly defaultInstanceId: ProviderInstanceId;
+  readonly hasDefaultInstance: boolean;
+  readonly providerInstances: Readonly<Record<string, ProviderInstanceConfig>> | undefined;
+}): {
+  readonly explicitInstance: ProviderInstanceConfig | undefined;
+  readonly isDirty: boolean;
+  readonly hasDefaultSlot: boolean;
+} {
+  const existing = input.providerInstances?.[input.defaultInstanceId];
+  if (existing !== undefined && existing.driver !== input.driver) {
+    return { explicitInstance: undefined, isDirty: false, hasDefaultSlot: false };
+  }
+  const isDirty = existing !== undefined;
+  return {
+    explicitInstance: existing,
+    isDirty,
+    hasDefaultSlot: input.hasDefaultInstance || isDirty,
+  };
 }
 
 /** Send providerInstances even when empty; omission preserves the stored map for older clients. */

@@ -8,6 +8,7 @@ import {
   parseAgyModels,
   readAgySkills,
   readAgyUsage,
+  readAgyVersion,
   resolveAgyBinary,
   runAgyCommand,
   type AgyOptions,
@@ -196,8 +197,9 @@ export function agyClient(options: AgyOptions): DirectClient {
 
   return {
     async catalog(signal) {
-      const [modelsOut, skills] = await Promise.all([
-        runAgyCommand(binary, ["models"], options.env, signal, 20_000),
+      const [version, modelsOut, skills] = await Promise.all([
+        readAgyVersion(binary, options.env, signal),
+        runAgyCommand(binary, ["models"], options.env, signal, 45_000),
         readAgySkills(options.home),
       ]);
       const models = parseAgyModels(modelsOut);
@@ -205,6 +207,7 @@ export function agyClient(options: AgyOptions): DirectClient {
         throw new DirectError({ reason: "model" });
       }
       return {
+        ...(version ? { version } : {}),
         models,
         skills,
         modes: [

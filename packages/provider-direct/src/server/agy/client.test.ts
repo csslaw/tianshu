@@ -7,12 +7,12 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import { upgradeDirectInstance } from "../../settings.ts";
 import { type DirectEvent } from "../client.ts";
 import { agyClient, buildAgyArgs, createAgyEventMapper, extractAgyWarningError } from "./client.ts";
-import { parseAgyConversations, parseAgyModels, parseAgyUsage } from "./profile.ts";
+import { parseAgyConversations, parseAgyModels, parseAgyUsage, runAgyCommand } from "./profile.ts";
 
 describe("agy direct client", () => {
   it("parses agy models, usage buckets, and saved conversations", () => {
     const models = parseAgyModels(
-      "Fetching available models...\ngemini-4-carbon-low\tGemini Carbon (Low)\ngemini-4-neon-high\tGemini Neon (High)\n",
+      "Fetching available models...\ngemini-4-carbon-low\tGemini Carbon (Low)\ngemini-4-neon-high    Gemini Neon (High)\n",
     );
     expect(models).toEqual([
       { id: "gemini-4-carbon-low", label: "Gemini Carbon (Low)", isDefault: true },
@@ -178,6 +178,14 @@ describe("agy direct client", () => {
       NodeFS.writeFileSync(
         bin,
         `#!${process.execPath}
+if (process.argv.includes("--version")) {
+  console.log("1.6.5");
+  process.exit(0);
+}
+if (process.argv.includes("models")) {
+  console.log("gemini-4-carbon-low\\tGemini Carbon (Low)");
+  process.exit(0);
+}
 console.log(JSON.stringify({ event: "init", conversation_id: "conv-live" }));
 console.log(JSON.stringify({ event: "result", result: { conversation_id: "conv-live", status: "SUCCESS", response: "OK" } }));
 `,
@@ -189,6 +197,11 @@ console.log(JSON.stringify({ event: "result", result: { conversation_id: "conv-l
         env: {},
         config: { binaryPath: bin },
       });
+      const catalog = await client.catalog(AbortSignal.timeout(5000));
+      expect(catalog.version).toBe("1.6.5");
+      expect(catalog.models).toEqual([
+        { id: "gemini-4-carbon-low", label: "Gemini Carbon (Low)", isDefault: true },
+      ]);
       const events: DirectEvent[] = [];
       await client.run({
         cwd: tmp,
@@ -207,6 +220,14 @@ console.log(JSON.stringify({ event: "result", result: { conversation_id: "conv-l
         { kind: "assistant", id: "result", text: "OK", partial: false },
         { kind: "end", status: "completed" },
       ]);
+
+      const slowBin = NodePath.join(tmp, "agy-slow");
+      NodeFS.writeFileSync(slowBin, `#!${process.execPath}\nsetTimeout(() => {}, 5000);\n`, {
+        mode: 0o755,
+      });
+      await expect(
+        runAgyCommand(slowBin, ["models"], {}, AbortSignal.timeout(5000), 100),
+      ).rejects.toMatchObject({ reason: "timeout" });
     } finally {
       NodeFS.rmSync(tmp, { recursive: true, force: true });
     }

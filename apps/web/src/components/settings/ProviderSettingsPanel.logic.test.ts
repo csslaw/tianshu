@@ -1,6 +1,7 @@
 import {
   AuthProvidersManageScope,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -8,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderInstanceOverridePatch,
+  resolveDefaultProviderInstanceSlot,
   resolveRemoteOperateAccess,
 } from "./ProviderSettingsPanel.logic";
 
@@ -110,5 +112,57 @@ describe("remote operate access", () => {
         hasError: false,
       }),
     ).toBe("denied");
+  });
+});
+
+describe("resolveDefaultProviderInstanceSlot", () => {
+  const antigravityId = ProviderInstanceId.make("antigravity");
+  const antigravityDriver = ProviderDriverKind.make("antigravity");
+  const agyDriver = ProviderDriverKind.make("agy");
+
+  it("hides the built-in default slot when another driver owns that instance ID", () => {
+    expect(
+      resolveDefaultProviderInstanceSlot({
+        driver: antigravityDriver,
+        defaultInstanceId: antigravityId,
+        hasDefaultInstance: false,
+        providerInstances: {
+          [antigravityId]: { driver: agyDriver, enabled: true },
+        },
+      }),
+    ).toEqual({
+      explicitInstance: undefined,
+      isDirty: false,
+      hasDefaultSlot: false,
+    });
+  });
+
+  it("keeps default and matching explicit slots", () => {
+    const explicit = { driver: antigravityDriver, enabled: true };
+    expect(
+      resolveDefaultProviderInstanceSlot({
+        driver: antigravityDriver,
+        defaultInstanceId: antigravityId,
+        hasDefaultInstance: false,
+        providerInstances: { [antigravityId]: explicit },
+      }),
+    ).toEqual({
+      explicitInstance: explicit,
+      isDirty: true,
+      hasDefaultSlot: true,
+    });
+
+    expect(
+      resolveDefaultProviderInstanceSlot({
+        driver: ProviderDriverKind.make("codex"),
+        defaultInstanceId: ProviderInstanceId.make("codex"),
+        hasDefaultInstance: true,
+        providerInstances: undefined,
+      }),
+    ).toEqual({
+      explicitInstance: undefined,
+      isDirty: false,
+      hasDefaultSlot: true,
+    });
   });
 });

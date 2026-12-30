@@ -136,6 +136,7 @@ import {
   isProviderSettingsEnvironmentAvailable,
   type ProviderEnvironmentAccess,
   type ProviderOperateAccess,
+  resolveDefaultProviderInstanceSlot,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
 } from "./ProviderSettingsPanel.logic";
@@ -753,9 +754,12 @@ export function EnvironmentProviderSettings({
   for (const providerSettings of visibleProviderSettings) {
     const driver = providerSettings.provider;
     const defaultInstanceId = defaultInstanceIdForDriver(driver);
-    const explicitInstance = settings.providerInstances?.[defaultInstanceId];
-    const isDirty = explicitInstance !== undefined;
-    const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
+    const { explicitInstance, isDirty, hasDefaultSlot } = resolveDefaultProviderInstanceSlot({
+      driver,
+      defaultInstanceId,
+      hasDefaultInstance: providerSettings.hasDefaultInstance,
+      providerInstances: settings.providerInstances,
+    });
     if (
       hasDefaultSlot &&
       (driver === "codex" ||

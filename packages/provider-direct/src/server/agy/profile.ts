@@ -11,7 +11,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 import * as DateTime from "effect/DateTime";
 import type { DirectEntry, DirectModel } from "../client.ts";
-import { fields, rows, string } from "../value.ts";
+import { DirectError, fields, isDirectError, rows, string } from "../value.ts";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -48,11 +48,13 @@ export function parseAgyModels(output: string): DirectModel[] {
   const models: DirectModel[] = [];
   for (const line of output.split(/\r?\n/u)) {
     const trimmed = line.trim();
-    if (!trimmed || !trimmed.includes("\t")) continue;
-    const [slug, ...rest] = trimmed.split("\t");
+    if (!trimmed) continue;
+    const parts = trimmed.split(/\t|\s{2,}/u);
+    if (parts.length < 2) continue;
+    const [slug, ...rest] = parts;
     const id = slug?.trim();
-    const label = rest.join("\t").trim();
-    if (!id || !label) continue;
+    const label = rest.join(" ").trim();
+    if (!id || !label || /\s/u.test(id)) continue;
     models.push({ id, label });
   }
   if (models.length > 0) {
@@ -156,16 +158,55 @@ export async function runAgyCommand(
   args: string[],
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
-  timeout = 15_000,
+  timeout = 30_000,
 ): Promise<string> {
-  const { stdout } = await execFile(binary, args, {
-    env,
-    signal,
-    timeout,
-    maxBuffer: 4 * 1024 * 1024,
-    windowsHide: true,
-  });
-  return stdout;
+  try {
+    const { stdout } = await execFile(binary, args, {
+      env,
+      signal,
+      timeout,
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+    });
+    return stdout;
+  } catch (cause) {
+    const err = cause as {
+      readonly killed?: boolean;
+      readonly signal?: string | null;
+      readonly code?: string | number | null;
+      readonly name?: string;
+    };
+    if (
+      err?.killed ||
+      err?.signal === "SIGTERM" ||
+      err?.code === "ETIMEDOUT" ||
+      err?.name === "AbortError"
+    ) {
+      throw new DirectError({ reason: "timeout", cause });
+    }
+    if (err?.code === "ENOENT") {
+      throw new DirectError({ reason: "offline", cause });
+    }
+    throw cause;
+  }
+}
+
+export async function readAgyVersion(
+  binary: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  try {
+    const stdout = await runAgyCommand(binary, ["--version"], env, signal, 5_000);
+    const first = stdout
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find(Boolean);
+    return first || undefined;
+  } catch (cause) {
+    if (isDirectError(cause) && cause.reason === "offline") throw cause;
+    return undefined;
+  }
 }
 
 export async function readAgyUsage(
@@ -174,6 +215,6 @@ export async function readAgyUsage(
   signal: AbortSignal,
 ): Promise<ServerProviderUsageLimits> {
   const checkedAt = DateTime.formatIso(DateTime.nowUnsafe());
-  const stdout = await runAgyCommand(binary, ["usage", "--json"], env, signal);
+  const stdout = await runAgyCommand(binary, ["usage", "--json"], env, signal, 30_000);
   return parseAgyUsage(JSON.parse(stdout), checkedAt);
 }

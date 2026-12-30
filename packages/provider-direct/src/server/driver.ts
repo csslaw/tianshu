@@ -274,7 +274,7 @@ export function directDriver<Config>(
               Effect.orElseSucceed(() => undefined),
             )
       ).pipe(
-        Effect.timeout("20 seconds"),
+        Effect.timeout("35 seconds"),
         Effect.orElseSucceed(() => undefined),
       );
       const snapshot = yield* makeManagedServerProvider({
