@@ -2,9 +2,11 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
+import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { NativeChatIndex, readChatPage } from "./nativeChat.ts";
+import { findOpencodeSession, readOpencodeConversation } from "./opencodeChat.ts";
 
 const cwd = "/demo/Studio";
 const timestamp = "2026-09-10T10:15:00Z";
@@ -142,4 +144,215 @@ it.live(
       });
       expect(yield* load({ finished: true })).toBeUndefined();
     }).pipe(Effect.scoped),
+);
+
+it("reads agy, grok, and pi transcript formats cleanly", () => {
+  const agyPage = readChatPage(
+    { agent: "agy", cwd, target },
+    Buffer.from(
+      [
+        JSON.stringify({
+          type: "USER_INPUT",
+          created_at: timestamp,
+          content: "<USER_REQUEST>\n检查状态\n</USER_REQUEST>",
+        }),
+        JSON.stringify({ type: "SYSTEM_MESSAGE", created_at: timestamp, content: "hidden" }),
+        JSON.stringify({
+          type: "PLANNER_RESPONSE",
+          created_at: timestamp,
+          thinking: "secret",
+          tool_calls: [{ name: "read_file", args: {} }],
+        }),
+        JSON.stringify({
+          type: "PLANNER_RESPONSE",
+          created_at: timestamp,
+          content: "状态正常",
+        }),
+      ].join("\n") + "\n",
+    ),
+    0,
+  );
+  expect(agyPage.messages?.map(({ role, text }) => [role, text])).toEqual([
+    ["user", "检查状态"],
+    ["tool", "read_file"],
+    ["assistant", "状态正常"],
+  ]);
+
+  const grokPage = readChatPage(
+    { agent: "grok", cwd, target },
+    Buffer.from(
+      [
+        JSON.stringify({ type: "system", content: "hidden" }),
+        JSON.stringify({ type: "user", content: "synthetic", synthetic_reason: "rules" }),
+        JSON.stringify({ type: "user", content: "<user_query>\n查看文件\n</user_query>" }),
+        JSON.stringify({ type: "reasoning", summary: [{ text: "secret" }] }),
+        JSON.stringify({ type: "assistant", tool_calls: [{ name: "read_file" }] }),
+        JSON.stringify({ type: "tool_result", content: "raw" }),
+        JSON.stringify({ type: "assistant", content: "已完成" }),
+      ].join("\n") + "\n",
+    ),
+    0,
+  );
+  expect(grokPage.messages?.map(({ role, text }) => [role, text])).toEqual([
+    ["user", "查看文件"],
+    ["tool", "read_file"],
+    ["assistant", "已完成"],
+  ]);
+
+  const piPage = readChatPage(
+    { agent: "pi", cwd, target },
+    Buffer.from(
+      [
+        JSON.stringify({ type: "session", timestamp, id: "s1", cwd }),
+        JSON.stringify({
+          type: "message",
+          timestamp,
+          message: { role: "user", content: [{ type: "text", text: "你好" }] },
+        }),
+        JSON.stringify({
+          type: "message",
+          timestamp,
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "secret" },
+              { type: "toolCall", name: "bash" },
+            ],
+          },
+        }),
+        JSON.stringify({
+          type: "message",
+          timestamp,
+          message: { role: "toolResult", content: [{ type: "text", text: "raw" }] },
+        }),
+        JSON.stringify({
+          type: "message",
+          timestamp,
+          message: { role: "assistant", content: [{ type: "text", text: "完成" }] },
+        }),
+      ].join("\n") + "\n",
+    ),
+    0,
+  );
+  expect(piPage.messages?.map(({ role, text }) => [role, text])).toEqual([
+    ["user", "你好"],
+    ["tool", "bash"],
+    ["assistant", "完成"],
+  ]);
+});
+
+it.live("reads OpenCode v1 and v2 SQLite conversations read-only", () =>
+  Effect.gen(function* () {
+    const home = yield* Effect.acquireRelease(
+      Effect.promise(async () =>
+        NodeFSP.realpath(await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "ts-oc-chat-"))),
+      ),
+      (root) => Effect.promise(() => NodeFSP.rm(root, { recursive: true, force: true })),
+    );
+    const dbPath = NodePath.join(home, "opencode.db");
+    const db = new NodeSqlite.DatabaseSync(dbPath);
+    try {
+      db.exec(`
+        CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+        CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+        CREATE TABLE part (id TEXT, message_id TEXT, session_id TEXT, data TEXT);
+      `);
+      db.prepare("INSERT INTO session VALUES (?, ?, NULL, ?, ?, NULL)").run(
+        "ses_v1test",
+        cwd,
+        "Demo task",
+        time + 1000,
+      );
+      db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run(
+        "m1",
+        "ses_v1test",
+        time,
+        time,
+        JSON.stringify({ role: "user", time: { created: time } }),
+      );
+      db.prepare("INSERT INTO part VALUES (?, ?, ?, ?)").run(
+        "p1",
+        "m1",
+        "ses_v1test",
+        JSON.stringify({ type: "text", text: "检查一下" }),
+      );
+      db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run(
+        "m2",
+        "ses_v1test",
+        time + 500,
+        time + 500,
+        JSON.stringify({ role: "assistant", time: { created: time + 500, completed: time + 600 } }),
+      );
+      db.prepare("INSERT INTO part VALUES (?, ?, ?, ?)").run(
+        "p2",
+        "m2",
+        "ses_v1test",
+        JSON.stringify({ type: "text", text: "已检查" }),
+      );
+    } finally {
+      db.close();
+    }
+    expect(findOpencodeSession({ home, cwd, createdAt: time, title: "OC | Demo task" })).toBe(
+      "ses_v1test",
+    );
+    expect(
+      findOpencodeSession({ home, cwd, createdAt: time, claimedIds: new Set(["ses_v1test"]) }),
+    ).toBeNull();
+    const conv = readOpencodeConversation({
+      home,
+      sessionId: "ses_v1test",
+      version: "ver1",
+      fallbackTime: time,
+    });
+    expect(conv?.messages?.map(({ role, text }) => [role, text])).toEqual([
+      ["user", "检查一下"],
+      ["assistant", "已检查"],
+    ]);
+
+    const db2 = new NodeSqlite.DatabaseSync(dbPath);
+    try {
+      db2.exec(`
+        CREATE TABLE session_v2 (id TEXT, directory TEXT, parent_id TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER);
+        CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+      `);
+      db2
+        .prepare("INSERT INTO session_v2 VALUES (?, ?, NULL, ?, ?, NULL)")
+        .run("ses_v2test", cwd, "V2 task", time + 2000);
+      db2
+        .prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(
+          "u1",
+          "ses_v2test",
+          "user",
+          1,
+          time + 1000,
+          time + 1000,
+          JSON.stringify({ text: "你好 v2", time: { created: time + 1000 } }),
+        );
+      db2.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+        "a1",
+        "ses_v2test",
+        "assistant",
+        2,
+        time + 1500,
+        time + 1500,
+        JSON.stringify({
+          time: { created: time + 1500, completed: time + 1600 },
+          content: [{ type: "text", text: "收到 v2" }],
+        }),
+      );
+    } finally {
+      db2.close();
+    }
+    const conv2 = readOpencodeConversation({
+      home,
+      sessionId: "ses_v2test",
+      version: "ver2",
+      fallbackTime: time,
+    });
+    expect(conv2?.messages?.map(({ role, text }) => [role, text])).toEqual([
+      ["user", "你好 v2"],
+      ["assistant", "收到 v2"],
+    ]);
+  }).pipe(Effect.scoped),
 );

@@ -397,3 +397,136 @@ it("rejects shared or linked host settings and handles missing core cleanly", as
   await NodeFSP.symlink(source, file);
   await expect(run()).rejects.toMatchObject({ reason: "unavailable" });
 });
+
+it("migrates legacy v1 catalogs into v2 without deleting v1 and supports multi-agent log ids", async () => {
+  await using f = await setup();
+  const legacyScope = NodeCrypto.createHash("sha256")
+    .update(
+      JSON.stringify([target.coreId, "test", "studio", f.cwd, [["claude", f.home, "/opt/claude"]]]),
+    )
+    .digest("hex");
+  const legacyDir = NodePath.join(f.history, "v1-" + legacyScope);
+  const legacyId = NodeCrypto.randomUUID();
+  await NodeFSP.mkdir(legacyDir, { recursive: true, mode: 0o700 });
+  await NodeFSP.chmod(legacyDir, 0o700);
+  await NodeFSP.writeFile(
+    NodePath.join(legacyDir, legacyId + ".json"),
+    JSON.stringify({
+      id: legacyId,
+      agent: "claude",
+      parent: null,
+      origin: { coreId: target.coreId, address: "t9", createdAt: 10 },
+      latest: { coreId: target.coreId, address: "t9", createdAt: 10 },
+      ended: false,
+      title: "Legacy chat",
+    }),
+    { mode: 0o600 },
+  );
+  // Reset history by constructing a fresh archive against the same directory (now with extra agent).
+  const fresh = nativeLaunch(
+    {
+      HC_SOCKET: NodePath.join(f.root, "hc.sock"),
+      TIANSHU_HERDR_WORKSPACE: f.cwd,
+      TIANSHU_HERDR_OWNER: "test",
+      TIANSHU_HERDR_HISTORY_DIR: f.history,
+      TIANSHU_HERDR_CHAT_PROJECT_ID: "studio",
+      TIANSHU_HERDR_CLAUDE: "/opt/claude",
+      TIANSHU_HERDR_CLAUDE_HOME: f.home,
+      TIANSHU_HERDR_GROK: "/opt/grok",
+      TIANSHU_HERDR_GROK_HOME: f.home,
+      TIANSHU_HERDR_AGY: "/opt/agy",
+      TIANSHU_HERDR_AGY_HOME: f.home,
+      TIANSHU_HERDR_PI: "/opt/pi",
+      TIANSHU_HERDR_PI_HOME: f.home,
+      TIANSHU_HERDR_OPENCODE: "/opt/opencode",
+      TIANSHU_HERDR_OPENCODE_HOME: f.home,
+    },
+    f.attachmentsDir,
+  )!.archive!;
+  // Migrate happens when v2 doesn't exist yet; remove existing v2 folder first to test cold migration.
+  const entries = await NodeFSP.readdir(f.history);
+  for (const name of entries) {
+    if (name.startsWith("v2-")) {
+      await NodeFSP.rm(NodePath.join(f.history, name), { recursive: true, force: true });
+    }
+  }
+  const migrated = nativeLaunch(
+    {
+      HC_SOCKET: NodePath.join(f.root, "hc.sock"),
+      TIANSHU_HERDR_WORKSPACE: f.cwd,
+      TIANSHU_HERDR_OWNER: "test",
+      TIANSHU_HERDR_HISTORY_DIR: f.history,
+      TIANSHU_HERDR_CHAT_PROJECT_ID: "studio",
+      TIANSHU_HERDR_CLAUDE: "/opt/claude",
+      TIANSHU_HERDR_CLAUDE_HOME: f.home,
+      TIANSHU_HERDR_GROK: "/opt/grok",
+      TIANSHU_HERDR_GROK_HOME: f.home,
+      TIANSHU_HERDR_AGY: "/opt/agy",
+      TIANSHU_HERDR_AGY_HOME: f.home,
+      TIANSHU_HERDR_PI: "/opt/pi",
+      TIANSHU_HERDR_PI_HOME: f.home,
+      TIANSHU_HERDR_OPENCODE: "/opt/opencode",
+      TIANSHU_HERDR_OPENCODE_HOME: f.home,
+    },
+    f.attachmentsDir,
+  )!.archive!;
+  expect(migrated.all(target.coreId).get(legacyId)?.title).toBe("Legacy chat");
+  expect((await NodeFSP.readdir(legacyDir)).includes(legacyId + ".json")).toBe(true);
+
+  const agyUuid = NodeCrypto.randomUUID();
+  const agyLog = NodePath.join(
+    f.home,
+    "brain",
+    agyUuid,
+    ".system_generated",
+    "logs",
+    "transcript.jsonl",
+  );
+  await NodeFSP.mkdir(NodePath.dirname(agyLog), { recursive: true });
+  await NodeFSP.writeFile(agyLog, "{}\n");
+  const agyRow = fresh.started(NodeCrypto.randomUUID(), "agy", { ...target, address: "t10" }, null);
+  expect(fresh.pin(agyRow.latest, agyLog, await NodeFSP.stat(agyLog))?.log?.id).toBe(agyUuid);
+
+  const grokLog = NodePath.join(
+    f.home,
+    "sessions",
+    encodeURIComponent(f.cwd),
+    "grok-sess-1",
+    "chat_history.jsonl",
+  );
+  await NodeFSP.mkdir(NodePath.dirname(grokLog), { recursive: true });
+  await NodeFSP.writeFile(grokLog, "{}\n");
+  const grokRow = fresh.started(
+    NodeCrypto.randomUUID(),
+    "grok",
+    { ...target, address: "t11" },
+    null,
+  );
+  expect(fresh.pin(grokRow.latest, grokLog, await NodeFSP.stat(grokLog))?.log?.id).toBe(
+    "grok-sess-1",
+  );
+
+  const piLog = NodePath.join(
+    f.home,
+    "agent",
+    "sessions",
+    `--${f.cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`,
+    "2026-12-30T10-00-00-000Z_pi-sess-1.jsonl",
+  );
+  await NodeFSP.mkdir(NodePath.dirname(piLog), { recursive: true });
+  await NodeFSP.writeFile(piLog, "{}\n");
+  const piRow = fresh.started(NodeCrypto.randomUUID(), "pi", { ...target, address: "t12" }, null);
+  expect(fresh.pin(piRow.latest, piLog, await NodeFSP.stat(piLog))?.log?.id).toBe("pi-sess-1");
+
+  const ocDb = NodePath.join(f.home, "opencode.db");
+  await NodeFSP.writeFile(ocDb, "sqlite");
+  const ocRow = fresh.started(
+    NodeCrypto.randomUUID(),
+    "opencode",
+    { ...target, address: "t13" },
+    null,
+  );
+  const pinnedOc = fresh.pinDb(ocRow.latest, "ses_abc12345");
+  expect(pinnedOc?.log).toMatchObject({ id: "ses_abc12345", file: "opencode.db" });
+  expect(fresh.check(pinnedOc!)).toBe(ocDb);
+});

@@ -1,30 +1,39 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the native catalog needs atomic replacement and inode checks on local CLI files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 import {
   ChatFileAttachment,
   ChatImageAttachment,
+  HerdrAgent,
   HerdrError,
   HerdrTarget,
-  type HerdrAgent,
   type HerdrChatMessage,
 } from "@t3tools/contracts";
+import {
+  grokProjectOf,
+  ompSessionDirName,
+  piSessionDirName,
+  piSessionFileName,
+} from "./almaSessions.ts";
 import type { NativeLaunch } from "./native.ts";
 import { annotateNativeFiles } from "./nativeFiles.ts";
 
 const uuid = Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/));
 const isUuid = Schema.is(uuid);
+const sessionId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{3,127}$/));
+const isSessionId = Schema.is(sessionId);
 const Log = Schema.Struct({
-  id: uuid,
+  id: sessionId,
   file: Schema.String.check(Schema.isMaxLength(512)),
   ino: Schema.Int,
   dev: Schema.Int,
 });
 const Saved = Schema.Struct({
   id: uuid,
-  agent: Schema.Literals(["codex", "claude"]),
+  agent: HerdrAgent,
   parent: Schema.NullOr(uuid),
   origin: HerdrTarget,
   latest: HerdrTarget,
@@ -50,18 +59,75 @@ function privateDirectory(path: string) {
     throw new HerdrError({ reason: "history" });
 }
 
-function logId(agent: HerdrAgent, cwd: string, file: string) {
-  const id =
-    agent === "codex"
-      ? /^sessions\/\d{4}\/\d{2}\/\d{2}\/rollout-[\w-]+-([\da-f-]{36})\.jsonl$/.exec(file)?.[1]
-      : NodePath.basename(file, ".jsonl");
-  if (!isUuid(id)) return;
-  if (
-    agent === "claude" &&
-    file !== NodePath.join("projects", cwd.replace(/[^A-Za-z0-9]/g, "-"), id + ".jsonl")
-  )
+function sameDir(a: string, b: string) {
+  const norm = (value: string) => NodePath.resolve(value).replace(/[/\\]+$/, "") || "/";
+  return norm(a) === norm(b);
+}
+
+function logId(agent: HerdrAgent, cwd: string, file: string, sessionHome?: string) {
+  if (agent === "opencode") {
+    return file === "opencode.db" ? "opencode.db" : undefined;
+  }
+  if (agent === "codex") {
+    const id = /^sessions\/\d{4}\/\d{2}\/\d{2}\/rollout-[\w-]+-([\da-f-]{36})\.jsonl$/.exec(
+      file,
+    )?.[1];
+    return isUuid(id) ? id : undefined;
+  }
+  if (agent === "claude") {
+    const id = NodePath.basename(file, ".jsonl");
+    if (!isUuid(id)) return;
+    if (file !== NodePath.join("projects", cwd.replace(/[^A-Za-z0-9]/g, "-"), id + ".jsonl"))
+      return;
+    return id;
+  }
+  if (agent === "agy") {
+    const id =
+      /^brain\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/\.system_generated\/logs\/transcript\.jsonl$/.exec(
+        file,
+      )?.[1];
+    return isUuid(id) ? id : undefined;
+  }
+  if (agent === "grok") {
+    const posix = file.split(NodePath.sep).join("/");
+    const old = /^sessions\/([^/]+)\/([A-Za-z0-9._-]+)\/chat_history\.jsonl$/.exec(posix);
+    if (old?.[1] && old[2] && isSessionId(old[2])) {
+      try {
+        if (sameDir(decodeURIComponent(old[1]), cwd)) return old[2];
+      } catch {
+        return;
+      }
+    }
+    const host =
+      /^agent-host\/projects\/([^/]+)\/agent-transcripts\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\.jsonl$/.exec(
+        posix,
+      );
+    if (host?.[1] && host[2] && host[2] === host[3] && isSessionId(host[2])) {
+      if (grokProjectOf(host[1], cwd)) return host[2];
+    }
     return;
-  return id;
+  }
+  if (agent === "pi" || agent === "omp") {
+    const posix = file.split(NodePath.sep).join("/");
+    const match = /^agent\/sessions\/([^/]+)\/([^/]+\.jsonl)$/.exec(posix);
+    if (!match?.[1] || !match[2]) return;
+    const parsed = piSessionFileName(match[2]);
+    if (!parsed || !isSessionId(parsed.id)) return;
+    if (agent === "pi") {
+      return match[1] === piSessionDirName(cwd) ? parsed.id : undefined;
+    }
+    const userHome = sessionHome ? NodePath.dirname(sessionHome) : NodeOS.homedir();
+    const real = (value: string) => {
+      try {
+        return NodeFS.realpathSync(value);
+      } catch {
+        return NodePath.resolve(value);
+      }
+    };
+    const expected = ompSessionDirName(real(cwd), real(userHome), real(NodeOS.tmpdir()));
+    return match[1] === expected || match[1] === piSessionDirName(cwd) ? parsed.id : undefined;
+  }
+  return undefined;
 }
 
 // A catalog belongs to one host account, workspace and Core. Neither the CLI home nor a session id comes from an RPC.
@@ -79,7 +145,17 @@ export class NativeArchive {
   }
 
   private folder(coreId: string) {
+    const { owner, chatProjectId, cwd } = this.launch;
+    const scope = NodeCrypto.createHash("sha256")
+      .update(JSON.stringify([coreId, owner, chatProjectId, cwd]))
+      .digest("hex");
+    return NodePath.join(this.root, "v2-" + scope);
+  }
+
+  private legacyFolder(coreId: string) {
     const { owner, chatProjectId, cwd, agents } = this.launch;
+    const legacy = agents.filter((a) => a.agent === "claude" || a.agent === "codex");
+    if (!legacy.length) return undefined;
     const scope = NodeCrypto.createHash("sha256")
       .update(
         JSON.stringify([
@@ -87,11 +163,37 @@ export class NativeArchive {
           owner,
           chatProjectId,
           cwd,
-          agents.map((a) => [a.agent, a.sessionHome, a.argv[0]]),
+          legacy.map((a) => [a.agent, a.sessionHome, a.argv[0]]),
         ]),
       )
       .digest("hex");
     return NodePath.join(this.root, "v1-" + scope);
+  }
+
+  private migrateLegacy(dir: string, coreId: string) {
+    const legacyDir = this.legacyFolder(coreId);
+    if (!legacyDir || !NodeFS.existsSync(legacyDir)) return;
+    try {
+      const legacyStat = NodeFS.lstatSync(legacyDir);
+      if (
+        !legacyStat.isDirectory() ||
+        NodeFS.realpathSync(legacyDir) !== legacyDir ||
+        (legacyStat.mode & 0o077) !== 0
+      )
+        return;
+      for (const name of NodeFS.readdirSync(legacyDir)) {
+        if (!name.endsWith(".json") || !isUuid(name.slice(0, -5))) continue;
+        const src = NodePath.join(legacyDir, name);
+        const dest = NodePath.join(dir, name);
+        if (NodeFS.existsSync(dest)) continue;
+        const stat = NodeFS.lstatSync(src);
+        if (!stat.isFile() || stat.size > 8 * 1024 * 1024 || (stat.mode & 0o077) !== 0) continue;
+        NodeFS.copyFileSync(src, dest, NodeFS.constants.COPYFILE_EXCL);
+        NodeFS.chmodSync(dest, 0o600);
+      }
+    } catch {
+      // Leave legacy history untouched if migration fails.
+    }
   }
 
   all(coreId: string) {
@@ -100,7 +202,9 @@ export class NativeArchive {
     const dir = this.folder(coreId);
     try {
       privateDirectory(this.root);
+      const existed = NodeFS.existsSync(dir);
       privateDirectory(dir);
+      if (!existed) this.migrateLegacy(dir, coreId);
       const rows = new Map<string, SavedChat>();
       for (const name of NodeFS.readdirSync(dir)) {
         if (!name.endsWith(".json") || !isUuid(name.slice(0, -5))) continue;
@@ -178,7 +282,7 @@ export class NativeArchive {
     const home = this.launch.agents.find((a) => a.agent === row?.agent)?.sessionHome;
     if (!row || !home || !stat.isFile()) return;
     const file = NodePath.relative(home, path);
-    const id = logId(row.agent, this.launch.cwd, file);
+    const id = logId(row.agent, this.launch.cwd, file, home);
     if (
       !id ||
       (row.log && (row.log.file !== file || row.log.ino !== stat.ino || row.log.dev !== stat.dev))
@@ -188,25 +292,35 @@ export class NativeArchive {
     return this.save({ ...row, log: { id, file, ino: stat.ino, dev: stat.dev } });
   }
 
+  pinDb(target: HerdrTarget, id: string) {
+    const row = this.find(target);
+    const home = this.launch.agents.find((a) => a.agent === row?.agent)?.sessionHome;
+    if (!row || row.agent !== "opencode" || !home || !isSessionId(id)) return;
+    if (row.log && (row.log.file !== "opencode.db" || row.log.id !== id))
+      throw new HerdrError({ reason: "history" });
+    if (row.log) return row;
+    return this.save({ ...row, log: { id, file: "opencode.db", ino: 0, dev: 0 } });
+  }
+
   path(row: SavedChat) {
     const log = row.log;
     const home = this.launch.agents.find((a) => a.agent === row.agent)?.sessionHome;
-    if (!log || !home || logId(row.agent, this.launch.cwd, log.file) !== log.id) return;
+    if (!log || !home) return;
+    if (row.agent === "opencode") {
+      return log.file === "opencode.db" && isSessionId(log.id)
+        ? NodePath.join(home, "opencode.db")
+        : undefined;
+    }
+    if (logId(row.agent, this.launch.cwd, log.file, home) !== log.id) return;
     return NodePath.join(home, log.file);
   }
 
   check(row: SavedChat) {
     const path = this.path(row);
     const stat = path && NodeFS.lstatSync(path, { throwIfNoEntry: false });
-    if (
-      !path ||
-      !stat ||
-      !stat.isFile() ||
-      stat.size === 0 ||
-      stat.ino !== row.log?.ino ||
-      stat.dev !== row.log.dev ||
-      NodeFS.realpathSync(path) !== path
-    )
+    if (!path || !stat || !stat.isFile() || stat.size === 0 || NodeFS.realpathSync(path) !== path)
+      throw new HerdrError({ reason: "history" });
+    if (row.agent !== "opencode" && (stat.ino !== row.log?.ino || stat.dev !== row.log.dev))
       throw new HerdrError({ reason: "history" });
     return path;
   }

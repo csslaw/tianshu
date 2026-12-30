@@ -51,7 +51,19 @@ export const HerdrSnapshotInput = Schema.Struct({
 });
 export type HerdrSnapshotInput = typeof HerdrSnapshotInput.Type;
 
-const HerdrAgent = Schema.Literals(["claude", "codex"]);
+export const HERDR_AGENT_KINDS = [
+  "claude",
+  "codex",
+  "agy",
+  "grok",
+  "opencode",
+  "pi",
+  "omp",
+  "amp",
+  "devin",
+  "hermes",
+] as const;
+export const HerdrAgent = Schema.Literals(HERDR_AGENT_KINDS);
 export type HerdrAgent = typeof HerdrAgent.Type;
 export const HerdrMessage = Schema.String.check(
   Schema.isMaxLength(16384),
@@ -132,6 +144,7 @@ export const HerdrSnapshot = Schema.Struct({
           agent: HerdrAgent,
           launcher: Schema.String,
           canRelay: Schema.Boolean,
+          hasTranscript: Schema.optionalKey(Schema.Boolean),
           model: Schema.NullOr(Schema.String),
         }),
       ),

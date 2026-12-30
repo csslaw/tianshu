@@ -5,7 +5,13 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { HerdrError, type ProjectId, type ServerSettings } from "@t3tools/contracts";
+import {
+  HERDR_AGENT_KINDS,
+  HerdrError,
+  type HerdrAgent,
+  type ProjectId,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { nativeLaunch, type NativeLaunch } from "./native.ts";
 
@@ -26,6 +32,14 @@ const configuration = Schema.Struct({
   core: absolute,
   claude: Schema.optionalKey(agent),
   codex: Schema.optionalKey(agent),
+  agy: Schema.optionalKey(agent),
+  grok: Schema.optionalKey(agent),
+  opencode: Schema.optionalKey(agent),
+  pi: Schema.optionalKey(agent),
+  omp: Schema.optionalKey(agent),
+  amp: Schema.optionalKey(agent),
+  devin: Schema.optionalKey(agent),
+  hermes: Schema.optionalKey(agent),
 });
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(configuration));
 
@@ -175,13 +189,17 @@ export function resolveDesktopSocket(
     };
   }
   const preferred = NodePath.join(root, "core.sock");
+  const sessionSocket = NodePath.join(root, "herdr-core", "tianshu.sock");
   // Unix domain socket sun_path limit includes the NUL terminator.
   const limit = platform === "linux" ? 108 : 104;
-  if (Buffer.byteLength(preferred) < limit) {
+  if (Math.max(Buffer.byteLength(preferred), Buffer.byteLength(sessionSocket)) < limit) {
     return { socket: preferred, runtimeDir: root };
   }
   const shortId = NodeCrypto.createHash("sha256").update(root).digest("hex").slice(0, 16);
-  const shortDir = NodePath.join(NodeOS.tmpdir(), `ts-hc-${shortId}`);
+  const shortDir =
+    platform === "darwin"
+      ? NodePath.join("/private/tmp", `ts-hc-${shortId}`)
+      : NodePath.join(NodeOS.tmpdir(), `ts-hc-${shortId}`);
   return { socket: NodePath.join(shortDir, "core.sock"), runtimeDir: shortDir };
 }
 
@@ -213,59 +231,198 @@ function isInstanceEnabled(config: unknown, flag: boolean | undefined) {
   return true;
 }
 
+function executableNames(names: readonly string[], isWin: boolean) {
+  if (!isWin) return names;
+  const out: string[] = [];
+  for (const name of names) {
+    for (const ext of [".exe", ".cmd", ".bat", ""]) out.push(name + ext);
+  }
+  return out;
+}
+
+function augmentedSearchPath(home: string, env: NodeJS.ProcessEnv, isWin: boolean) {
+  const delimiter = isWin ? ";" : ":";
+  const raw = env.PATH ?? env.Path ?? "";
+  if (isWin) return raw;
+  const extra = [
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    NodePath.join(home, ".local", "bin"),
+    NodePath.join(home, ".grok", "bin"),
+    NodePath.join(home, ".opencode", "bin"),
+    NodePath.join(home, ".bun", "bin"),
+    NodePath.join(home, ".cargo", "bin"),
+  ];
+  const seen = new Set<string>();
+  const dirs: string[] = [];
+  for (const dir of [...raw.split(delimiter), ...extra]) {
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    dirs.push(dir);
+  }
+  return dirs.join(delimiter);
+}
+
+const DISCOVERY_SPECS: Record<
+  HerdrAgent,
+  {
+    readonly drivers: readonly string[];
+    readonly names: readonly string[];
+    readonly candidateDirs: (home: string) => readonly string[];
+    readonly defaultSessions: (home: string, env: NodeJS.ProcessEnv, program: string) => string;
+  }
+> = {
+  claude: {
+    drivers: ["claudeAgent"],
+    names: ["claude-magpie", "claude"],
+    candidateDirs: (home) => [NodePath.join(home, ".local", "bin")],
+    defaultSessions: (home, _env, program) =>
+      NodePath.join(
+        home,
+        NodePath.basename(program).toLowerCase().startsWith("claude-magpie")
+          ? ".claude-magpie"
+          : ".claude",
+      ),
+  },
+  codex: {
+    drivers: ["codex"],
+    names: ["codex"],
+    candidateDirs: (home) => [NodePath.join(home, ".local", "bin")],
+    defaultSessions: (home, env) => {
+      const configured = env.CODEX_HOME?.trim();
+      return configured && NodePath.isAbsolute(configured)
+        ? configured
+        : NodePath.join(home, ".codex");
+    },
+  },
+  agy: {
+    drivers: ["agy", "antigravity"],
+    names: ["agy", "antigravity"],
+    candidateDirs: (home) => [NodePath.join(home, ".local", "bin"), "/opt/homebrew/bin"],
+    defaultSessions: (home, env) => {
+      const configured = env.ANTIGRAVITY_APP_DATA_DIR?.trim() || env.JETSKI_APP_DATA_DIR?.trim();
+      return configured && NodePath.isAbsolute(configured)
+        ? configured
+        : NodePath.join(home, ".gemini", "antigravity-cli");
+    },
+  },
+  grok: {
+    drivers: ["grok"],
+    names: ["grok"],
+    candidateDirs: (home) => [
+      NodePath.join(home, ".grok", "bin"),
+      NodePath.join(home, ".local", "bin"),
+    ],
+    defaultSessions: (home, env) => {
+      const configured = env.GROK_HOME?.trim();
+      return configured && NodePath.isAbsolute(configured)
+        ? configured
+        : NodePath.join(home, ".grok");
+    },
+  },
+  opencode: {
+    drivers: ["opencode"],
+    names: ["opencode"],
+    candidateDirs: (home) => [
+      NodePath.join(home, ".opencode", "bin"),
+      NodePath.join(home, ".local", "bin"),
+    ],
+    defaultSessions: (home, env) => {
+      const dataHome = env.XDG_DATA_HOME?.trim();
+      const base =
+        dataHome && NodePath.isAbsolute(dataHome)
+          ? dataHome
+          : NodePath.join(home, ".local", "share");
+      return NodePath.join(base, "opencode");
+    },
+  },
+  pi: {
+    drivers: ["pi"],
+    names: ["pi"],
+    candidateDirs: (home) => [
+      NodePath.join(home, ".local", "bin"),
+      NodePath.join(home, ".bun", "bin"),
+    ],
+    defaultSessions: (home) => NodePath.join(home, ".pi"),
+  },
+  omp: {
+    drivers: [],
+    names: ["omp"],
+    candidateDirs: (home) => [
+      NodePath.join(home, ".local", "bin"),
+      NodePath.join(home, ".bun", "bin"),
+    ],
+    defaultSessions: (home) => NodePath.join(home, ".omp"),
+  },
+  amp: {
+    drivers: [],
+    names: ["amp"],
+    candidateDirs: (home) => [
+      NodePath.join(home, ".amp", "bin"),
+      NodePath.join(home, ".local", "bin"),
+    ],
+    defaultSessions: (home) => NodePath.join(home, ".local", "share", "amp"),
+  },
+  devin: {
+    drivers: [],
+    names: ["devin"],
+    candidateDirs: (home) => [
+      NodePath.join(home, ".devin", "bin"),
+      NodePath.join(home, ".local", "bin"),
+    ],
+    defaultSessions: (home) => NodePath.join(home, ".devin"),
+  },
+  hermes: {
+    drivers: [],
+    names: ["hermes"],
+    candidateDirs: (home) => [
+      NodePath.join(home, ".hermes", "bin"),
+      NodePath.join(home, ".local", "bin"),
+    ],
+    defaultSessions: (home) => NodePath.join(home, ".hermes"),
+  },
+};
+
 export function discoverNativeAgents(
   home: string,
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
   settings?: ServerSettings,
-): { claude?: AgentSpec; codex?: AgentSpec } {
+): Partial<Record<HerdrAgent, AgentSpec>> {
   const isWin = platform === "win32";
-  const result: { claude?: AgentSpec; codex?: AgentSpec } = {};
+  const result: Partial<Record<HerdrAgent, AgentSpec>> = {};
   const instances = Object.values(settings?.providerInstances ?? {});
+  const searchEnv: NodeJS.ProcessEnv = {
+    ...env,
+    PATH: augmentedSearchPath(home, env, isWin),
+  };
 
-  const claudeInstance = instances.find(
-    (item) => item.driver === "claudeAgent" && isInstanceEnabled(item.config, item.enabled),
-  );
-  const claudeConfigured = readConfigString(claudeInstance?.config, "binaryPath");
-  const claudeProgram =
-    [
-      ...(claudeConfigured ? [claudeConfigured] : []),
-      NodePath.join(home, ".local", "bin", isWin ? "claude-magpie.exe" : "claude-magpie"),
-      NodePath.join(home, ".local", "bin", isWin ? "claude.exe" : "claude"),
-    ].find((candidate) => NodePath.isAbsolute(candidate) && isExecutable(candidate, isWin)) ??
-    findOnPath(
-      isWin ? ["claude-magpie.exe", "claude.exe"] : ["claude-magpie", "claude"],
-      env,
-      isWin,
-    );
-  if (claudeProgram) {
-    const configuredHome = readConfigString(claudeInstance?.config, "homePath");
-    const base = NodePath.basename(claudeProgram).toLowerCase();
+  for (const kind of HERDR_AGENT_KINDS) {
+    const spec = DISCOVERY_SPECS[kind];
+    const instance = spec.drivers.length
+      ? instances.find(
+          (item) =>
+            spec.drivers.includes(item.driver) && isInstanceEnabled(item.config, item.enabled),
+        )
+      : undefined;
+    const configured = readConfigString(instance?.config, "binaryPath");
+    const names = executableNames(spec.names, isWin);
+    const candidates: string[] = [];
+    if (configured) candidates.push(configured);
+    for (const dir of spec.candidateDirs(home)) {
+      for (const name of names) candidates.push(NodePath.join(dir, name));
+    }
+    const program =
+      candidates.find(
+        (candidate) => NodePath.isAbsolute(candidate) && isExecutable(candidate, isWin),
+      ) ?? findOnPath(names, searchEnv, isWin);
+    if (!program) continue;
+    const configuredHome = readConfigString(instance?.config, "homePath");
     const sessions =
       configuredHome && NodePath.isAbsolute(configuredHome)
         ? configuredHome
-        : NodePath.join(home, base.startsWith("claude-magpie") ? ".claude-magpie" : ".claude");
-    result.claude = { program: claudeProgram, sessions };
-  }
-
-  const codexInstance = instances.find(
-    (item) => item.driver === "codex" && isInstanceEnabled(item.config, item.enabled),
-  );
-  const codexConfigured = readConfigString(codexInstance?.config, "binaryPath");
-  const codexProgram =
-    [
-      ...(codexConfigured ? [codexConfigured] : []),
-      NodePath.join(home, ".local", "bin", isWin ? "codex.exe" : "codex"),
-    ].find((candidate) => NodePath.isAbsolute(candidate) && isExecutable(candidate, isWin)) ??
-    findOnPath(isWin ? ["codex.exe"] : ["codex"], env, isWin);
-  if (codexProgram) {
-    const configuredHome =
-      readConfigString(codexInstance?.config, "homePath") ?? env.CODEX_HOME?.trim();
-    const sessions =
-      configuredHome && NodePath.isAbsolute(configuredHome)
-        ? configuredHome
-        : NodePath.join(home, ".codex");
-    result.codex = { program: codexProgram, sessions };
+        : spec.defaultSessions(home, env, program);
+    result[kind] = { program, sessions };
   }
 
   return result;
@@ -322,7 +479,8 @@ export async function startDesktopCore(
     TIANSHU_HERDR_OWNER: owner,
     TIANSHU_HERDR_HISTORY_DIR: NodePath.join(root, "history"),
   };
-  for (const name of ["claude", "codex"] as const) {
+  const agentBinDirs: string[] = [];
+  for (const name of HERDR_AGENT_KINDS) {
     const entry: AgentSpec | undefined = explicit?.[name] ?? discovered[name];
     if (!entry || !isExecutable(entry.program, isWin)) continue;
     const prefix = "TIANSHU_HERDR_" + name.toUpperCase();
@@ -330,6 +488,7 @@ export async function startDesktopCore(
     options[prefix + "_HOME"] = entry.sessions;
     if (entry.model) options[prefix + "_MODEL"] = entry.model;
     if (entry.routedModel) options[prefix + "_ROUTED_MODEL"] = entry.routedModel;
+    agentBinDirs.push(NodePath.dirname(entry.program));
   }
 
   for (const name of ["state", "config", "data", "cache", "tmp"]) {
@@ -339,13 +498,27 @@ export async function startDesktopCore(
   }
 
   const pathJoin = isWin ? ";" : ":";
-  const defaultPath = isWin
-    ? (hostEnv.PATH ?? hostEnv.Path ?? "")
-    : NodePath.join(home, ".local/bin") +
-      ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+  const pathEntries = isWin
+    ? [...agentBinDirs, ...(hostEnv.PATH ?? hostEnv.Path ?? "").split(pathJoin)]
+    : [
+        ...agentBinDirs,
+        NodePath.join(home, ".local/bin"),
+        NodePath.join(home, ".grok/bin"),
+        NodePath.join(home, ".opencode/bin"),
+        NodePath.join(home, ".bun/bin"),
+        NodePath.join(home, ".cargo/bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+      ];
+  const uniquePath = [...new Set(pathEntries.filter(Boolean))].join(pathJoin);
   const coreEnv: NodeJS.ProcessEnv = isWin
     ? {
         ...hostEnv,
+        PATH: uniquePath,
         XDG_STATE_HOME: NodePath.join(root, "state"),
         XDG_CONFIG_HOME: NodePath.join(root, "config"),
         XDG_DATA_HOME: NodePath.join(root, "data"),
@@ -360,7 +533,7 @@ export async function startDesktopCore(
         SHELL: "/bin/sh",
         LANG: "en_US.UTF-8",
         LC_CTYPE: "UTF-8",
-        PATH: defaultPath.split(pathJoin).filter(Boolean).join(pathJoin),
+        PATH: uniquePath,
         XDG_RUNTIME_DIR: runtimeDir,
         XDG_STATE_HOME: NodePath.join(root, "state"),
         XDG_CONFIG_HOME: NodePath.join(root, "config"),

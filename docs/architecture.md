@@ -39,13 +39,13 @@
 
 **观察终端。** 「原生终端」页（`/herdr`，[Herdr 页](../apps/web/src/herdr/)）从工具菜单或命令面板进入，不再占一级侧栏。页面经[共享命令](../packages/client-runtime/src/state/herdr.ts)请求 [herdr.snapshot](../packages/contracts/src/herdr.ts)。目标环境检查 `terminal:read` 后，由[服务](../apps/server/src/herdr/)连接同一台机器上的 Core。先列出本地终端，选中后才读最近输出。每次读取都核对 Core 标识、地址与创建时间，防止旧地址被复用。视图隐藏或离开时停止刷新。
 
-**Alma Go 原生聊天。** 构建和宿主同时开启后，[普通新建入口](../apps/web/src/herdr/NativeDraft.tsx)只接管支持的本地项目的全新单模型草稿。已有内容的原草稿、工作树、远端调度和未开启的项目沿用原链路。选择「更多模型与工具」会把尚未发送的文字交给原输入框。已有线程不变更身份。原生会话独立列在聊天侧栏，URL 用目标环境、项目、Core 实例、地址和创建时间区分。首条只在当前页面等到新 CLI 空闲才提交，碰到确认提示或离开后留作草稿。
+**单智能体原生聊天。** 构建和宿主开启后（未显式设置 `VITE_TIANSHU_HERDR_CHAT=0`，不限于 Alma Go 布局），[普通新建入口](../apps/web/src/herdr/NativeDraft.tsx)优先接管支持的本地项目的全新单模型草稿，按本机发现结果优先列出 Herdr CLI，随后列出非 Herdr 直连驱动和「更多模型与工具」。已有内容的原草稿、工作树、远端调度和未开启的项目沿用原链路。选择「更多模型与工具」会把尚未发送的文字交给原输入框。已有线程不变更身份。原生会话独立列在聊天侧栏，URL 用目标环境、项目、Core 实例、地址和创建时间区分。首条只在当前页面等到新 CLI 空闲才提交，碰到确认提示或离开后留作草稿。
 
-[桌面宿主](../apps/server/src/herdr/desktopCore.ts)在桌面模式下零配置自动启停专用 Core（随包内置自 [integrations/herdr-core/](../integrations/herdr-core/)，并保留可选 `desktop.json` 覆盖）。未安装原生 CLI 时仍会启动 Core 供「原生终端」观察；已安装时自动从本机配置发现 Claude Code 与 Codex。每次请求由服务端按项目 ID 读取现有项目目录，拒绝已删除和已归档的项目。项目读取和操作还分别检查 `orchestration:read` 和 `orchestration:operate`。发出操作时核对当前实例为该目录生成的绑定，防止切换或替换目录后把消息发错。应用重启后重新取得绑定，持久索引仍按项目独立保存。外部指定套接字的单项目方式继续可用。
+[桌面宿主](../apps/server/src/herdr/desktopCore.ts)在桌面模式下零配置自动启停专用 Core（随包内置自 [integrations/herdr-core/](../integrations/herdr-core/)，并保留可选 `desktop.json` 覆盖）。未安装原生 CLI 时仍会启动 Core 供「原生终端」观察；已安装时自动从本机配置和常见安装目录发现 Alma 兼容的 CLI（`claude`、`codex`、`agy`、`grok`、`opencode`、`pi`、`omp`、`amp`、`devin`、`hermes`）。每次请求由服务端按项目 ID 读取现有项目目录，拒绝已删除和已归档的项目。项目读取和操作还分别检查 `orchestration:read` 和 `orchestration:operate`。发出操作时核对当前实例为该目录生成的绑定，防止切换或替换目录后把消息发错。应用重启后重新取得绑定，持久索引仍按项目独立保存。外部指定套接字的单项目方式继续可用。
 
-[原生对话](../apps/web/src/herdr/NativeConversation.tsx)请求同一个快照，由[服务端](../apps/server/src/herdr/nativeChat.ts)根据受管进程和固定工作目录定位记录。返回用户与助手文字、工具名，按文件字节分页。没有新内容时只回版本。正文留在 CLI。只有用户打开实时画面或 CLI 需要处理时才请求屏幕。
+[原生对话](../apps/web/src/herdr/NativeConversation.tsx)请求同一个快照，由[服务端](../apps/server/src/herdr/nativeChat.ts)根据受管进程和固定工作目录定位记录（`claude`、`codex`、`agy`、`grok`、`pi`、`omp` 读原生 JSONL，`opencode` 通过只读 `node:sqlite` 读 `opencode.db`）。返回用户与助手文字、工具名，按文件字节或消息序号分页。没有新内容时只回版本。正文留在 CLI。只有用户打开实时画面、CLI 需要处理或该 CLI 无记录解析器（`amp`、`devin`、`hermes`）时才请求屏幕。
 
-**跨重启恢复。** 宿主可启用[独立索引](../apps/server/src/herdr/archive.ts)。每条会话单独保存首次及最新终端身份、父会话、结束标记、标题、附件引用及通过进程核实的原生记录位置和文件身份。范围绑定到 Core、宿主标签、项目、工作区、启动器和 CLI 目录。索引使用私有目录和原子替换。未开启时，只在服务进程内缓存已验证的文件。URL 和草稿仍按首次身份定位。操作必须匹配当前终端。
+**跨重启恢复。** 宿主可启用[独立索引](../apps/server/src/herdr/archive.ts)。每条会话单独保存首次及最新终端身份、父会话、结束标记、标题、附件引用及通过进程核实的原生记录位置和文件身份。范围（`v2-`）绑定到 Core、宿主标签、项目与工作区，首次打开时自动兼容迁移旧的 `v1-` 索引（仅复制，不删旧目录）。索引使用私有目录和原子替换。未开启时，只在服务进程内缓存已验证的文件。URL 和草稿仍按首次身份定位。操作必须匹配当前终端。
 
 点击恢复后先核对原记录，再按父子顺序复用现有进程或用 Alma 的 `resumeArgs` 启动同一会话。已主动结束的旁支保持关闭。恢复只重建可继续对话的关系，未完成的派工、权限选择和自动回传都不重放。文件失效时保留索引，不按目录或时间猜另一份记录。
 
@@ -55,7 +55,7 @@
 
 [旧配置识别](../packages/provider-direct/src/settings.ts)保留实例 ID 和启用状态。仅转换已知的本地启动命令，其他自定义程序继续使用既有驱动。首次续接时须在执行记录写入前解析旧会话 ID，避免下一轮误判为原生历史丢失。远端会话同时核对 Hub、账号代次、机器和授权。失去访问权时保留本地对话记录，禁止转发到另一个账号。旧映射文件在尚有未迁移会话时仍需保留。
 
-**原生协作。** [普通聊天和 Herdr 页](../apps/web/src/herdr/NativeSession.tsx)共用操作逻辑。`herdr.control` 另查 `terminal:operate` 和[宿主启动配置](../apps/server/src/herdr/native.ts)。[适配器](../apps/server/src/herdr/core.ts)把启动、发送、按键、中断和结束交给独立 Core。Core 持有终端和父子关系，Claude Code 和 Codex 自己执行、处理权限和保存记录。这个入口不经过 T3 的 provider 或 ACP。每次操作重新核对实例、创建时间、标签、程序参数和目录。客户端只选代理、终端和有限动作。禁止结束仍有活动子终端的父会话。
+**原生协作。** [普通聊天和 Herdr 页](../apps/web/src/herdr/NativeSession.tsx)共用操作逻辑。`herdr.control` 另查 `terminal:operate` 和[宿主启动配置](../apps/server/src/herdr/native.ts)。[适配器](../apps/server/src/herdr/core.ts)把启动、发送、按键、中断和结束交给独立 Core。Core 持有终端和父子关系，各受管 CLI 自己执行、处理权限和保存记录。这个入口不经过 T3 的 provider 或 ACP。每次操作重新核对实例、创建时间、标签、程序参数和目录。客户端只选代理、终端和有限动作。禁止结束仍有活动子终端的父会话。
 
 派工和回传均使用 Core 的 `caller`，只能在直接父子之间传递。默认由用户审阅再发送。单次勾选自动回传时，服务等待子轮结束，通过[上游解析函数](../apps/server/src/herdr/almaSessions.ts)定位当前进程记录。[回传核对](../apps/server/src/herdr/nativeReply.ts)只采用派工后精确匹配的最终文字，再查双方轮次和进程。超时、拦截、换轮或记录缺失时不猜测、不自动重发。原生 CLI 的权限提示交给用户。
 

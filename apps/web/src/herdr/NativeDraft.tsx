@@ -18,11 +18,10 @@ import { useEnvironmentSettings } from "../hooks/useSettings";
 import { providersIgnoringCheckedAtAtom } from "../state/server";
 import { prepareAttachmentFile } from "../components/chat/uploadAttachmentFile";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
-import { ClaudeAI, OpenAI } from "../components/Icons";
 import { Button } from "../components/ui/button";
 import { useHerdr } from "./HerdrProvider";
 import { useChatProject } from "./NativeChatList";
-import { agentName } from "./NativeSession";
+import { HerdrAgentIcon, agentName, isHerdrAgent } from "./herdrAgentMeta";
 import { useIssueText } from "./HerdrPage";
 import { NativeMessageBox } from "./NativeMessageBox";
 
@@ -35,9 +34,12 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
     composerDraftHasUserContent(store.getComposerDraft(id)),
   );
   const [classic, changeMode] = useState(() => state?.drafts.get("mode/" + id) === "classic");
-  const [agent, choose] = useState<HerdrAgent>(() =>
-    state?.drafts.get("mode/" + id) === "claude" ? "claude" : "codex",
-  );
+  const [agent, choose] = useState<HerdrAgent | null>(() => {
+    const saved = state?.drafts.get("mode/" + id);
+    if (isHerdrAgent(saved)) return saved;
+    const last = state?.drafts.get("last-agent");
+    return isHerdrAgent(last) ? last : null;
+  });
   const [text, setText] = useState(() => state?.drafts.get(id) ?? "");
   const issue = useIssueText(state?.issue ?? state?.actionIssue ?? null);
   const launch = state?.snapshot?.launch;
@@ -118,7 +120,8 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
         {children}
       </>
     );
-  const selected = launch.agents.find((a) => a.agent === agent) ?? launch.agents[0]!;
+  const selected = (agent && launch.agents.find((a) => a.agent === agent)) || launch.agents[0]!;
+  const herdrAgents = new Set<HerdrAgent>(launch.agents.map((a) => a.agent));
   const update = (value: string) => {
     setText(value);
     if (value) state.drafts.set(id, value);
@@ -151,31 +154,30 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
         busy={!!state.pending}
         disabled={!text.trim() && !attached}
       >
-        {launch.agents.map((a) => {
-          const Icon = a.agent === "codex" ? OpenAI : ClaudeAI;
-          return (
-            <Button
-              key={a.agent}
-              type="button"
-              size="sm"
-              variant={selected.agent === a.agent ? "secondary" : "ghost-muted"}
-              data-testid={"native-choose-" + a.agent}
-              aria-pressed={selected.agent === a.agent}
-              disabled={!!state.pending}
-              onClick={() => {
-                state.drafts.set("mode/" + id, a.agent);
-                choose(a.agent);
-              }}
-              title={a.model ?? a.launcher}
-            >
-              <Icon className="size-4 shrink-0" />
-              {agentName(a.agent)}
-            </Button>
-          );
-        })}
+        {launch.agents.map((a) => (
+          <Button
+            key={a.agent}
+            type="button"
+            size="sm"
+            variant={selected.agent === a.agent ? "secondary" : "ghost-muted"}
+            data-testid={"native-choose-" + a.agent}
+            aria-pressed={selected.agent === a.agent}
+            disabled={!!state.pending}
+            onClick={() => {
+              state.drafts.set("mode/" + id, a.agent);
+              state.drafts.set("last-agent", a.agent);
+              choose(a.agent);
+            }}
+            title={a.model ?? a.launcher}
+          >
+            <HerdrAgentIcon agent={a.agent} className="size-4 shrink-0" />
+            {agentName(a.agent)}
+          </Button>
+        ))}
         <DirectChoices
           environmentId={draft.environmentId}
           projectId={draft.projectId}
+          herdrAgents={herdrAgents}
           busy={!!state.pending}
           onSelect={(p) => {
             const model = p.models.find((m) => m.isDefault) ?? p.models[0];
@@ -216,21 +218,25 @@ export function NativeDraft({ id, children }: { id: DraftId; children: ReactNode
 function DirectChoices({
   environmentId,
   projectId,
+  herdrAgents,
   busy,
   onSelect,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
+  herdrAgents: ReadonlySet<HerdrAgent>;
   busy: boolean;
   onSelect: (provider: ServerProvider) => void;
 }) {
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const settings = useEnvironmentSettings(environmentId);
   const gt = useGT();
+  const allowed = new Set<string>(["fastctx", "dsh", "zcode", "mcode"]);
+  if (!herdrAgents.has("agy")) allowed.add("agy");
   return (providers ?? [])
     .filter(
       (p) =>
-        ["fastctx", "dsh", "zcode"].includes(p.driver) &&
+        allowed.has(p.driver) &&
         p.enabled &&
         resolveProjectProviderInstanceEnabled(settings, projectId, p.instanceId),
     )

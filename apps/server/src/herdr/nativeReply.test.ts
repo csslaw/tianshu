@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { codexTranscript, matchingReply, nativeReply } from "./nativeReply.ts";
-import { parseLsofOpenRollouts } from "./almaSessions.ts";
+import { parseLsofOpenRollouts, parseLsofPresence } from "./almaSessions.ts";
 
 const cwd = "/trial/Studio";
 const prompt = '<hc from="t1">Review the order.</hc>';
@@ -147,3 +147,52 @@ it.live("keeps the Codex CLI rollout when a reviewer opens a second file on the 
     });
   }).pipe(Effect.scoped),
 );
+
+it("matches delegated replies for agy, grok, and pi and parses agy presence locks", () => {
+  const agyTail = [
+    JSON.stringify({
+      type: "USER_INPUT",
+      created_at: timestamp,
+      content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>`,
+    }),
+    JSON.stringify({
+      type: "PLANNER_RESPONSE",
+      created_at: timestamp,
+      tool_calls: [{ name: "read_file" }],
+    }),
+    JSON.stringify({
+      type: "PLANNER_RESPONSE",
+      created_at: timestamp,
+      content: "agy-ok",
+    }),
+  ].join("\n");
+  expect(matchingReply({ ...assignment, agent: "agy" }, agyTail)).toBe("agy-ok");
+
+  const grokTail = [
+    JSON.stringify({ type: "user", content: `<user_query>\n${prompt}\n</user_query>` }),
+    JSON.stringify({ type: "assistant", content: "grok-ok" }),
+  ].join("\n");
+  expect(matchingReply({ ...assignment, agent: "grok" }, grokTail)).toBe("grok-ok");
+
+  const piTail = [
+    JSON.stringify({
+      type: "message",
+      timestamp,
+      message: { role: "user", content: [{ type: "text", text: prompt }] },
+    }),
+    JSON.stringify({
+      type: "message",
+      timestamp,
+      message: {
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "pi-ok" }],
+      },
+    }),
+  ].join("\n");
+  expect(matchingReply({ ...assignment, agent: "pi" }, piTail)).toBe("pi-ok");
+
+  const lockId = "12345678-1234-1234-1234-1234567890ab";
+  const locks = parseLsofPresence(`p77\nn/home/u/.gemini/antigravity-cli/presence/${lockId}.lock`);
+  expect(locks.get("77")).toBe(lockId);
+});

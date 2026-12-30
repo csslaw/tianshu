@@ -25,8 +25,8 @@ scripts/ · docs/operations/                 验证、上游检查和操作指�
 ```
 
 客户端经 client-runtime 调用 contracts，服务端在目标环境鉴权后交给业务服务。MCP 与 WebSocket 共用服务。界面不直接改服务端数据，协议包不依赖客户端或服务端实现。
-Alma Go 的布局和执行开关独立。`VITE_TIANSHU_HERDR_CHAT=0` 可关闭新聊天入口，保留原有输入框与历史。桌面端内置并在 `herdr/desktopCore.ts` 中零配置自动启停专用 Core（保留可选 `desktop.json` 覆盖），从工具菜单或命令面板进入「原生终端」（`/herdr`），不再占一级侧栏。由服务端解析项目并校验目录与操作绑定。用 `vp run build:alma --check-design` 复核 `workbench.json` 和 `herdr/almaSessions.ts`，工具操作统一在 `alma/ConversationTools.tsx` 绑定，不在上游目录接业务。
-新增扩展从 `tianshuRpc.ts` 进入，核对两端权限、`TianshuRpc.ts`、`observability/RpcInstrumentation.ts`、服务与客户端。原有会话从 provider 进入。Alma Go 的原生聊天和终端页共用 `herdr.control` 调用 Core，需 `terminal:operate` 和宿主显式启用。客户端不能指定命令、目录、环境变量、CLI 会话 ID 或套接字。项目读取还需 `orchestration:read`，项目操作或携带附件还需 `orchestration:operate`。用 `vp run check:herdr` 验证冷启动和重新派工。笔记、终端、各层输入输出、持久化和回退见[分层文档](docs/architecture.md)。
+Alma Go 的布局和执行开关独立。`VITE_TIANSHU_HERDR_CHAT=0` 可关闭新聊天入口，保留原有输入框与历史。桌面端内置并在 `herdr/desktopCore.ts` 中零配置自动启停专用 Core（保留可选 `desktop.json` 覆盖），自动发现本机已安装的 Alma 兼容 CLI（`claude`、`codex`、`agy`、`grok`、`opencode`、`pi`、`omp`、`amp`、`devin`、`hermes`）供单智能体原生聊天优先使用；从工具菜单或命令面板进入「原生终端」（`/herdr`），不再占一级侧栏。由服务端解析项目并校验目录与操作绑定。用 `vp run build:alma --check-design` 复核 `workbench.json` 和 `herdr/almaSessions.ts`，工具操作统一在 `alma/ConversationTools.tsx` 绑定，不在上游目录接业务。
+新增扩展从 `tianshuRpc.ts` 进入，核对两端权限、`TianshuRpc.ts`、`observability/RpcInstrumentation.ts`、服务与客户端。原有会话从 provider 进入。原生聊天和终端页共用 `herdr.control` 调用 Core，需 `terminal:operate` 和宿主显式启用。客户端不能指定命令、目录、环境变量、CLI 会话 ID 或套接字。项目读取还需 `orchestration:read`，项目操作或携带附件还需 `orchestration:operate`。用 `vp run check:herdr` 验证冷启动和重新派工。笔记、终端、各层输入输出、持久化和回退见[分层文档](docs/architecture.md)。
 执行 `vp test run <受影响的测试文件>` 和 `vp run check:changed <基线>`。界面变更验证实际交互，权限变更覆盖允许与拒绝。结构变化同步这两个入口和分层文档。
 使用隔离工作树和测试数据。不得向上游或公开制品传出真实会话、凭据、配对链接或私有配置。上游更新先预览，分别验证，再单独合入。
 

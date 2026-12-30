@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Herdr from "./Herdr.ts";
 import { observeCore } from "./core.ts";
 import { discoverNativeAgents, resolveDesktopSocket, startDesktopCore } from "./desktopCore.ts";
+import { launchChoices, launchParams, nativeLaunch } from "./native.ts";
 
 const acceptsControl = Schema.is(HerdrControlInput);
 const decodeControl = Schema.decodeUnknownSync(HerdrControlInput);
@@ -505,6 +506,9 @@ if (cmd === "start") {
         // Deep state paths stay under Unix socket sun_path limits.
         const deep = resolveDesktopSocket("/" + "a".repeat(120), "owner-1234567890", "darwin");
         expect(Buffer.byteLength(deep.socket)).toBeLessThan(104);
+        expect(
+          Buffer.byteLength(NodePath.join(deep.runtimeDir, "herdr-core", "tianshu.sock")),
+        ).toBeLessThan(104);
         // Auto-discovery reads enabled provider instances cleanly.
         const fakeClaude = NodePath.join(tmp, "claude-magpie");
         NodeFS.writeFileSync(fakeClaude, "#!/bin/sh\n", { mode: 0o755 });
@@ -531,3 +535,98 @@ if (cmd === "start") {
       }
     }),
 );
+
+it("discovers all Alma-supported Herdr CLIs and applies per-agent launch and resume flags", () => {
+  const tmp = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ts-hc-all-")));
+  try {
+    const home = NodePath.join(tmp, "home");
+    const makeBin = (rel: string) => {
+      const full = NodePath.join(home, rel);
+      NodeFS.mkdirSync(NodePath.dirname(full), { recursive: true });
+      NodeFS.writeFileSync(full, "#!/bin/sh\n", { mode: 0o755 });
+      return full;
+    };
+    const bins = {
+      claude: makeBin(".local/bin/claude"),
+      codex: makeBin(".local/bin/codex"),
+      agy: makeBin(".local/bin/agy"),
+      grok: makeBin(".grok/bin/grok"),
+      opencode: makeBin(".opencode/bin/opencode"),
+      pi: makeBin(".local/bin/pi"),
+      omp: makeBin(".bun/bin/omp"),
+      amp: makeBin(".amp/bin/amp"),
+      devin: makeBin(".devin/bin/devin"),
+      hermes: makeBin(".hermes/bin/hermes"),
+    };
+    const found = discoverNativeAgents(home, { PATH: "" }, "darwin");
+    for (const [kind, bin] of Object.entries(bins)) {
+      expect(found[kind as keyof typeof found]?.program).toBe(bin);
+    }
+    const envAll: NodeJS.ProcessEnv = {
+      HC_SOCKET: NodePath.join(tmp, "core.sock"),
+      TIANSHU_HERDR_OWNER: "owner-test-1234",
+      TIANSHU_HERDR_WORKSPACE: tmp,
+    };
+    for (const [kind, spec] of Object.entries(found)) {
+      const prefix = "TIANSHU_HERDR_" + kind.toUpperCase();
+      envAll[prefix] = spec.program;
+      envAll[prefix + "_HOME"] = spec.sessions;
+    }
+    envAll.TIANSHU_HERDR_AGY_MODEL = "gemini-test";
+    envAll.TIANSHU_HERDR_AMP_MODEL = "ignored";
+    const launch = nativeLaunch(envAll)!;
+    const choices = launchChoices(launch);
+    expect(choices.agents.map((a) => a.agent)).toEqual([
+      "claude",
+      "codex",
+      "agy",
+      "grok",
+      "opencode",
+      "pi",
+      "omp",
+      "amp",
+      "devin",
+      "hermes",
+    ]);
+    const byAgent = new Map(choices.agents.map((a) => [a.agent, a]));
+    expect(byAgent.get("agy")).toMatchObject({ hasTranscript: true, canRelay: true });
+    expect(byAgent.get("grok")).toMatchObject({ hasTranscript: true, canRelay: true });
+    expect(byAgent.get("opencode")).toMatchObject({ hasTranscript: true, canRelay: false });
+    expect(byAgent.get("amp")).toMatchObject({ hasTranscript: false, canRelay: false });
+    expect(launchParams(launch, "claude", undefined).argv).toEqual([
+      bins.claude,
+      "--permission-mode",
+      "default",
+    ]);
+    expect(launchParams(launch, "grok", undefined).argv).toEqual([
+      bins.grok,
+      "--permission-mode",
+      "default",
+    ]);
+    expect(launchParams(launch, "agy", undefined).argv).toEqual([
+      bins.agy,
+      "--model",
+      "gemini-test",
+    ]);
+    expect(launchParams(launch, "amp", undefined).argv).toEqual([bins.amp]);
+    expect(launchParams(launch, "pi", undefined, undefined, "sess-1234").argv).toEqual([
+      bins.pi,
+      "--session",
+      "sess-1234",
+    ]);
+    expect(launchParams(launch, "opencode", undefined, undefined, "ses_1234").argv).toEqual([
+      bins.opencode,
+      "--session",
+      "ses_1234",
+    ]);
+    expect(launchParams(launch, "amp", undefined, undefined, "thread-1").argv).toEqual([
+      bins.amp,
+      "threads",
+      "continue",
+      "thread-1",
+    ]);
+    expect(() => launchParams(launch, "hermes", undefined, undefined, "sess-1234")).toThrow();
+  } finally {
+    NodeFS.rmSync(tmp, { recursive: true, force: true });
+  }
+});

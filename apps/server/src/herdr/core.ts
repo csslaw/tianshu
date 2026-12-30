@@ -14,9 +14,16 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { launchChoices, launchParams, managedAgent, type NativeLaunch } from "./native.ts";
+import {
+  hasTranscriptAgent,
+  launchChoices,
+  launchParams,
+  managedAgent,
+  type NativeLaunch,
+} from "./native.ts";
 import type { NativeChatIndex } from "./nativeChat.ts";
 import { nativeReply, transcript } from "./nativeReply.ts";
+import { findOpencodeSession } from "./opencodeChat.ts";
 import { sameRun, type NativeArchive } from "./archive.ts";
 import { prepareNativeFiles } from "./nativeFiles.ts";
 
@@ -285,6 +292,20 @@ function chatView(
   return result;
 }
 
+function claimedFor(archive: NativeArchive, coreId: string, exceptId: string) {
+  const paths = new Set<string>();
+  const ids = new Set<string>();
+  for (const item of archive.all(coreId).values()) {
+    if (item.id === exceptId) continue;
+    if (item.agent === "opencode" && item.log?.id) ids.add(item.log.id);
+    else if (item.agent !== "opencode") {
+      const p = archive.path(item);
+      if (p) paths.add(p);
+    }
+  }
+  return { paths, ids };
+}
+
 async function bindLog(
   config: NativeLaunch,
   coreId: string,
@@ -299,9 +320,33 @@ async function bindLog(
     if (required) throw new HerdrError({ reason: "history" });
     return;
   }
+  if (saved.agent === "amp" || saved.agent === "devin" || saved.agent === "hermes") {
+    if (required) throw new HerdrError({ reason: "history" });
+    return;
+  }
   try {
+    const claimed = claimedFor(archive, coreId, saved.id);
+    if (saved.agent === "opencode") {
+      const sessionId = findOpencodeSession({
+        home,
+        cwd: config.cwd,
+        createdAt: saved.origin.createdAt,
+        title: row.status?.title ?? row.title ?? undefined,
+        claimedIds: claimed.ids,
+      });
+      if (!sessionId || !archive.pinDb(handle(coreId, row), sessionId))
+        throw new HerdrError({ reason: "history" });
+      return;
+    }
     const file = await transcript(
-      { home, cwd: config.cwd, pid: row.pid, agent: saved.agent },
+      {
+        home,
+        cwd: config.cwd,
+        pid: row.pid,
+        agent: saved.agent,
+        createdAt: saved.origin.createdAt,
+        claimedPaths: claimed.paths,
+      },
       required ? signal : AbortSignal.any([signal, AbortSignal.timeout(2500)]),
     );
     if (!file || (await NodeFSP.realpath(file)) !== file)
@@ -408,6 +453,7 @@ export function observeCore(
             cwd: launch.cwd,
             pid: row?.pid ?? undefined,
             turn: row?.turn ?? 0,
+            title: row?.status?.title ?? row?.title ?? current.title,
             finished: current.status === "finished",
             ...(archive ? { archive } : {}),
           },
@@ -442,11 +488,13 @@ export function observeCore(
             request,
           )
         : undefined;
+    const noTranscriptAgent = !!current?.native && !hasTranscriptAgent(current.native.agent);
     if (
       current &&
       (!archived || (failure && input.conversation?.screen)) &&
       (!input.conversation ||
         input.conversation.screen ||
+        noTranscriptAgent ||
         current.status === "blocked" ||
         current.status === "error" ||
         current.status === "unknown")
@@ -664,6 +712,10 @@ export function controlCore(
             pid: row.pid,
             cwd: row.cwd,
             since,
+            createdAt: saved?.origin.createdAt ?? row.created_ms,
+            ...(archive && saved
+              ? { claimedPaths: claimedFor(archive, coreId, saved.id).paths }
+              : {}),
             prompt: '<hc from="' + parent.address + '">' + text + "</hc>",
           },
           signal,

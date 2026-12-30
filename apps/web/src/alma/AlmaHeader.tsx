@@ -218,7 +218,7 @@ export function AlmaHeader({
           ) : null}
         </div>
       ) : null}
-      {go && trialChat && !herdr ? <NativeChatList /> : null}
+      {trialChat && !herdr ? <NativeChatList /> : null}
     </>
   );
 }

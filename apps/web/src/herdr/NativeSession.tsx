@@ -1,8 +1,9 @@
-import type { HerdrAgent, HerdrSnapshot } from "@t3tools/contracts";
+import type { HerdrSnapshot } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   ArrowUpIcon,
   ArrowUpRightIcon,
+  ChevronDownIcon,
   CornerUpLeftIcon,
   FolderIcon,
   GitBranchIcon,
@@ -19,16 +20,15 @@ import {
   initialReport,
   shouldSendFirst,
 } from "./nativeChat.logic";
-import { ClaudeAI, OpenAI } from "../components/Icons";
 import { Button } from "../components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { Textarea } from "../components/ui/textarea";
 import { useHerdr } from "./HerdrProvider";
+import { HerdrAgentIcon, agentName } from "./herdrAgentMeta";
+
+export { agentName };
 
 type Launcher = NonNullable<HerdrSnapshot["launch"]>["agents"][number];
-
-export function agentName(agent: HerdrAgent) {
-  return agent === "claude" ? "Claude Code" : "Codex";
-}
 
 function name(entry: Launcher) {
   return entry.launcher === "claude-magpie"
@@ -51,30 +51,25 @@ export function NativeStart() {
       </div>
       <h2 className="text-xl font-semibold tracking-tight">{gt("Start a native session")}</h2>
       <div className="grid w-full gap-2 sm:grid-cols-2">
-        {launch.agents.map((entry) => {
-          const Icon = entry.agent === "claude" ? ClaudeAI : OpenAI;
-          return (
-            <button
-              key={entry.agent}
-              type="button"
-              data-testid={"native-start-" + entry.agent}
-              disabled={!!state.pending}
-              className="flex cursor-pointer items-center gap-3 rounded-2xl border border-border/80 px-4 py-4 text-left shadow-xs transition-colors hover:bg-accent/70 disabled:cursor-wait disabled:opacity-60"
-              onClick={() =>
-                void state.operate({ kind: "start", agent: entry.agent, parent: null })
-              }
-            >
-              <Icon className="size-6 shrink-0" />
-              <span className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-sm font-medium">{name(entry)}</span>
-                <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
-                  {entry.model ?? entry.launcher}
-                </span>
+        {launch.agents.map((entry) => (
+          <button
+            key={entry.agent}
+            type="button"
+            data-testid={"native-start-" + entry.agent}
+            disabled={!!state.pending}
+            className="flex cursor-pointer items-center gap-3 rounded-2xl border border-border/80 px-4 py-4 text-left shadow-xs transition-colors hover:bg-accent/70 disabled:cursor-wait disabled:opacity-60"
+            onClick={() => void state.operate({ kind: "start", agent: entry.agent, parent: null })}
+          >
+            <HerdrAgentIcon agent={entry.agent} className="size-6 shrink-0" />
+            <span className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-sm font-medium">{name(entry)}</span>
+              <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
+                {entry.model ?? entry.launcher}
               </span>
-              <ArrowUpRightIcon className="size-4 shrink-0 text-muted-foreground" />
-            </button>
-          );
-        })}
+            </span>
+            <ArrowUpRightIcon className="size-4 shrink-0 text-muted-foreground" />
+          </button>
+        ))}
       </div>
       <p className="max-w-md text-center text-xs leading-relaxed text-muted-foreground">
         {gt("Uses your local CLI account and its quota. Invite another agent from the session.")}
@@ -91,7 +86,7 @@ export function NativeBar() {
   if (!state?.canControl || !snapshot?.launch || !selected?.native || !target) return null;
   const native = selected.native;
   const parent = snapshot.terminals.find((row) => row.address === native.parent);
-  const peer = snapshot.launch.agents.find((entry) => entry.agent !== native.agent);
+  const peers = snapshot.launch.agents.filter((entry) => entry.agent !== native.agent);
   const children = snapshot.terminals.filter(
     (row) => row.native?.parent === selected.address && row.status !== "finished",
   );
@@ -123,17 +118,51 @@ export function NativeBar() {
             : child.address}
         </Button>
       ))}
-      {peer && !ending && (
+      {peers.length === 1 && !ending && (
         <Button
           size={state.chat ? "compact" : "sm"}
           variant="outline"
           data-testid="native-invite"
           disabled={!!state.pending}
-          onClick={() => void state.operate({ kind: "start", agent: peer.agent, parent: target })}
+          onClick={() =>
+            void state.operate({ kind: "start", agent: peers[0]!.agent, parent: target })
+          }
         >
           <GitBranchIcon />
-          {gt("Invite {agent}", { agent: name(peer) })}
+          {gt("Invite {agent}", { agent: name(peers[0]!) })}
         </Button>
+      )}
+      {peers.length > 1 && !ending && (
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                size={state.chat ? "compact" : "sm"}
+                variant="outline"
+                data-testid="native-invite"
+                disabled={!!state.pending}
+              />
+            }
+          >
+            <GitBranchIcon />
+            {gt("Invite agent")}
+            <ChevronDownIcon className="size-3" />
+          </MenuTrigger>
+          <MenuPopup align="start">
+            {peers.map((peer) => (
+              <MenuItem
+                key={peer.agent}
+                data-testid={"native-invite-" + peer.agent}
+                onClick={() =>
+                  void state.operate({ kind: "start", agent: peer.agent, parent: target })
+                }
+              >
+                <HerdrAgentIcon agent={peer.agent} className="size-4 shrink-0" />
+                <span>{name(peer)}</span>
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
       )}
       <div className="ml-auto flex items-center gap-1">
         {ending ? (

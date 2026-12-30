@@ -24,7 +24,6 @@ import { AlmaReadingSurface } from "../alma/AlmaReader";
 import { readerAssets } from "../alma/readerAssets";
 import { CHAT_ROW_GUTTER } from "../alma/upstream/chatColumn";
 import ChatMarkdown from "../components/ChatMarkdown";
-import { ClaudeAI, OpenAI } from "../components/Icons";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { ComposerSurface } from "../components/chat/ComposerSurface";
 import { Button } from "../components/ui/button";
@@ -32,14 +31,14 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { isElectron } from "../env";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useTheme } from "../hooks/useTheme";
-import { useAlmaGo } from "../workbenchMode";
 import { cn } from "../lib/utils";
 import type { TimelineEntry } from "../session-logic";
 import { TerminalOutput, useIssueText } from "./HerdrPage";
 import { UploadedMessageAttachments } from "../components/chat/UploadedMessageAttachments";
 import { useHerdr } from "./HerdrProvider";
 import { useStatusLabel } from "./HerdrSidebar";
-import { NativeBar, NativeInput, agentName } from "./NativeSession";
+import { NativeBar, NativeInput } from "./NativeSession";
+import { HerdrAgentIcon, agentName } from "./herdrAgentMeta";
 import { useChatProject } from "./NativeChatList";
 import { appendOlder, sessionKey, trialChat } from "./nativeChat.logic";
 
@@ -90,7 +89,6 @@ function ChatRow({
   const { text, role, from } = message;
   const user = role === "user";
   const sender = rows.find((row) => row.address === from)?.native;
-  const Icon = agent === "codex" ? OpenAI : ClaudeAI;
   if (role === "tool")
     return (
       <div
@@ -139,7 +137,7 @@ function ChatRow({
       ) : (
         <>
           <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <Icon className="size-3.5" />
+            <HerdrAgentIcon agent={agent} className="size-3.5" />
             {agentName(agent)}
           </div>
           <div className="w-full min-w-0 text-sm leading-relaxed wrap-anywhere">
@@ -314,6 +312,8 @@ function Conversation({
   const issue = useIssueText(state.actionIssue);
   const live = row.status !== "finished" && state.canControl;
   const archived = !!row.native?.origin && row.status === "finished";
+  const launchEntry = state.snapshot?.launch?.agents.find((a) => a.agent === agent);
+  const autoScreen = live && launchEntry?.hasTranscript === false;
   const count = row.native?.resumeCount ?? 0;
   const failure = archived ? state.snapshot?.nativeExit : undefined;
   const screenLabel = failure ? gt("Last screen") : gt("Live screen");
@@ -396,7 +396,7 @@ function Conversation({
         reading={!!canRead && reading}
         closeReader={() => setReading(false)}
       />
-      {(state.screen || attention) && state.output ? (
+      {(state.screen || attention || autoScreen) && state.output ? (
         <div
           data-testid="native-inline-terminal"
           className="mx-auto flex h-[min(33svh,22rem)] min-h-24 w-full max-w-(--chat-content-max-width) shrink flex-col rounded-xl border border-border bg-card p-3"
@@ -470,8 +470,7 @@ export function NativeConversation() {
   const navigate = useNavigate();
   const issue = useIssueText(state?.issue ?? null);
   const row = state?.selected;
-  const go = useAlmaGo();
-  if (!trialChat || !go) return <Navigate to="/" replace />;
+  if (!trialChat) return <Navigate to="/" replace />;
   return (
     <SidebarInset
       data-testid="native-conversation"

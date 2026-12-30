@@ -3,7 +3,45 @@ import * as NodePath from "node:path";
 import { NativeArchive } from "./archive.ts";
 import { resumeArgs } from "./almaSessions.ts";
 import * as Hash from "effect/Hash";
-import { HerdrError, type HerdrAgent, type HerdrSnapshot } from "@t3tools/contracts";
+import {
+  HERDR_AGENT_KINDS,
+  HerdrError,
+  type HerdrAgent,
+  type HerdrSnapshot,
+} from "@t3tools/contracts";
+
+const TRANSCRIPT_AGENTS = new Set<HerdrAgent>([
+  "claude",
+  "codex",
+  "agy",
+  "grok",
+  "opencode",
+  "pi",
+  "omp",
+]);
+const RELAY_AGENTS = new Set<HerdrAgent>(["claude", "codex", "agy", "grok", "pi", "omp"]);
+
+export function hasTranscriptAgent(agent: HerdrAgent): boolean {
+  return TRANSCRIPT_AGENTS.has(agent);
+}
+
+function defaultLaunchOptions(agent: HerdrAgent, model: string | null): readonly string[] {
+  if (agent === "codex") {
+    return [
+      "--no-daemon",
+      "--sandbox",
+      "workspace-write",
+      "--ask-for-approval",
+      "on-request",
+      ...(model ? ["--model", model] : []),
+    ];
+  }
+  if (agent === "claude" || agent === "grok") {
+    return ["--permission-mode", "default", ...(model ? ["--model", model] : [])];
+  }
+  if (agent === "amp") return [];
+  return model ? ["--model", model] : [];
+}
 
 export interface NativeLaunch {
   readonly owner: string;
@@ -29,7 +67,7 @@ export function nativeLaunch(
   const owner = env.TIANSHU_HERDR_OWNER;
   if (!cwd || !NodePath.isAbsolute(cwd) || !owner || !env.HC_SOCKET) return undefined;
   const agents: Array<NativeLaunch["agents"][number]> = [];
-  for (const agent of ["claude", "codex"] as const) {
+  for (const agent of HERDR_AGENT_KINDS) {
     const prefix = "TIANSHU_HERDR_" + agent.toUpperCase();
     const program = env[prefix];
     const model = env[prefix + "_MODEL"]?.trim() || null;
@@ -39,10 +77,7 @@ export function nativeLaunch(
       (model && !/^[\w][\w./:[\]-]{0,100}$/.test(model))
     )
       continue;
-    const options =
-      agent === "codex"
-        ? ["--no-daemon", "--sandbox", "workspace-write", "--ask-for-approval", "on-request"]
-        : ["--permission-mode", "default"];
+    const options = defaultLaunchOptions(agent, model);
     const home = env[prefix + "_HOME"];
     const routedModel = env[prefix + "_ROUTED_MODEL"];
     agents.push({
@@ -50,7 +85,7 @@ export function nativeLaunch(
       ...(routedModel && /^[\w][\w./:[\]-]{0,100}$/.test(routedModel) ? { routedModel } : {}),
       agent,
       model,
-      argv: [program, ...options, ...(model ? ["--model", model] : [])],
+      argv: [program, ...options],
     });
   }
   const project = env.TIANSHU_HERDR_CHAT_PROJECT_ID?.trim();
@@ -80,7 +115,8 @@ export function launchChoices(config: NativeLaunch): NonNullable<HerdrSnapshot["
       : {}),
     ...(config.archive ? { persistent: true, files: !!config.archive.attachmentsDir } : {}),
     agents: config.agents.map(({ agent, argv, model, routedModel, sessionHome }) => ({
-      canRelay: !!sessionHome,
+      canRelay: RELAY_AGENTS.has(agent) && !!sessionHome,
+      hasTranscript: TRANSCRIPT_AGENTS.has(agent) && !!sessionHome,
       agent,
       launcher: NodePath.basename(argv[0] ?? agent),
       model: routedModel ?? model,
@@ -90,9 +126,17 @@ export function launchChoices(config: NativeLaunch): NonNullable<HerdrSnapshot["
 
 function command(agent: HerdrAgent, argv: readonly string[], session?: string) {
   if (!session) return argv;
+  if (agent === "hermes") throw new HerdrError({ reason: "unsupported" });
   const resumed = [argv[0]!, ...resumeArgs(agent, argv.slice(1), session)];
+  const expectedExtra = agent === "amp" ? 3 : 2;
   // A changed upstream flag table must never drop a pinned permission or model option.
-  if (resumed.length !== argv.length + 2 || argv.some((arg, i) => resumed[i] !== arg))
+  if (
+    resumed.length !== argv.length + expectedExtra ||
+    argv.some((arg, i) => resumed[i] !== arg) ||
+    resumed.at(-1) !== session ||
+    (agent === "amp" &&
+      (resumed[argv.length] !== "threads" || resumed[argv.length + 1] !== "continue"))
+  )
     throw new HerdrError({ reason: "unsupported" });
   return resumed;
 }

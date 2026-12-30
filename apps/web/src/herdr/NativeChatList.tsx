@@ -7,7 +7,6 @@ import {
   ChevronDownIcon,
   SquarePenIcon,
 } from "lucide-react";
-import { ClaudeAI, OpenAI } from "../components/Icons";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
@@ -17,7 +16,7 @@ import { useProjects } from "../state/entities";
 import { cn } from "../lib/utils";
 import { useHerdr } from "./HerdrProvider";
 import { useStatusLabel } from "./HerdrSidebar";
-import { agentName } from "./NativeSession";
+import { HerdrAgentIcon, agentName } from "./herdrAgentMeta";
 import { asTarget, groupChats, sessionKey } from "./nativeChat.logic";
 
 export function useChatProject() {
@@ -133,7 +132,6 @@ export function NativeChatList() {
               active && row.status === "unknown" && state.output?.text.trim()
                 ? "blocked"
                 : row.status;
-            const Icon = row.native.agent === "codex" ? OpenAI : ClaudeAI;
             const title =
               row.native.caption ?? state.titles.get(key) ?? label + " · " + row.address;
             return (
@@ -158,7 +156,7 @@ export function NativeChatList() {
                       {row.native.parent ? (
                         <CornerDownRightIcon className="ml-1 size-3 shrink-0 text-muted-foreground" />
                       ) : null}
-                      <Icon className="size-3.5 shrink-0" />
+                      <HerdrAgentIcon agent={row.native.agent} className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{title}</span>
                       <span
                         className={cn(

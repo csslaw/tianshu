@@ -49,7 +49,12 @@ const sessionsPath = NodePath.join(root, "apps/server/src/herdr/almaSessions.ts"
 
 async function sessionHelpers() {
   const source = (name: string) => git("show", commit + ":electron/herdr/" + name + ".ts");
+  const claude = source("claude-session");
   const codex = source("codex-session");
+  const agy = source("agy-session");
+  const pi = source("pi-session");
+  const grok = source("grok-history");
+  const opencode = source("opencode-history");
   const transcript = source("transcript");
   const restart = source("restart");
   function select(body: string, name: string) {
@@ -69,49 +74,103 @@ async function sessionHelpers() {
   const block = assistant.slice(assistant.indexOf("    for (let i = lines.length"));
   if (!block.startsWith("    for (let i = lines.length"))
     throw new Error("Review Claude message extraction.");
-  // Only the two guarded launchers are in scope. Preserve upstream's Codex flag table and resume logic.
+  const agyUuid = agy.match(/^const UUID = .+;$/m)?.[0];
+  if (!agyUuid) throw new Error("Review Alma agy UUID pattern.");
+  const piFileType = pi.match(/^export interface PiSessionFile \{[\s\S]*?^\}/m)?.[0];
+  if (!piFileType) throw new Error("Review Alma pi session file type.");
+  const grokQuery = grok.match(/^const QUERY = .+;$/m)?.[0];
+  const grokReminder = grok.match(/^const REMINDER = .+;$/m)?.[0];
+  if (!grokQuery || !grokReminder) throw new Error("Review Alma grok context filters.");
+  const resumableType = restart.match(/^export type ResumableAgent = .+;$/m)?.[0];
   const table = restart.match(/^interface FlagTable \{[\s\S]*?^\}/m)?.[0];
-  const flags = restart.match(/^    codex: \{[\s\S]*?^    \},/m)?.[0];
+  const flags = restart.match(
+    /^const FLAGS: Record<ResumableAgent, FlagTable> = \{[\s\S]*?^\};/m,
+  )?.[0];
+  const extraFlags = restart.match(
+    /^const EXTRA_FLAGS: Partial<Record<PermissionModeAgent, FlagTable>> = \{[\s\S]*?^\};/m,
+  )?.[0];
+  const programNames = restart.match(
+    /^const PROGRAM_NAMES: Partial<Record<PermissionModeAgent, string\[\]>> = .+;$/m,
+  )?.[0];
   const kept = select(restart, "keptFlags");
   const resume = select(restart, "resumeArgs");
   if (
+    !resumableType ||
     !table ||
     !flags ||
+    !extraFlags ||
+    !programNames ||
     !kept.includes("const words =") ||
-    !resume.includes("if (agent === 'pi' ||") ||
+    !resume.includes("if (agent === 'pi' || agent === 'opencode')") ||
     !resume.endsWith("return [...flags, '--resume', session];\n}")
   )
     throw new Error("Review Alma resume flags.");
   const body = [
+    "// @effect-diagnostics nodeBuiltinImport:off",
     "/* Generated from yetone/alma " +
       commit +
-      " · electron/herdr/{claude-session,codex-session,transcript,restart}.ts\n" +
+      " · electron/herdr/{claude-session,codex-session,agy-session,pi-session,grok-history,opencode-history,transcript,restart}.ts\n" +
       license.trim() +
       "\n*/",
-    "export " + select(source("claude-session"), "parseClaudeSessionFile"),
+    'import * as NodePath from "node:path";',
+    "export " + select(claude, "parseClaudeSessionFile"),
     rollout.slice("export ".length),
     select(codex, "isSideThread"),
     "export " + select(codex, "parseRolloutMeta"),
     select(codex, "isRollout"),
     "export " + select(codex, "parseLsofOpenRollouts"),
-    table,
-    "const FLAGS: Record<'codex',FlagTable> = {\n" + flags + "\n};",
-    "function keptFlags(agent: 'codex', argv: string[]): string[] {\n" +
-      "const t = FLAGS[agent]; const names: string[] = [agent];\n" +
-      kept
-        .slice(kept.indexOf("const self ="))
-        .replace("words[i];", "words[i]!;")
-        .replaceAll("words[i])", "words[i]!)")
-        .replaceAll("words[i + 1])", "words[i + 1]!)")
-        .replaceAll("words[++i])", "words[++i]!)"),
+    agyUuid,
+    select(agy, "presenceConversation").replace(
+      "UUID.test(m[1]) ? m[1].toLowerCase()",
+      "UUID.test(m[1]!) ? m[1]!.toLowerCase()",
+    ),
     "export " +
-      resume
-        .slice(0, resume.indexOf("if (agent === 'pi' ||"))
-        .replace("PermissionModeAgent", "'codex' | 'claude'") +
-      resume.slice(resume.lastIndexOf("return [...flags, '--resume', session];")),
+      select(agy, "parseLsofPresence")
+        .replace(
+          "writtenAt: (file: string) => number = mtime",
+          "writtenAt: (file: string) => number = () => 0",
+        )
+        .replace(/^\s*seenRoots\.add\(.*\);\n/m, ""),
+    piFileType.slice("export ".length),
+    "export " +
+      select(pi, "ompSessionDirName").replaceAll(
+        "typeof path.posix = path",
+        "typeof NodePath.posix = NodePath",
+      ),
+    "export " + select(pi, "piSessionDirName"),
+    "export " + select(pi, "piSessionFileName").replace("m[6]", "m[6]!"),
+    select(grok, "obj"),
+    select(grok, "str"),
+    select(grok, "textOf"),
+    grokQuery,
+    grokReminder,
+    "export " + select(grok, "grokUserText").replace("q[1].trim()", "q[1]!.trim()"),
+    "export " +
+      select(grok, "grokProjectOf")
+        .replace("slug.startsWith(cut[1])", "slug.startsWith(cut[1]!)")
+        .replace(
+          "platform: NodeJS.Platform = process.platform",
+          'platform: NodeJS.Platform = NodePath.sep === "\\\\" ? "win32" : "darwin"',
+        ),
+    "export " + select(opencode, "opencodeTitleMatches"),
+    "export " + select(opencode, "opencodeWinDir").replaceAll("path.win32", "NodePath.win32"),
+    "type PermissionModeAgent = 'claude' | 'codex' | 'agy' | 'pi' | 'omp' | 'opencode' | 'gemini' | 'grok' | 'devin' | 'amp';",
+    resumableType,
+    table,
+    flags,
+    extraFlags,
+    programNames,
+    kept
+      .replaceAll("words[i];", "words[i]!;")
+      .replaceAll("words[i])", "words[i]!)")
+      .replaceAll("words[i + 1])", "words[i + 1]!)")
+      .replaceAll("words[++i])", "words[++i]!)")
+      .replaceAll("words[++i];", "words[++i]!;"),
+    "export " + resume,
     expression,
     wrappers,
     "export " + reminder,
+    "export " + select(transcript, "agyUserText").replace("m[1].trim()", "m[1]!.trim()"),
     "export " + select(transcript, "isMachineMessage"),
     "export " + select(transcript, "isCodexContext"),
     "export " +

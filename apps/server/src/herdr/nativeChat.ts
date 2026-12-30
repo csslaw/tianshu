@@ -9,6 +9,8 @@ import type {
   HerdrTarget,
 } from "@t3tools/contracts";
 import {
+  agyUserText,
+  grokUserText,
   isCodexContext,
   isGuardianAssessment,
   isMachineMessage,
@@ -16,6 +18,7 @@ import {
   stripCodexCitations,
 } from "./almaSessions.ts";
 import { record, transcript } from "./nativeReply.ts";
+import { findOpencodeSession, readOpencodeConversation } from "./opencodeChat.ts";
 import type { NativeArchive } from "./archive.ts";
 
 interface Source {
@@ -26,6 +29,8 @@ interface Source {
   readonly target: HerdrTarget;
   readonly finished: boolean;
   readonly turn: number;
+  readonly title?: string | undefined;
+  readonly claimedPaths?: ReadonlySet<string> | undefined;
   readonly archive?: NativeArchive;
 }
 
@@ -43,11 +48,81 @@ function body(content: unknown, type: string) {
     .join("\n");
 }
 
+function parseRelayOrUser(raw: string, offset: number, time: number): HerdrChatMessage | null {
+  const text = raw.replace(RE_SYSTEM_REMINDER, "").trim();
+  const relay = /^<hc from="(t[0-9a-z]{1,31})">([\s\S]+)<\/hc>$/.exec(text);
+  if (relay?.[1] && relay[2]) return { offset, time, role: "user", text: relay[2], from: relay[1] };
+  return text ? { offset, time, role: "user", text } : null;
+}
+
 function message(
   source: Pick<Source, "agent" | "cwd" | "target">,
   row: Record<string, unknown>,
   offset: number,
 ): HerdrChatMessage | null {
+  const tool = (value: unknown): HerdrChatMessage | null =>
+    typeof value === "string" && /^[\w.-]{1,96}$/.test(value)
+      ? { offset, time: source.target.createdAt, role: "tool", text: value }
+      : null;
+
+  if (source.agent === "agy") {
+    const parsedTime = typeof row.created_at === "string" ? Date.parse(row.created_at) : NaN;
+    const time = Number.isFinite(parsedTime) ? parsedTime : source.target.createdAt;
+    if (time < source.target.createdAt) return null;
+    if (row.type === "USER_INPUT" && typeof row.content === "string") {
+      return parseRelayOrUser(agyUserText(row.content), offset, time);
+    }
+    if (row.type === "PLANNER_RESPONSE") {
+      const text = typeof row.content === "string" ? row.content.trim() : "";
+      if (text) return { offset, time, role: "assistant", text };
+      const firstTool = blocks(row.tool_calls)[0]?.name;
+      const toolMsg = tool(firstTool);
+      return toolMsg ? { ...toolMsg, time } : null;
+    }
+    return null;
+  }
+
+  if (source.agent === "grok") {
+    const parsedTime = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN;
+    const time = Number.isFinite(parsedTime) ? parsedTime : source.target.createdAt;
+    if (Number.isFinite(parsedTime) && parsedTime < source.target.createdAt) return null;
+    if (row.type === "user") {
+      const text = grokUserText(row);
+      return text ? parseRelayOrUser(text, offset, time) : null;
+    }
+    if (row.type === "assistant") {
+      const text =
+        typeof row.content === "string" ? row.content.trim() : body(row.content, "text").trim();
+      if (text) return { offset, time, role: "assistant", text };
+      const call = blocks(row.tool_calls)[0];
+      const fnName = call?.name ?? record(call?.function).name;
+      const toolMsg = tool(fnName);
+      return toolMsg ? { ...toolMsg, time } : null;
+    }
+    return null;
+  }
+
+  if (source.agent === "pi" || source.agent === "omp") {
+    const time = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN;
+    if (!(time >= source.target.createdAt) || row.type !== "message") return null;
+    const item = record(row.message);
+    if (item.role === "user") {
+      const raw = typeof item.content === "string" ? item.content : body(item.content, "text");
+      return parseRelayOrUser(raw, offset, time);
+    }
+    if (item.role === "assistant") {
+      const text =
+        typeof item.content === "string" ? item.content.trim() : body(item.content, "text").trim();
+      if (text) return { offset, time, role: "assistant", text };
+      const firstTool = blocks(item.content).find((part) => part.type === "toolCall")?.name;
+      const toolMsg = tool(firstTool);
+      return toolMsg ? { ...toolMsg, time } : null;
+    }
+    return null;
+  }
+
+  if (source.agent !== "claude" && source.agent !== "codex") return null;
+
   const time = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN;
   if (!(time >= source.target.createdAt) || row.isMeta || row.isSidechain) return null;
   const codex = source.agent === "codex";
@@ -59,20 +134,18 @@ function message(
     return null;
   const item = record(codex ? row.payload : row.message);
   const role = codex ? item.role : row.type;
-  const tool = (value: unknown): HerdrChatMessage | null =>
-    typeof value === "string" && /^[\w.-]{1,96}$/.test(value)
-      ? { offset, time, role: "tool", text: value }
-      : null;
   if (codex && item.type !== "message") {
-    return item.type === "function_call" || item.type === "custom_tool_call"
-      ? tool(item.name)
-      : null;
+    const toolMsg =
+      item.type === "function_call" || item.type === "custom_tool_call" ? tool(item.name) : null;
+    return toolMsg ? { ...toolMsg, time } : null;
   }
   if (role === "assistant") {
     if (item.phase === "analysis" || row.isApiErrorMessage) return null;
     const text = stripCodexCitations(body(item.content, codex ? "output_text" : "text")).trim();
-    if (!text && !codex)
-      return tool(blocks(item.content).find((part) => part.type === "tool_use")?.name);
+    if (!text && !codex) {
+      const toolMsg = tool(blocks(item.content).find((part) => part.type === "tool_use")?.name);
+      return toolMsg ? { ...toolMsg, time } : null;
+    }
     return text && !isGuardianAssessment(text) ? { offset, time, role, text } : null;
   }
   if (role !== "user") return null;
@@ -157,15 +230,73 @@ export class NativeChatIndex {
     const entry = this.bindings.get(key);
     try {
       const saved = source.archive?.find(target);
+      if (source.agent === "opencode") {
+        const claimedIds = new Set<string>();
+        if (source.archive) {
+          for (const row of source.archive.all(target.coreId).values()) {
+            if (row.id !== saved?.id && row.agent === "opencode" && row.log?.id) {
+              claimedIds.add(row.log.id);
+            }
+          }
+        }
+        const sessionId =
+          saved?.log?.id ??
+          (finished
+            ? entry?.path
+            : findOpencodeSession({
+                home: source.home,
+                cwd: source.cwd,
+                createdAt: (saved?.origin ?? target).createdAt,
+                title: source.title,
+                claimedIds,
+              }));
+        if (!sessionId) return undefined;
+        const version = saved?.id ?? entry?.version ?? NodeCrypto.randomUUID();
+        if (pid && !finished && !signal.aborted && !saved?.log) {
+          if (saved) source.archive?.pinDb(target, sessionId);
+          this.bindings.set(key, { pid, path: sessionId, inode: 0, turn, version });
+          if (this.bindings.size > 256) this.bindings.delete(this.bindings.keys().next().value!);
+        }
+        const conv = readOpencodeConversation({
+          home: source.home,
+          sessionId,
+          version,
+          fallbackTime: (saved?.origin ?? target).createdAt,
+          before: request.before,
+          revision: request.revision,
+        });
+        if (!conv || !saved || !source.archive || !conv.messages) return conv;
+        const messages = source.archive.annotate(target, conv.messages);
+        const first = conv.before === null && messages.find((m) => m.role === "user");
+        if (first && !saved.title) source.archive.label(target, first.text);
+        return { ...conv, messages };
+      }
       const stored = saved?.log ? source.archive?.check(saved) : undefined;
       if (finished ? !entry && !stored : !pid || pid < 1) return undefined;
       if (entry && pid && entry.pid !== pid) return undefined;
+      const claimed = new Set<string>(source.claimedPaths);
+      for (const [bKey, binding] of this.bindings) {
+        if (bKey !== key) claimed.add(binding.path);
+      }
+      if (source.archive) {
+        for (const row of source.archive.all(target.coreId).values()) {
+          if (row.id !== saved?.id && row.agent !== "opencode") {
+            const p = source.archive.path(row);
+            if (p) claimed.add(p);
+          }
+        }
+      }
       const verify = !finished && (!entry || entry.turn !== turn || source.agent === "claude");
       // A timed-out lookup can still show a previously verified file. A conflicting result cannot.
       const observed =
         verify && pid
           ? await transcript(
-              { ...source, pid },
+              {
+                ...source,
+                pid,
+                createdAt: (saved?.origin ?? target).createdAt,
+                claimedPaths: claimed,
+              },
               AbortSignal.any([signal, AbortSignal.timeout(2500)]),
             ).catch(() => undefined)
           : entry?.path;

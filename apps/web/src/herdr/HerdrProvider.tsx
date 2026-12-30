@@ -44,7 +44,6 @@ import {
   releasePendingUpload,
 } from "../components/chat/uploadAttachmentFile";
 import { NativeDrafts } from "./nativeDrafts";
-import { useAlmaGo } from "../workbenchMode";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 
 const command = createHerdrSnapshotCommand(connectionAtomRuntime);
@@ -232,7 +231,6 @@ function ObservationSession({
 }: ObserverProps & { permitted: boolean }) {
   const { environmentId } = environment;
   const operator = useAtomValue(control.permissionAtom(environmentId));
-  const go = useAlmaGo();
   const inFlight = useRef(new Map<string, Action["kind"]>());
   const [operations, setOperations] = useState(() => new Map<string, Action["kind"]>());
   const [actionIssue, setActionIssue] = useState<{ key: string; reason: Issue } | null>(null);
@@ -286,7 +284,7 @@ function ObservationSession({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one in-flight observation per visible Herdr view, cancelled on target, connection or permission change.
   useEffect(() => {
-    if (!permitted || (chat && !go)) return;
+    if (!permitted) return;
     const request = viewRequest(chat, session, screen, options, projectId);
     const { target } = request;
     let timer: number | undefined;
@@ -361,7 +359,7 @@ function ObservationSession({
       stop();
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [drafts, environmentId, permitted, chat, go, session, screen, options, projectId]);
+  }, [drafts, environmentId, permitted, chat, session, screen, options, projectId]);
 
   const { target, includeFinished } = input;
   const matched =
@@ -377,7 +375,6 @@ function ObservationSession({
   const pending = operations.get(chat && actual ? sessionKey(actual) : slot) ?? null;
   const canAttach = canUpload && !!snapshot?.launch?.files;
   const canControl =
-    go &&
     operator &&
     !!snapshot?.launch &&
     (!chat || !!snapshot.launch.chatProjectId) &&
@@ -514,7 +511,7 @@ function ObservationSession({
         output: selected && matched ? (snapshot?.output ?? null) : null,
         observing: !result || !matched,
         canControl,
-        chat: chat && go,
+        chat,
         drafts,
         titles,
         conversation: selected && matched ? snapshot?.conversation : undefined,
