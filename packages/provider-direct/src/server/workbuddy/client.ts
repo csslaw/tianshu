@@ -77,11 +77,11 @@ export function createWorkbuddyEventMapper(emit: (event: DirectEvent) => void) {
   let boundId: string | undefined;
   let started = false;
   let ended = false;
-  let streamedText = false;
-  let streamedReasoning = false;
   let emittedAssistant = false;
   let activeMessageId = "msg";
-  let blockKindByIndex = new Map<number, "text" | "thinking">();
+  const blockKindByKey = new Map<string, "assistant" | "reasoning">();
+  const textByBlock = new Map<string, string>();
+  const tools = new Map<string, { name: string; input?: unknown }>();
 
   return {
     get ended() {
@@ -124,27 +124,43 @@ export function createWorkbuddyEventMapper(emit: (event: DirectEvent) => void) {
           const index = typeof ev.index === "number" ? ev.index : 0;
           const block = fields(ev.content_block);
           const blockType = string(block.type);
-          if (blockType === "thinking") blockKindByIndex.set(index, "thinking");
-          else if (blockType === "text") blockKindByIndex.set(index, "text");
+          const key = `${msgId}:${index}`;
+          if (blockType === "thinking") blockKindByKey.set(key, "reasoning");
+          else if (blockType === "text") blockKindByKey.set(key, "assistant");
           return;
         }
         if (evType === "content_block_delta") {
           const index = typeof ev.index === "number" ? ev.index : 0;
+          const key = `${msgId}:${index}`;
           const delta = fields(ev.delta);
           const deltaType = string(delta.type);
           if (deltaType === "text_delta") {
-            const text = rawString(delta.text);
-            if (text) {
-              streamedText = true;
+            const chunk = rawString(delta.text);
+            if (chunk) {
+              const next = (textByBlock.get(key) ?? "") + chunk;
+              textByBlock.set(key, next);
+              blockKindByKey.set(key, "assistant");
               emittedAssistant = true;
-              emit({ kind: "assistant", id: `${msgId}:${index}`, text, partial: true });
+              emit({ kind: "assistant", id: key, text: next, partial: true });
             }
           } else if (deltaType === "thinking_delta") {
-            const text = rawString(delta.thinking);
-            if (text) {
-              streamedReasoning = true;
-              emit({ kind: "reasoning", id: `${msgId}:${index}`, text, partial: true });
+            const chunk = rawString(delta.thinking);
+            if (chunk) {
+              const next = (textByBlock.get(key) ?? "") + chunk;
+              textByBlock.set(key, next);
+              blockKindByKey.set(key, "reasoning");
+              emit({ kind: "reasoning", id: key, text: next, partial: true });
             }
+          }
+          return;
+        }
+        if (evType === "content_block_stop") {
+          const index = typeof ev.index === "number" ? ev.index : 0;
+          const key = `${msgId}:${index}`;
+          const kind = blockKindByKey.get(key);
+          const acc = textByBlock.get(key);
+          if (kind && acc) {
+            emit({ kind, id: key, text: acc, partial: false });
           }
         }
         return;
@@ -160,6 +176,10 @@ export function createWorkbuddyEventMapper(emit: (event: DirectEvent) => void) {
           if (blockType === "tool_use") {
             const toolId = string(block.id) ?? `${msgId}:tool:${i}`;
             const name = string(block.name) ?? "tool";
+            tools.set(toolId, {
+              name,
+              ...(block.input !== undefined ? { input: block.input } : {}),
+            });
             emit({
               kind: "tool",
               id: toolId,
@@ -167,16 +187,20 @@ export function createWorkbuddyEventMapper(emit: (event: DirectEvent) => void) {
               ...(block.input !== undefined ? { input: block.input } : {}),
               status: "running",
             });
-          } else if (blockType === "thinking" && !streamedReasoning) {
+          } else if (blockType === "thinking") {
             const text = rawString(block.thinking);
             if (text) {
-              emit({ kind: "reasoning", id: `${msgId}:${i}`, text, partial: false });
+              const key = `${msgId}:${i}`;
+              textByBlock.set(key, text);
+              emit({ kind: "reasoning", id: key, text, partial: false });
             }
-          } else if (blockType === "text" && !streamedText) {
+          } else if (blockType === "text") {
             const text = rawString(block.text);
             if (text) {
+              const key = `${msgId}:${i}`;
+              textByBlock.set(key, text);
               emittedAssistant = true;
-              emit({ kind: "assistant", id: `${msgId}:${i}`, text, partial: false });
+              emit({ kind: "assistant", id: key, text, partial: false });
             }
           }
         }
@@ -191,11 +215,13 @@ export function createWorkbuddyEventMapper(emit: (event: DirectEvent) => void) {
           if (string(block.type) !== "tool_result") continue;
           const toolId = string(block.tool_use_id);
           if (!toolId) continue;
+          const prev = tools.get(toolId);
           const output = serializeToolOutput(block.content);
           emit({
             kind: "tool",
             id: toolId,
-            name: "tool",
+            name: prev?.name ?? "tool",
+            ...(prev?.input !== undefined ? { input: prev.input } : {}),
             ...(output !== undefined ? { output } : {}),
             status: block.is_error === true ? "failed" : "completed",
           });

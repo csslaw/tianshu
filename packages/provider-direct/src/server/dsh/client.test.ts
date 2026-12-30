@@ -197,4 +197,320 @@ describe("DSH native client", () => {
       answer: { answers: [{ id: "q", selected: ["A"], custom: "detail" }] },
     });
   });
+  it("maps runtimeMode to permissionPresets/set after session/follow activates", async () => {
+    const calls: { method: string; args: Fields }[] = [];
+    let emit = (item: Fields) => {
+      void item;
+    };
+    const ended = Promise.withResolvers<void>();
+    const connection: Connection = {
+      async follow(_spec, _signal, receive) {
+        emit = receive;
+        return {
+          opening: Promise.resolve({
+            cursor: 10,
+            records: [],
+            projections: { values: { permissions: { currentValue: "workspace-write" } } },
+          }),
+          ended: ended.promise,
+          close: () => {},
+        };
+      },
+      async call(method, args) {
+        calls.push({ method, args });
+        if (method === "models/catalog")
+          return { groups: [{ id: "p", models: [{ id: "model", name: "One" }] }] };
+        if (method === "agentPresets/list") return { presets: [{ id: "ptc", isDefault: true }] };
+        if (method === "permissionPresets/set")
+          return { currentValue: fields(args.request).preset };
+        if (method === "session/selectModel") return {};
+        if (method === "session/prompt") {
+          const rpcId = fields(args.request).requestId;
+          emit(admission(rpcId));
+          emit(start);
+          emit(end);
+          return { accepted: true };
+        }
+        throw new Error("Unexpected " + method);
+      },
+      dispose: () => {},
+    };
+    const client = dshClient(
+      { home: "/empty-fixture", env: {}, config: { binaryPath: "" } },
+      connection,
+    );
+    await client.run({ ...input, sessionId, runtimeMode: "full-access", emit: () => {} });
+    expect(calls.find((c) => c.method === "permissionPresets/set")?.args).toEqual({
+      request: { sessionId, preset: "danger-full-access" },
+    });
+  });
+  it("bridges approval/request over $events, forwards unrelated events as next, and settles on cancel", async () => {
+    const events: DirectEvent[] = [];
+    const replies: { eventId: string; outcome: Fields }[] = [];
+    let receiveRemote = (
+      frame: Fields,
+      stream: {
+        answer: (eventId: string, outcome: Fields, signal: AbortSignal) => Promise<void>;
+        close: () => void;
+      },
+    ) => {
+      void frame;
+      void stream;
+    };
+    let emit = (item: Fields) => {
+      void item;
+    };
+    const asked = Promise.withResolvers<void>();
+    const settled = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<void>();
+    const streamHandle = {
+      async answer(eventId: string, outcome: Fields) {
+        replies.push({ eventId, outcome });
+      },
+      close: () => {},
+    };
+    const connection: Connection = {
+      async follow(_spec, _signal, receive) {
+        emit = receive;
+        return {
+          opening: Promise.resolve({ cursor: 10, records: [] }),
+          ended: ended.promise,
+          close: () => {},
+        };
+      },
+      async events(_signal, receive) {
+        receiveRemote = receive;
+        return streamHandle;
+      },
+      async call(method, args) {
+        if (method === "models/catalog")
+          return { groups: [{ id: "p", models: [{ id: "model", name: "One" }] }] };
+        if (method === "agentPresets/list") return { presets: [{ id: "ptc", isDefault: true }] };
+        if (method === "session/selectModel") return {};
+        if (method === "session/prompt") {
+          emit(admission(fields(args.request).requestId));
+          emit(start);
+          receiveRemote(
+            {
+              type: "waterfall",
+              event: "user-questions/request",
+              eventId: "uq-1",
+              agentId: sessionId,
+              request: {},
+            },
+            streamHandle,
+          );
+          receiveRemote(
+            {
+              type: "waterfall",
+              event: "approval/request",
+              eventId: "ap-1",
+              agentId: sessionId,
+              request: { toolName: "bash", reason: "Escalate" },
+            },
+            streamHandle,
+          );
+          receiveRemote(
+            {
+              type: "waterfall",
+              event: "approval/request",
+              eventId: "ap-2",
+              agentId: sessionId,
+              request: { toolName: "bash", reason: "Later cancelled" },
+            },
+            streamHandle,
+          );
+          asked.resolve();
+          return { accepted: true };
+        }
+        throw new Error("Unexpected " + method);
+      },
+      dispose: () => {},
+    };
+    const client = dshClient(
+      { home: "/empty-fixture", env: {}, config: { binaryPath: "" } },
+      connection,
+    );
+    const run = client.run({
+      ...input,
+      sessionId,
+      emit: (e) => {
+        events.push(e);
+        if (e.kind === "settled" && e.id === "approval:ap-2") settled.resolve();
+      },
+    });
+    await asked.promise;
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "approval",
+        id: "approval:ap-1",
+        title: "bash",
+        description: "Escalate",
+      }),
+    );
+    await client.answer!("approval:ap-1", "accept", undefined, signal);
+    receiveRemote({ type: "cancel", eventId: "ap-2" }, streamHandle);
+    await settled.promise;
+    emit(end);
+    await run;
+    expect(replies).toEqual([
+      { eventId: "uq-1", outcome: { kind: "next" } },
+      { eventId: "ap-1", outcome: { kind: "result", value: "allowed-once" } },
+    ]);
+    expect(events).toContainEqual({ kind: "settled", id: "approval:ap-2" });
+  });
+  it("forwards turn/end error messages and contextPressure/usage events", async () => {
+    const events: DirectEvent[] = [];
+    let emit = (item: Fields) => {
+      void item;
+    };
+    const ended = Promise.withResolvers<void>();
+    const connection: Connection = {
+      async follow(_spec, _signal, receive) {
+        emit = receive;
+        return {
+          opening: Promise.resolve({
+            cursor: 10,
+            records: [],
+            projections: {
+              values: { contextPressure: { surfaceTokens: 12000, contextWindow: 512000 } },
+            },
+          }),
+          ended: ended.promise,
+          close: () => {},
+        };
+      },
+      async call(method, args) {
+        if (method === "models/catalog")
+          return { groups: [{ id: "p", models: [{ id: "model", name: "One" }] }] };
+        if (method === "agentPresets/list") return { presets: [{ id: "ptc", isDefault: true }] };
+        if (method === "session/selectModel") return {};
+        if (method === "session/prompt") {
+          emit(admission(fields(args.request).requestId));
+          emit(start);
+          emit(
+            record(13, "assistant/message", {
+              turn: 2,
+              step: 1,
+              usage: { inputTokens: 2000, cacheReadTokens: 15000 },
+              message: { content: [{ type: "text", text: "partial" }] },
+            }),
+          );
+          emit(
+            record(14, "turn/end", {
+              turn: 2,
+              reason: { kind: "error", error: { message: "Upstream 400" } },
+            }),
+          );
+          return { accepted: true };
+        }
+        throw new Error("Unexpected " + method);
+      },
+      dispose: () => {},
+    };
+    const client = dshClient(
+      { home: "/empty-fixture", env: {}, config: { binaryPath: "" } },
+      connection,
+    );
+    await client.run({ ...input, sessionId, emit: (e) => events.push(e) });
+    expect(events).toContainEqual({ kind: "context", used: 12000, window: 512000 });
+    expect(events).toContainEqual({ kind: "context", used: 17000, window: 512000 });
+    expect(events.at(-1)).toEqual({ kind: "end", status: "failed", reason: "Upstream 400" });
+  });
+  it("steers into an active goal turn, cancels it on interrupt, and captures autonomous goal rounds via next()", async () => {
+    const events: DirectEvent[] = [];
+    const seen: { method: string; args: Fields }[] = [];
+    const prompted = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<void>();
+    let emit = (item: Fields) => {
+      void item;
+    };
+    let followCount = 0;
+    const connection: Connection = {
+      async follow(_spec, _signal, receive) {
+        emit = receive;
+        followCount++;
+        if (followCount === 1) {
+          return {
+            opening: Promise.resolve({
+              cursor: 20,
+              records: [],
+              projections: {
+                values: {
+                  turnBoundary: { openTurnStartSeq: 18, lastTurn: 3 },
+                  goal: { current: { goal: { phase: "active" } } },
+                },
+              },
+            }),
+            ended: ended.promise,
+            close: () => {},
+          };
+        }
+        return {
+          opening: Promise.resolve({
+            cursor: 26,
+            records: [
+              record(24, "turn/start", { turn: 4 }),
+              record(25, "assistant/message", {
+                turn: 4,
+                step: 1,
+                message: { content: [{ type: "text", text: "goal progress" }] },
+              }),
+              record(26, "turn/end", { turn: 4, reason: { kind: "completed" } }),
+            ],
+            projections: {
+              values: {
+                goal: { current: { goal: { phase: "active" } } },
+              },
+            },
+          }),
+          ended: ended.promise,
+          close: () => {},
+        };
+      },
+      async call(method, args) {
+        seen.push({ method, args });
+        if (method === "models/catalog")
+          return { groups: [{ id: "p", models: [{ id: "model", name: "One" }] }] };
+        if (method === "agentPresets/list") return { presets: [{ id: "ptc", isDefault: true }] };
+        if (method === "session/selectModel") return {};
+        if (method === "session/prompt") {
+          const req = fields(args.request);
+          emit(
+            record(21, "agent/inbox/spliced", {
+              inserted: [{ id: "steered-1", source: { rpcId: req.requestId } }],
+              target: "next-step",
+            }),
+          );
+          prompted.resolve();
+          return { accepted: true };
+        }
+        if (method === "session/updateQueue") return {};
+        if (method === "session/cancel") {
+          emit(record(22, "turn/end", { turn: 3, reason: { kind: "aborted" } }));
+          return { accepted: true };
+        }
+        throw new Error("Unexpected " + method);
+      },
+      dispose: () => {},
+    };
+    const client = dshClient(
+      { home: "/empty-fixture", env: {}, config: { binaryPath: "" } },
+      connection,
+    );
+    const run = client.run({ ...input, sessionId, emit: (e) => events.push(e) });
+    await prompted.promise;
+    await client.interrupt(signal);
+    await run;
+    expect(fields(seen.find((c) => c.method === "session/prompt")?.args.request).mode).toBe(
+      "steer",
+    );
+    expect(seen.some((c) => c.method === "session/cancel")).toBe(true);
+    expect(events.at(-1)).toEqual({ kind: "end", status: "interrupted" });
+    const nextEvents = await client.next!(signal);
+    expect(nextEvents).toContainEqual(
+      expect.objectContaining({ kind: "assistant", text: "goal progress" }),
+    );
+    expect(nextEvents.at(-1)).toEqual({ kind: "end", status: "completed" });
+  });
 });

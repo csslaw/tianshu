@@ -81,6 +81,7 @@ describe("alma direct client", () => {
           { type: "text_append", partIndex: 0, partType: "reasoning", text: "Think" },
           { type: "part_add", partIndex: 1, part: { type: "text", text: "", state: "streaming" } },
           { type: "text_append", partIndex: 1, partType: "text", text: "Hi" },
+          { type: "text_append", partIndex: 1, partType: "text", text: " there" },
           { type: "text_done", partIndex: 1, partType: "text" },
           {
             type: "part_add",
@@ -92,6 +93,8 @@ describe("alma direct client", () => {
               state: "input-available",
             },
           },
+          { type: "tool_output_streaming", partIndex: 2, stream: "con" },
+          { type: "tool_output_streaming", partIndex: 2, stream: "tents" },
           { type: "tool_output_set", partIndex: 2, output: "contents", state: "output-available" },
         ],
       },
@@ -107,9 +110,33 @@ describe("alma direct client", () => {
     expect(events).toEqual([
       { kind: "reasoning", id: "m1:0", text: "Think", partial: true },
       { kind: "assistant", id: "m1:1", text: "Hi", partial: true },
-      { kind: "assistant", id: "m1:1", text: "", partial: false },
+      { kind: "assistant", id: "m1:1", text: "Hi there", partial: true },
+      { kind: "assistant", id: "m1:1", text: "Hi there", partial: false },
       { kind: "tool", id: "tc1", name: "Read", input: { path: "a.ts" }, status: "running" },
-      { kind: "tool", id: "tc1", name: "Read", output: "contents", status: "completed" },
+      {
+        kind: "tool",
+        id: "tc1",
+        name: "Read",
+        input: { path: "a.ts" },
+        output: "con",
+        status: "running",
+      },
+      {
+        kind: "tool",
+        id: "tc1",
+        name: "Read",
+        input: { path: "a.ts" },
+        output: "contents",
+        status: "running",
+      },
+      {
+        kind: "tool",
+        id: "tc1",
+        name: "Read",
+        input: { path: "a.ts" },
+        output: "contents",
+        status: "completed",
+      },
       { kind: "context", used: 4000, window: 200000 },
     ]);
 

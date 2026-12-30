@@ -515,4 +515,43 @@ describe("remote native client", () => {
       NodeFS.rmSync(tmp, { recursive: true, force: true });
     }
   });
+  it("forwards turn_ended failure reason from remote timeline", async () => {
+    const { options, id } = fixture();
+    const client = worldClient({
+      ...options,
+      call: async (q, ...rest) => {
+        if (q.call === "timeline" && fields(q.request).do === "changes") {
+          return {
+            kind: "changes",
+            through: 5,
+            revision: 5,
+            changes: [
+              {
+                change: "is",
+                event: {
+                  place: { item: "fail-1" },
+                  event: { event: "heard", turn: "turn-1", text: "test", delivery: "receipt" },
+                },
+              },
+              {
+                change: "is",
+                event: {
+                  place: { item: "fail-2" },
+                  event: {
+                    event: "turn_ended",
+                    turn: "turn-1",
+                    end: { how: "failed", error: { message: "remote boom" } },
+                  },
+                },
+              },
+            ],
+          };
+        }
+        return options.call(q, ...rest);
+      },
+    });
+    const events: DirectEvent[] = [];
+    await client.run({ cwd: "/", sessionId: id, message, signal, emit: (e) => events.push(e) });
+    expect(events.at(-1)).toEqual({ kind: "end", status: "failed", reason: "remote boom" });
+  });
 });

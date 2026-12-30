@@ -117,7 +117,17 @@ describe("workbuddy direct client", () => {
     mapper.handle({
       type: "stream_event",
       _messageId: "msg1",
-      event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "OK" } },
+      event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "O" } },
+    });
+    mapper.handle({
+      type: "stream_event",
+      _messageId: "msg1",
+      event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "K" } },
+    });
+    mapper.handle({
+      type: "stream_event",
+      _messageId: "msg1",
+      event: { type: "content_block_stop", index: 1 },
     });
     mapper.handle({
       type: "assistant",
@@ -138,6 +148,13 @@ describe("workbuddy direct client", () => {
       },
     });
     mapper.handle({
+      type: "assistant",
+      message: {
+        id: "msg2",
+        content: [{ type: "text", text: "Done step 2" }],
+      },
+    });
+    mapper.handle({
       type: "system",
       subtype: "usage_update",
       _meta: { "codebuddy.ai/contextUsed": 12345 },
@@ -146,15 +163,26 @@ describe("workbuddy direct client", () => {
       type: "result",
       subtype: "success",
       is_error: false,
-      result: "OK",
+      result: "Done step 2",
     });
     expect(events).toEqual([
       { kind: "bound", id: "s1" },
       { kind: "started", id: "u1" },
       { kind: "reasoning", id: "msg1:0", text: "hmm", partial: true },
+      { kind: "assistant", id: "msg1:1", text: "O", partial: true },
       { kind: "assistant", id: "msg1:1", text: "OK", partial: true },
+      { kind: "assistant", id: "msg1:1", text: "OK", partial: false },
+      { kind: "assistant", id: "msg1:0", text: "OK", partial: false },
       { kind: "tool", id: "tool_1", name: "Bash", input: { command: "ls" }, status: "running" },
-      { kind: "tool", id: "tool_1", name: "tool", output: "README.md", status: "completed" },
+      {
+        kind: "tool",
+        id: "tool_1",
+        name: "Bash",
+        input: { command: "ls" },
+        output: "README.md",
+        status: "completed",
+      },
+      { kind: "assistant", id: "msg2:0", text: "Done step 2", partial: false },
       { kind: "context", used: 12345 },
       { kind: "end", status: "completed" },
     ]);

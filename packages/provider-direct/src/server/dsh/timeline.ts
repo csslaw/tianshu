@@ -98,6 +98,13 @@ function prompts(input: Fields): Questions {
   });
 }
 
+export interface DshTurnOptions {
+  autonomous?: boolean;
+  running?: number;
+  contextWindow?: number;
+  goalActive?: boolean;
+}
+
 export class DshTurn {
   readonly id = NodeCrypto.randomUUID();
   readonly ended = Promise.withResolvers<void>();
@@ -106,6 +113,7 @@ export class DshTurn {
   private readonly attempts = new Map<string, string>();
   private readonly tools = new Map<string, { name: string; input: unknown }>();
   private readonly emit: NativeTurn["emit"];
+  private readonly autonomous: boolean;
   readonly session: string;
   cursor = -1;
   active: number | undefined;
@@ -114,16 +122,22 @@ export class DshTurn {
   stopped = false;
   admitted = false;
   finished = false;
-  private running: number | undefined;
+  contextWindow: number | undefined;
+  goalActive: boolean;
+  running: number | undefined;
   private foreign = false;
-  constructor(id: string, emit: NativeTurn["emit"]) {
+  constructor(id: string, emit: NativeTurn["emit"], options?: DshTurnOptions) {
     this.session = id;
     this.emit = emit;
+    this.autonomous = options?.autonomous ?? false;
+    this.running = options?.running;
+    this.contextWindow = options?.contextWindow;
+    this.goalActive = options?.goalActive ?? false;
   }
-  finish(status: "completed" | "interrupted" | "failed") {
+  finish(status: "completed" | "interrupted" | "failed", reason?: string) {
     if (this.finished) return;
     this.finished = true;
-    this.emit({ kind: "end", status });
+    this.emit({ kind: "end", status, ...(reason ? { reason } : {}) });
     this.ended.resolve();
   }
   private bind(turn: number) {
@@ -160,6 +174,13 @@ export class DshTurn {
     this.cursor = seq(event);
     const d = fields(event.data);
     const turn = typeof d.turn === "number" ? d.turn : undefined;
+    if (event.type === "goal/change") {
+      const op = string(d.operation);
+      const phase = string(fields(d.goal).phase);
+      if (op === "clear") this.goalActive = false;
+      else if (phase) this.goalActive = phase === "active";
+      return;
+    }
     if (event.type === "agent/inbox/spliced") {
       const item = rows(d.inserted).find((v) => fields(v.source).rpcId === this.id);
       if (item) {
@@ -179,19 +200,24 @@ export class DshTurn {
     }
     if (event.type === "turn/start" && turn !== undefined) {
       this.running = turn;
-      if (this.admitted && this.active === undefined) this.bind(turn);
+      if ((this.admitted || this.autonomous) && this.active === undefined) this.bind(turn);
       return;
     }
     if (event.type === "turn/end") {
       if (turn !== undefined && turn === this.active) {
-        const reason = fields(d.reason).kind;
-        this.finish(
-          this.stopped || reason === "aborted" || reason === "cancelled" || reason === "interrupted"
+        const reasonObj = fields(d.reason);
+        const reasonKind = string(reasonObj.kind);
+        const errorMessage = string(fields(reasonObj.error).message) ?? string(reasonObj.message);
+        const status =
+          this.stopped ||
+          reasonKind === "aborted" ||
+          reasonKind === "cancelled" ||
+          reasonKind === "interrupted"
             ? "interrupted"
-            : reason === "error"
+            : reasonKind === "error"
               ? "failed"
-              : "completed",
-        );
+              : "completed";
+        this.finish(status, status === "failed" ? errorMessage : undefined);
       }
       if (this.running === turn) this.running = undefined;
       return;
@@ -214,6 +240,22 @@ export class DshTurn {
     }
     if (turn !== undefined && turn !== this.active) return;
     if (event.type === "assistant/message") {
+      const usage = fields(d.usage);
+      const total =
+        typeof usage.totalTokens === "number" && usage.totalTokens > 0
+          ? usage.totalTokens
+          : typeof usage.inputTokens === "number"
+            ? usage.inputTokens +
+              (typeof usage.cacheReadTokens === "number" ? usage.cacheReadTokens : 0) +
+              (typeof usage.cacheWriteTokens === "number" ? usage.cacheWriteTokens : 0)
+            : 0;
+      if (total > 0) {
+        this.emit({
+          kind: "context",
+          used: total,
+          ...(this.contextWindow ? { window: this.contextWindow } : {}),
+        });
+      }
       const blocks = rows(fields(d.message).content);
       for (const type of ["reasoning", "text"]) {
         const body = blocks

@@ -75,24 +75,42 @@ provider:
     });
     mapper.handle({
       schemaVersion: 1,
+      type: "item.started",
+      item: {
+        id: "m1:tool:0",
+        type: "tool_call",
+        toolCall: { name: "read_file", input: { path: "README.md" } },
+      },
+    });
+    mapper.handle({
+      schemaVersion: 1,
       type: "item.completed",
       item: {
         id: "m1:tool:0",
         type: "tool_call",
-        toolCall: { name: "read_file", input: { path: "README.md" }, output: "ok" },
+        toolCall: { output: "ok" },
       },
     });
     mapper.handle({
       schemaVersion: 1,
       type: "exec.completed",
-      result: { status: "succeeded" },
+      result: { status: "succeeded", usage: { totalTokens: 4321 } },
     });
     expect(events).toEqual([
       { kind: "bound", id: "mvs_123" },
       { kind: "started", id: "t1" },
       { kind: "reasoning", id: "m1:reasoning", text: "Think", partial: true },
+      { kind: "reasoning", id: "m1:reasoning", text: "Think", partial: false },
       { kind: "assistant", id: "m1:message", text: "Hello", partial: true },
-      { kind: "assistant", id: "m1:message", text: "\n", partial: true },
+      { kind: "assistant", id: "m1:message", text: "Hello\n", partial: true },
+      { kind: "assistant", id: "m1:message", text: "Hello\n", partial: false },
+      {
+        kind: "tool",
+        id: "m1:tool:0",
+        name: "read_file",
+        input: { path: "README.md" },
+        status: "running",
+      },
       {
         kind: "tool",
         id: "m1:tool:0",
@@ -101,6 +119,7 @@ provider:
         output: "ok",
         status: "completed",
       },
+      { kind: "context", used: 4321 },
       { kind: "end", status: "completed" },
     ]);
   });

@@ -361,15 +361,16 @@ export class TurnReader {
     const last = string(end.last_message);
     if (last && last.trim() !== this.last?.trim())
       this.output({ kind: "assistant", id: "last", text: last });
-    this.output({
-      kind: "end",
-      status:
-        end.how === "completed"
-          ? "completed"
-          : end.how === "interrupted"
-            ? "interrupted"
-            : "failed",
-    });
+    const status =
+      end.how === "completed" ? "completed" : end.how === "interrupted" ? "interrupted" : "failed";
+    const reason =
+      status === "failed"
+        ? (string(fields(end.error).message) ??
+          string(end.error) ??
+          string(end.reason) ??
+          string(end.message))
+        : undefined;
+    this.output({ kind: "end", status, ...(reason ? { reason } : {}) });
     return true;
   }
 }

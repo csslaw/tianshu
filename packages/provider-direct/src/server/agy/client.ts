@@ -37,11 +37,21 @@ export function extractAgyWarningError(text: string): string | null {
   return null;
 }
 
+const AGY_EFFORTS = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
+
 export function buildAgyArgs(input: NativeTurn): string[] {
   const args = ["--output-format", "stream-json"];
   const model = input.message.selection.model;
   if (model && model !== "default") {
     args.push("--model", model);
+  }
+  const effort = string(
+    input.message.selection.options?.find((option) =>
+      ["effort", "reasoningEffort", "reasoningLevel", "thought_level"].includes(option.id),
+    )?.value,
+  );
+  if (effort && AGY_EFFORTS.has(effort)) {
+    args.push("--effort", effort);
   }
   const mode = string(
     input.message.selection.options?.find((option) => option.id === "mode")?.value,
@@ -68,6 +78,8 @@ export function createAgyEventMapper(emit: (event: DirectEvent) => void) {
   let streamedAssistant = false;
   let ended = false;
   const assistantChunks: string[] = [];
+  const textByStep = new Map<string, string>();
+  const tools = new Map<string, { name: string; input?: unknown }>();
 
   return {
     get ended() {
@@ -104,25 +116,42 @@ export function createAgyEventMapper(emit: (event: DirectEvent) => void) {
         const done = state === "DONE";
         const failed = state === "ERROR";
         if (stepType === "agent_response") {
+          const itemId = `step:${index}`;
+          const key = `assistant:${itemId}`;
           const delta = rawString(step.text_delta);
           if (delta) {
             streamedAssistant = true;
             assistantChunks.push(delta);
-            emit({ kind: "assistant", id: `step:${index}`, text: delta, partial: !done });
+            const next = (textByStep.get(key) ?? "") + delta;
+            textByStep.set(key, next);
+            emit({ kind: "assistant", id: itemId, text: next, partial: !done });
+          } else if (done && textByStep.has(key)) {
+            emit({ kind: "assistant", id: itemId, text: textByStep.get(key)!, partial: false });
           }
           return;
         }
         if (stepType === "thinking" || stepType === "reasoning") {
+          const itemId = `step:${index}`;
+          const key = `reasoning:${itemId}`;
           const delta = rawString(step.thinking_delta) ?? rawString(step.text_delta);
           if (delta) {
-            emit({ kind: "reasoning", id: `step:${index}`, text: delta, partial: !done });
+            const next = (textByStep.get(key) ?? "") + delta;
+            textByStep.set(key, next);
+            emit({ kind: "reasoning", id: itemId, text: next, partial: !done });
+          } else if (done && textByStep.has(key)) {
+            emit({ kind: "reasoning", id: itemId, text: textByStep.get(key)!, partial: false });
           }
           return;
         }
         const toolName = string(step.tool_name);
         if (toolName || stepType === "tool_call" || stepType === "tool_use") {
+          const itemId = `step:${index}`;
           const info = fields(step.tool_info);
-          const input = step.tool_input ?? info.input ?? info.args;
+          const prev = tools.get(itemId);
+          const name = toolName ?? string(info.name) ?? prev?.name ?? "tool";
+          const nextInput = step.tool_input ?? info.input ?? info.args;
+          const input = nextInput !== undefined ? nextInput : prev?.input;
+          tools.set(itemId, { name, ...(input !== undefined ? { input } : {}) });
           const outputRaw = step.tool_output ?? info.output ?? info.result;
           const output =
             typeof outputRaw === "string"
@@ -132,8 +161,8 @@ export function createAgyEventMapper(emit: (event: DirectEvent) => void) {
                 : undefined;
           emit({
             kind: "tool",
-            id: `step:${index}`,
-            name: toolName ?? string(info.name) ?? "tool",
+            id: itemId,
+            name,
             ...(input !== undefined ? { input } : {}),
             ...(output !== undefined ? { output } : {}),
             status: failed ? "failed" : done ? "completed" : "running",

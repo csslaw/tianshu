@@ -58,7 +58,21 @@ export function createMcodeEventMapper(emit: (event: DirectEvent) => void) {
   let boundId: string | undefined;
   let startedTurnId: string | undefined;
   let ended = false;
-  const streamedItems = new Set<string>();
+  const textByItem = new Map<string, string>();
+  const tools = new Map<string, { name: string; input?: unknown }>();
+
+  const emitUsage = (rawUsage: unknown) => {
+    const usage = fields(rawUsage);
+    const used =
+      typeof usage.totalTokens === "number" && usage.totalTokens > 0
+        ? usage.totalTokens
+        : typeof usage.contextTokens === "number" && usage.contextTokens > 0
+          ? usage.contextTokens
+          : typeof usage.inputTokens === "number" && usage.inputTokens > 0
+            ? usage.inputTokens
+            : undefined;
+    if (used !== undefined) emit({ kind: "context", used });
+  };
 
   return {
     get ended() {
@@ -93,21 +107,34 @@ export function createMcodeEventMapper(emit: (event: DirectEvent) => void) {
           const delta = rawString(item.contentDelta);
           const full = rawString(item.content);
           if (delta) {
-            streamedItems.add(id);
-            emit({ kind, id, text: delta, partial: !completed });
-          } else if (full && !streamedItems.has(id)) {
-            emit({ kind, id, text: full, partial: !completed });
+            const next = (textByItem.get(id) ?? "") + delta;
+            textByItem.set(id, next);
+            emit({ kind, id, text: completed && full ? full : next, partial: !completed });
+            if (completed && full) textByItem.set(id, full);
+          } else if (completed) {
+            const finalText = full ?? textByItem.get(id);
+            if (finalText) {
+              textByItem.set(id, finalText);
+              emit({ kind, id, text: finalText, partial: false });
+            }
+          } else if (full) {
+            textByItem.set(id, full);
+            emit({ kind, id, text: full, partial: true });
           }
           return;
         }
         if (itemType === "tool_call") {
           const call = fields(item.toolCall);
+          const prev = tools.get(id);
           const name =
             string(call.name) ??
             string(call.toolName) ??
             string(fields(call.function).name) ??
+            prev?.name ??
             "tool";
-          const input = call.input ?? call.arguments ?? call.args;
+          const nextInput = call.input ?? call.arguments ?? call.args;
+          const input = nextInput !== undefined ? nextInput : prev?.input;
+          tools.set(id, { name, ...(input !== undefined ? { input } : {}) });
           const outputRaw = call.output ?? call.result;
           const output =
             typeof outputRaw === "string"
@@ -126,6 +153,10 @@ export function createMcodeEventMapper(emit: (event: DirectEvent) => void) {
         }
         return;
       }
+      if (type === "turn.completed") {
+        emitUsage(event.usage ?? fields(event.result).usage);
+        return;
+      }
       if (type === "turn.failed") {
         const err = fields(event.error);
         const status = string(event.status) === "cancelled" ? "interrupted" : "failed";
@@ -139,6 +170,7 @@ export function createMcodeEventMapper(emit: (event: DirectEvent) => void) {
       }
       if (type === "exec.completed") {
         const result = fields(event.result);
+        emitUsage(result.usage ?? event.usage);
         const rawStatus = string(result.status);
         const err = fields(result.error);
         ended = true;

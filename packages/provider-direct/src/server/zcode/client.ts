@@ -146,6 +146,15 @@ export function zcodeClient(options: AppOptions, start = appServer): DirectClien
           ],
         }
       : {};
+    const explicitMode = string(message.selection.options?.find((o) => o.id === "mode")?.value);
+    const desiredMode =
+      explicitMode && ["guarded", "plan", "yolo"].includes(explicitMode)
+        ? explicitMode
+        : input.runtimeMode === "full-access"
+          ? "yolo"
+          : input.runtimeMode === "approval-required"
+            ? "guarded"
+            : undefined;
     let data: Fields;
     if (id && currentId === id) {
       data = await engine.call("session/read", { sessionId: id }, signal);
@@ -155,7 +164,7 @@ export function zcodeClient(options: AppOptions, start = appServer): DirectClien
       } else {
         data = await engine.call(
           "session/create",
-          { workspace: workspace(cwd), mode: "guarded", ...integration },
+          { workspace: workspace(cwd), mode: desiredMode ?? "guarded", ...integration },
           signal,
         );
       }
@@ -178,9 +187,8 @@ export function zcodeClient(options: AppOptions, start = appServer): DirectClien
         { sessionId: actual, model: choice, persistAsWorkspaceLastUsed: false },
         signal,
       );
-    const mode = string(message.selection.options?.find((o) => o.id === "mode")?.value);
-    if (mode && ["guarded", "plan"].includes(mode) && mode !== fields(settings.mode).current)
-      await engine.call("session/setMode", { sessionId: actual, mode }, signal);
+    if (desiredMode && desiredMode !== fields(settings.mode).current)
+      await engine.call("session/setMode", { sessionId: actual, mode: desiredMode }, signal);
     return actual;
   };
   return {
@@ -229,7 +237,20 @@ export function zcodeClient(options: AppOptions, start = appServer): DirectClien
     async run(input) {
       if (current) throw new DirectError({ reason: "busy" });
       if (input.resume) throw new DirectError({ reason: "unsupported" });
-      const turn = new ZcodeTurn(input.emit);
+      const turn = new ZcodeTurn(input.emit, (resolved) => {
+        for (const [key, req] of questions) {
+          const matchesRequest =
+            resolved.requestId !== undefined &&
+            (key === resolved.requestId || string(req.params.requestId) === resolved.requestId);
+          const matchesTool =
+            resolved.toolCallId !== undefined &&
+            string(req.params.toolCallId) === resolved.toolCallId;
+          if (matchesRequest || matchesTool) {
+            questions.delete(key);
+            input.emit({ kind: "settled", id: key });
+          }
+        }
+      });
       current = turn;
       emit = input.emit;
       const cancel = () => turn.finish("interrupted");

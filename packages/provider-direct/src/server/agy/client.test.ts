@@ -92,6 +92,27 @@ describe("agy direct client", () => {
       },
     });
     mapper.handle({
+      event: "step_update",
+      step_update: {
+        conversation_id: "conv-1",
+        step_index: 2,
+        state: "ACTIVE",
+        step_type: "tool_call",
+        tool_name: "read_file",
+        tool_input: { path: "a.ts" },
+      },
+    });
+    mapper.handle({
+      event: "step_update",
+      step_update: {
+        conversation_id: "conv-1",
+        step_index: 2,
+        state: "DONE",
+        step_type: "tool_call",
+        tool_output: "contents",
+      },
+    });
+    mapper.handle({
       event: "result",
       result: { conversation_id: "conv-1", status: "SUCCESS", response: "OK\n" },
     });
@@ -99,7 +120,22 @@ describe("agy direct client", () => {
       { kind: "bound", id: "conv-1" },
       { kind: "started", id: "conv-1" },
       { kind: "assistant", id: "step:1", text: "OK", partial: true },
-      { kind: "assistant", id: "step:1", text: "\n", partial: false },
+      { kind: "assistant", id: "step:1", text: "OK\n", partial: false },
+      {
+        kind: "tool",
+        id: "step:2",
+        name: "read_file",
+        input: { path: "a.ts" },
+        status: "running",
+      },
+      {
+        kind: "tool",
+        id: "step:2",
+        name: "read_file",
+        input: { path: "a.ts" },
+        output: "contents",
+        status: "completed",
+      },
       { kind: "end", status: "completed" },
     ]);
 
@@ -140,7 +176,10 @@ describe("agy direct client", () => {
         selection: {
           instanceId: "antigravity" as never,
           model: "gemini-4-carbon-low",
-          options: [{ id: "mode", value: "plan" }],
+          options: [
+            { id: "mode", value: "plan" },
+            { id: "effort", value: "high" },
+          ],
         },
       },
       emit: () => undefined,
@@ -151,6 +190,8 @@ describe("agy direct client", () => {
       "stream-json",
       "--model",
       "gemini-4-carbon-low",
+      "--effort",
+      "high",
       "--mode",
       "plan",
       "--dangerously-skip-permissions",

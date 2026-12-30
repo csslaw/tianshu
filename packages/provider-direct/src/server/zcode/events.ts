@@ -107,27 +107,34 @@ export function response(
   return { action: "accept", content: { answers: values } };
 }
 
+export type ResolvedInteraction = {
+  requestId?: string | undefined;
+  toolCallId?: string | undefined;
+};
+
 export class ZcodeTurn {
   readonly done = Promise.withResolvers<void>();
   private readonly emit: Send;
+  private readonly onResolved: ((info: ResolvedInteraction) => void) | undefined;
   private active: string | undefined;
   private block: { kind: "assistant" | "reasoning"; id: string; text: string } | undefined;
   private seq = 0;
   private readonly tools = new Map<string, { name: string; input: unknown }>();
   stopping = false;
   ended = false;
-  constructor(emit: Send) {
+  constructor(emit: Send, onResolved?: (info: ResolvedInteraction) => void) {
     this.emit = emit;
+    this.onResolved = onResolved;
   }
   private flush() {
     if (this.block) this.emit(this.block);
     this.block = undefined;
   }
-  finish(status: "completed" | "interrupted" | "failed") {
+  finish(status: "completed" | "interrupted" | "failed", reason?: string) {
     if (this.ended) return;
     this.ended = true;
     this.flush();
-    this.emit({ kind: "end", status });
+    this.emit({ kind: "end", status, ...(reason ? { reason } : {}) });
     this.done.resolve();
   }
   receive(e: Fields) {
@@ -166,15 +173,32 @@ export class ZcodeTurn {
         ...(output ? { output: output.slice(0, 20000) } : {}),
         status: p.kind === "error" ? "failed" : p.kind === "result" ? "completed" : "running",
       });
+    } else if (e.type === "permission.resolved" || e.type === "userInput.resolved") {
+      const requestId = string(p.requestId);
+      const toolCallId = string(p.toolCallId);
+      if (requestId || toolCallId) {
+        this.onResolved?.({
+          ...(requestId ? { requestId } : {}),
+          ...(toolCallId ? { toolCallId } : {}),
+        });
+      }
     } else if (e.type === "turn.failed" || e.type === "turn.completed") {
-      this.finish(
+      const status =
         this.stopping ||
-          ["cancelled", "canceled", "interrupted", "aborted"].includes(String(p.resultType))
+        ["cancelled", "canceled", "interrupted", "aborted"].includes(String(p.resultType))
           ? "interrupted"
           : e.type === "turn.failed" || String(p.resultType).startsWith("error")
             ? "failed"
-            : "completed",
-      );
+            : "completed";
+      const err = fields(p.error);
+      const reason =
+        status === "failed"
+          ? (string(err.underlyingErrorMessage) ??
+            string(err.message) ??
+            string(p.message) ??
+            string(p.reason))
+          : undefined;
+      this.finish(status, reason);
     } else if (e.type === "session.updated" || e.type === "state.updated") {
       const projection = fields(p.projection ?? fields(p.patch).projection ?? p);
       const used = projection.contextUsed;

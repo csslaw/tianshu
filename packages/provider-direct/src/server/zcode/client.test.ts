@@ -260,4 +260,90 @@ it.layer(NodeServices.layer)("ZCode native sessions", (it) => {
       });
     }),
   );
+  it.effect(
+    "applies runtimeMode, forwards turn.failed reason, and settles resolved permissions",
+    () =>
+      Effect.gen(function* () {
+        const sent: { method: string; params: Fields }[] = [];
+        const events: DirectEvent[] = [];
+        const asked = Promise.withResolvers<void>();
+        let emitEvent = (_packet: { method: string; params: Fields }) => {};
+        const start: typeof appServer = (_cmd, _env, _cwd, receive, interact) => {
+          emitEvent = receive;
+          return {
+            call: async (method, params): Promise<Fields> => {
+              sent.push({ method, params });
+              if (method === "session/create") {
+                return {
+                  session: { sessionId: "s-yolo" },
+                  settings: { mode: { current: "guarded" } },
+                };
+              }
+              if (method === "session/send") {
+                receive({
+                  method: "session/event",
+                  params: { sessionId: "s-yolo", turnId: "t1", type: "turn.started", payload: {} },
+                });
+                interact({
+                  id: 9,
+                  method: "interaction/requestPermission",
+                  params: { sessionId: "s-yolo", toolCallId: "tc-9", toolName: "Bash" },
+                });
+                asked.resolve();
+              }
+              return {};
+            },
+            answer: () => {},
+            connected: () => true,
+            dispose: () => {},
+          };
+        };
+        const options = yield* setup;
+        const client = zcodeClient(options, start);
+        yield* Effect.promise(async () => {
+          const run = client.run({
+            cwd: "/studio",
+            runtimeMode: "full-access",
+            signal,
+            emit: (e) => events.push(e),
+            message: {
+              id: "m1",
+              text: "go",
+              files: [],
+              selection: { instanceId: ProviderInstanceId.make("zcode"), model: "default" },
+            },
+          });
+          await asked.promise;
+          expect(sent.find((s) => s.method === "session/create")?.params).toMatchObject({
+            mode: "yolo",
+          });
+          expect(sent.find((s) => s.method === "session/setMode")?.params).toEqual({
+            sessionId: "s-yolo",
+            mode: "yolo",
+          });
+          emitEvent({
+            method: "session/event",
+            params: {
+              sessionId: "s-yolo",
+              turnId: "t1",
+              type: "permission.resolved",
+              payload: { toolCallId: "tc-9" },
+            },
+          });
+          emitEvent({
+            method: "session/event",
+            params: {
+              sessionId: "s-yolo",
+              turnId: "t1",
+              type: "turn.failed",
+              payload: { error: { message: "Rate limit", underlyingErrorMessage: "HTTP 429" } },
+            },
+          });
+          await run;
+          expect(events).toContainEqual({ kind: "settled", id: "9" });
+          expect(events.at(-1)).toEqual({ kind: "end", status: "failed", reason: "HTTP 429" });
+          client.dispose?.();
+        });
+      }),
+  );
 });

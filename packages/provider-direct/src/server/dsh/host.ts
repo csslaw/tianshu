@@ -33,7 +33,7 @@ export function previousState(options: DshOptions) {
 async function authenticate(info: Launch) {
   const { origin, token } = info;
   const response = await fetch(
-    origin + "/connect?token=" + encodeURIComponent(token) + "&interactions=none",
+    origin + "/connect?token=" + encodeURIComponent(token) + "&interactions=answer",
     {
       redirect: "manual",
       signal: AbortSignal.timeout(10000),

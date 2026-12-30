@@ -2,7 +2,13 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as DateTime from "effect/DateTime";
-import type { DirectClient, DirectMessage, DirectEntry, NativeTurn } from "../client.ts";
+import type {
+  DirectClient,
+  DirectEntry,
+  DirectEvent,
+  DirectMessage,
+  NativeTurn,
+} from "../client.ts";
 import {
   fields,
   rows,
@@ -13,7 +19,7 @@ import {
   type Fields,
 } from "../value.ts";
 import { type DshOptions } from "./host.ts";
-import type { Connection, Follow } from "./link.ts";
+import type { Connection, Follow, RemoteEventStream } from "./link.ts";
 import { catalog, dshSkills, lookup, oldFile } from "./profile.ts";
 import { DshTurn, address, history, records } from "./timeline.ts";
 
@@ -141,7 +147,7 @@ async function prepare(link: Connection, options: DshOptions, input: NativeTurn)
       },
       signal,
     );
-  return { sessionId, mode };
+  return { sessionId, mode, contextWindow: route?.contextWindow };
 }
 
 async function follow(link: Connection, turn: DshTurn, signal: AbortSignal, initial: boolean) {
@@ -170,7 +176,27 @@ async function follow(link: Connection, turn: DshTurn, signal: AbortSignal, init
     }
     for (const item of buffered) turn.frame(item);
     live = true;
-    return { feed, preset: string(fields(fields(opening.projections).values).agentPreset) };
+    const values = fields(fields(opening.projections).values);
+    const permissions = fields(values.permissions);
+    const turnBoundary = fields(values.turnBoundary);
+    const goalActive = string(fields(fields(fields(values.goal).current).goal).phase) === "active";
+    const contextPressure = fields(values.contextPressure);
+    return {
+      feed,
+      preset: string(values.agentPreset),
+      permissionPreset: string(permissions.currentValue) ?? string(values.permissions),
+      openTurn: turnBoundary.openTurnStartSeq != null,
+      lastTurn: typeof turnBoundary.lastTurn === "number" ? turnBoundary.lastTurn : undefined,
+      goalActive,
+      contextUsed:
+        typeof contextPressure.surfaceTokens === "number" && contextPressure.surfaceTokens > 0
+          ? contextPressure.surfaceTokens
+          : undefined,
+      contextWindow:
+        typeof contextPressure.contextWindow === "number" && contextPressure.contextWindow > 0
+          ? contextPressure.contextWindow
+          : undefined,
+    };
   } catch (error) {
     feed.close();
     throw error;
@@ -193,6 +219,10 @@ async function reconnect(link: Connection, turn: DshTurn, signal: AbortSignal) {
 export function dshClient(options: DshOptions, link: Connection): DirectClient {
   let current: DshTurn | undefined;
   let busy = false;
+  let lastSession:
+    | { id: string; cursor: number; goalActive: boolean; contextWindow?: number }
+    | undefined;
+  const pendingApprovals = new Map<string, { eventId: string; stream: RemoteEventStream }>();
   return {
     canonicalSessionId: async (id) => (await lookup(options, id)).sessionId,
     async catalog(signal) {
@@ -220,21 +250,104 @@ export function dshClient(options: DshOptions, link: Connection): DirectClient {
       busy = true;
       const { signal, message, emit } = input;
       let feed: Follow | undefined;
+      let eventStream: RemoteEventStream | undefined;
+      let sessionId: string | undefined;
+      let turn: DshTurn | undefined;
       try {
-        const { sessionId, mode } = await prepare(link, options, input);
-        const turn = new DshTurn(sessionId, emit);
+        const prepared = await prepare(link, options, input);
+        sessionId = prepared.sessionId;
+        turn = new DshTurn(
+          sessionId,
+          emit,
+          prepared.contextWindow ? { contextWindow: prepared.contextWindow } : undefined,
+        );
         current = turn;
         const opening = await follow(link, turn, signal, true);
         feed = opening.feed;
-        if (mode && opening.preset && mode !== opening.preset)
+        turn.goalActive = opening.goalActive;
+        turn.contextWindow = opening.contextWindow ?? prepared.contextWindow;
+        if (opening.contextUsed !== undefined) {
+          emit({
+            kind: "context",
+            used: opening.contextUsed,
+            ...(turn.contextWindow ? { window: turn.contextWindow } : {}),
+          });
+        }
+        const desiredPreset =
+          input.runtimeMode === "full-access"
+            ? "danger-full-access"
+            : input.runtimeMode === "approval-required"
+              ? "workspace-write"
+              : undefined;
+        if (desiredPreset && opening.permissionPreset !== desiredPreset) {
+          await link
+            .call(
+              "permissionPresets/set",
+              { request: { sessionId, preset: desiredPreset } },
+              signal,
+            )
+            .catch((error: unknown) => {
+              if (!isDirectError(error) || error.reason !== "request") throw error;
+            });
+        }
+        if (link.events && !turn.finished) {
+          const activeSessionId = sessionId;
+          const activeTurn = turn;
+          eventStream = await link
+            .events(signal, (frame, streamHandle) => {
+              if (frame.type === "cancel") {
+                const eventId = string(frame.eventId);
+                const approvalId = eventId ? "approval:" + eventId : undefined;
+                if (approvalId && pendingApprovals.delete(approvalId)) {
+                  emit({ kind: "settled", id: approvalId });
+                }
+                return;
+              }
+              if (frame.type !== "waterfall") return;
+              const eventId = string(frame.eventId);
+              if (!eventId) return;
+              if (
+                frame.event === "approval/request" &&
+                string(frame.agentId) === activeSessionId &&
+                !activeTurn.finished
+              ) {
+                const req = fields(frame.request);
+                const approvalId = "approval:" + eventId;
+                const title = string(req.toolName) ?? "Tool";
+                const description =
+                  [string(req.reason), string(req.subject), string(req.command)]
+                    .filter(Boolean)
+                    .join("\n") || title;
+                pendingApprovals.set(approvalId, { eventId, stream: streamHandle });
+                emit({
+                  kind: "approval",
+                  id: approvalId,
+                  title,
+                  description,
+                  options: [
+                    { id: "allow", action: "accept", label: "Allow once" },
+                    { id: "deny", action: "decline", label: "Decline" },
+                  ],
+                });
+                return;
+              }
+              void streamHandle.answer(eventId, { kind: "next" }, signal).catch(() => undefined);
+            })
+            .catch(() => undefined);
+        }
+        if (prepared.mode && opening.preset && prepared.mode !== opening.preset)
           emit({
             kind: "notice",
             text: "DSH retained the session’s original agent preset (" + opening.preset + ").",
           });
+        const steerIntoActive = opening.openTurn && opening.lastTurn !== undefined;
+        if (steerIntoActive) {
+          turn.running = opening.lastTurn;
+        }
         const request = {
           sessionId,
           requestId: turn.id,
-          mode: "queue",
+          mode: steerIntoActive ? "steer" : "queue",
           content: await content(link, sessionId, message, signal),
           clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
@@ -261,9 +374,65 @@ export function dshClient(options: DshOptions, link: Connection): DirectClient {
           uncertain = false;
         }
       } finally {
+        for (const approval of pendingApprovals.values()) {
+          void approval.stream
+            .answer(
+              approval.eventId,
+              { kind: "result", value: "cancelled" },
+              AbortSignal.timeout(2000),
+            )
+            .catch(() => undefined);
+        }
+        pendingApprovals.clear();
+        eventStream?.close();
         feed?.close();
+        if (sessionId && turn) {
+          lastSession = {
+            id: sessionId,
+            cursor: turn.cursor,
+            goalActive: turn.goalActive,
+            ...(turn.contextWindow ? { contextWindow: turn.contextWindow } : {}),
+          };
+        }
         current = undefined;
         busy = false;
+      }
+    },
+    async next(signal) {
+      if (!lastSession || !lastSession.goalActive || busy) return [];
+      const session = lastSession;
+      const events: DirectEvent[] = [];
+      const turn = new DshTurn(session.id, (event) => events.push(event), {
+        autonomous: true,
+        goalActive: true,
+        ...(session.contextWindow ? { contextWindow: session.contextWindow } : {}),
+      });
+      turn.cursor = session.cursor;
+      let feed: Follow | undefined;
+      try {
+        const opening = await follow(link, turn, signal, false);
+        feed = opening.feed;
+        turn.goalActive = opening.goalActive;
+        turn.contextWindow = opening.contextWindow ?? session.contextWindow;
+        for (let attempt = 0; !turn.finished; attempt++) {
+          await Promise.race([turn.ended.promise, feed.ended]);
+          if (turn.finished) break;
+          if (signal.aborted) return [];
+          if (attempt >= 5) return [];
+          feed.close();
+          feed = await reconnect(link, turn, signal);
+        }
+        return turn.finished ? events : [];
+      } catch {
+        return [];
+      } finally {
+        feed?.close();
+        lastSession = {
+          id: session.id,
+          cursor: Math.max(session.cursor, turn.cursor),
+          goalActive: turn.goalActive,
+          ...(turn.contextWindow ? { contextWindow: turn.contextWindow } : {}),
+        };
       }
     },
     async steer(message, signal) {
@@ -289,7 +458,7 @@ export function dshClient(options: DshOptions, link: Connection): DirectClient {
       const turn = current;
       if (!turn || turn.finished) return;
       const sessionId = turn.session;
-      if (turn.active === undefined || turn.joined) {
+      if (turn.active === undefined) {
         if (!turn.queued) throw new DirectError({ reason: "unconfirmed" });
         try {
           await link.call(
@@ -303,12 +472,34 @@ export function dshClient(options: DshOptions, link: Connection): DirectClient {
           if (!isDirectError(error) || error.reason !== "missing" || turn.active === undefined)
             throw error;
         }
+      } else if (turn.joined && turn.queued) {
+        await link
+          .call(
+            "session/updateQueue",
+            { request: { sessionId, itemId: turn.queued, action: { kind: "remove" } } },
+            signal,
+          )
+          .catch((error: unknown) => {
+            if (!isDirectError(error) || error.reason !== "missing") throw error;
+          });
       }
       if (turn.finished) return;
       await link.call("session/cancel", { request: { sessionId } }, signal);
       turn.stopped = true;
     },
-    async answer(id, _decision, values, signal) {
+    async answer(id, decision, values, signal) {
+      const approval = pendingApprovals.get(id);
+      if (approval) {
+        pendingApprovals.delete(id);
+        const outcome =
+          decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways"
+            ? "allowed-once"
+            : decision === "cancel"
+              ? "cancelled"
+              : "rejected";
+        await approval.stream.answer(approval.eventId, { kind: "result", value: outcome }, signal);
+        return;
+      }
       const turn = current;
       const questions = turn?.questions.get(id);
       if (!turn || !questions || !values) throw new DirectError({ reason: "missing" });
