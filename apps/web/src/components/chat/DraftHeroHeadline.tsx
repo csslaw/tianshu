@@ -204,20 +204,17 @@ export function DraftHeroHeadline({
     setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId);
     seedDraftModelSelection(draftId, projectRef);
   };
-  const startScratch = async (): Promise<boolean> => {
-    if (scratchTargetEnvironmentId === null || isScratchDraft) {
-      return false;
-    }
+  const startScratch = async () => {
+    if (scratchTargetEnvironmentId === null) return;
     const request = Symbol("scratch");
     pendingScratchRef.current = request;
     const requestedTarget = draftTargetKey();
     const project = await openScratchProject(scratchTargetEnvironmentId);
     if (!project || pendingScratchRef.current !== request || draftTargetKey() !== requestedTarget) {
-      return false;
+      return;
     }
     pendingScratchRef.current = null;
     selectProject(project, deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings));
-    return true;
   };
 
   const projectSelector = shouldShowProjectMenu ? (
@@ -260,17 +257,10 @@ export function DraftHeroHeadline({
             />
           }
         >
-          <DraftProjectName
-            value={
-              isScratchDraft ? gt("No project") : (activeProjectTitle ?? gt("Choose a project"))
-            }
-            singleLine
-          />
+          <DraftProjectName value={activeProjectTitle ?? gt("Choose a project")} singleLine />
           {alma ? <ChevronDownIcon aria-hidden className="ml-1 size-3 shrink-0" /> : null}
         </TooltipTrigger>
-        {activeProjectTitle && !isScratchDraft ? (
-          <TooltipPopup side="top">{activeProjectTitle}</TooltipPopup>
-        ) : null}
+        {activeProjectTitle ? <TooltipPopup side="top">{activeProjectTitle}</TooltipPopup> : null}
       </Tooltip>
       <ComboboxPopup align="center" className="w-72 overflow-hidden">
         <ComboboxSearchInput
@@ -340,21 +330,16 @@ export function DraftHeroHeadline({
   );
 
   const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
+  // Once the draft has a project, the folder chip under the composer covers every switch.
   const orStartWithoutProject =
-    scratchWorkspaceRoot !== null && !isScratchDraft && (hasResolvedProject || canChooseProject) ? (
+    scratchWorkspaceRoot !== null && !hasResolvedProject && canChooseProject && !hasContinuation ? (
       <Tooltip>
         <TooltipTrigger
           render={
             <InlineButton
               tone="muted"
               className="pointer-events-auto"
-              onClick={() =>
-                void startScratch().then((started) => {
-                  if (started) {
-                    document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
-                  }
-                })
-              }
+              onClick={() => void startScratch()}
             />
           }
         >
@@ -376,9 +361,6 @@ export function DraftHeroHeadline({
     );
   }
 
-  const showAlmaProject = alma && hasResolvedProject && !isScratchDraft;
-  const scratchAction = isScratchDraft ? projectSelector : orStartWithoutProject;
-  const showScratchAction = !hasContinuation && scratchWorkspaceRoot !== null;
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center" data-new-chat-heading>
       {alma ? (
@@ -416,15 +398,8 @@ export function DraftHeroHeadline({
           ) : null}
         </>
       )}
-      {!hasResolvedProject && !isScratchDraft ? (
-        <div className="mt-2">{projectSelector}</div>
-      ) : null}
-      {showAlmaProject || showScratchAction ? (
-        <div className="mt-2 flex min-h-6 w-full flex-wrap items-center justify-center gap-x-3 text-sm">
-          {showAlmaProject ? <span className="max-w-52 truncate">{projectSelector}</span> : null}
-          {showScratchAction ? scratchAction : null}
-        </div>
-      ) : null}
+      {!hasResolvedProject ? <div className="mt-2">{projectSelector}</div> : null}
+      {orStartWithoutProject ? <div className="mt-2 text-sm">{orStartWithoutProject}</div> : null}
     </div>
   );
 }

@@ -12645,6 +12645,7 @@
   "b2ac3183408cf717": "Moyen",
   "31e4cd294be7530f": "Élevé",
   "3333673bd86d6732": "Très élevé",
-  "c0ff4d15e01a7f48": "Besoin de Claude distant / DSH / ZCode / MiniMax ? Passer à Accès SDK",
+  "d10794e003607fe4": "Écrire à {agent}, ou taper / pour les commandes…",
+  "cd03eb1b84271c02": "Agent",
   "e6901ab4dc3ca09a": "Compétence"
 }

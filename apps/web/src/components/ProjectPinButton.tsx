@@ -40,7 +40,8 @@ export function ProjectPinButton(props: {
     <span
       className={cn(
         "group/pin ml-auto flex",
-        !props.pinned && "opacity-0 in-data-highlighted:opacity-100 pointer-coarse:opacity-100",
+        !props.pinned &&
+          "opacity-0 in-data-highlighted:opacity-100 group-focus-within/project-row:opacity-100 group-hover/project-row:opacity-100 pointer-coarse:opacity-100",
       )}
     >
       <Button

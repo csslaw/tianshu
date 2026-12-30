@@ -1,68 +1,77 @@
 import { useGT } from "gt-react";
-import { BlocksIcon, TerminalIcon } from "lucide-react";
+import { BlocksIcon, TerminalIcon, type LucideIcon } from "lucide-react";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
+
+type NativeChannel = "herdr" | "sdk";
 
 export function NativeChannelBar({
   mode,
   onSelect,
   disabled,
 }: {
-  mode: "herdr" | "sdk";
-  onSelect: (mode: "herdr" | "sdk") => void;
+  mode: NativeChannel;
+  onSelect: (mode: NativeChannel) => void;
   disabled?: boolean;
 }) {
   const gt = useGT();
-  const isHerdr = mode === "herdr";
+  const tab = (
+    channel: NativeChannel,
+    testId: string,
+    Icon: LucideIcon,
+    label: string,
+    hint: string,
+  ) => (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === channel}
+            data-testid={testId}
+            disabled={disabled}
+            onClick={() => onSelect(channel)}
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+              mode === channel
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          />
+        }
+      >
+        <Icon className="size-3.5 shrink-0" />
+        {label}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{hint}</TooltipPopup>
+    </Tooltip>
+  );
   return (
     <div
       data-testid="native-channel-bar"
-      className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5"
+      className="flex items-center border-b border-border/60 px-3 py-1.5"
     >
       <div
         role="tablist"
         aria-label={gt("Connection channel")}
         className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/60 p-0.5"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={isHerdr}
-          data-testid={isHerdr ? "native-mode-herdr" : "native-choose"}
-          disabled={disabled}
-          onClick={() => onSelect("herdr")}
-          className={cn(
-            "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50",
-            isHerdr
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <TerminalIcon className="size-3.5 shrink-0" />
-          {gt("Native chat (Herdr)")}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={!isHerdr}
-          data-testid={isHerdr ? "native-more" : "native-mode-sdk"}
-          disabled={disabled}
-          onClick={() => onSelect("sdk")}
-          className={cn(
-            "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50",
-            !isHerdr
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <BlocksIcon className="size-3.5 shrink-0" />
-          {gt("SDK access")}
-        </button>
+        {tab(
+          "herdr",
+          mode === "herdr" ? "native-mode-herdr" : "native-choose",
+          TerminalIcon,
+          gt("Native chat (Herdr)"),
+          gt("Local CLI via Herdr · uses your own account & quota"),
+        )}
+        {tab(
+          "sdk",
+          mode === "herdr" ? "native-more" : "native-mode-sdk",
+          BlocksIcon,
+          gt("SDK access"),
+          gt("Workbench SDK & direct · remote accounts, worktrees & multi-model"),
+        )}
       </div>
-      <span className="min-w-0 truncate text-2xs text-muted-foreground">
-        {isHerdr
-          ? gt("Local CLI via Herdr · uses your own account & quota")
-          : gt("Workbench SDK & direct · remote accounts, worktrees & multi-model")}
-      </span>
     </div>
   );
 }

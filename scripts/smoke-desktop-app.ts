@@ -161,8 +161,10 @@ try {
         step = "opening a native draft from the chat sidebar without running a real model";
         await page.getByTestId("native-new-chat").click({ timeout: STEP_TIMEOUT_MS });
         const compose = page.getByTestId("native-draft");
-        await compose.getByTestId("native-choose-codex").click({ timeout: STEP_TIMEOUT_MS });
-        await compose.getByTestId("native-choose-claude").click({ timeout: STEP_TIMEOUT_MS });
+        await compose.getByTestId("native-model-picker").click({ timeout: STEP_TIMEOUT_MS });
+        await page.getByTestId("native-choose-codex").click({ timeout: STEP_TIMEOUT_MS });
+        await page.getByTestId("native-choose-claude").click({ timeout: STEP_TIMEOUT_MS });
+        await page.keyboard.press("Escape");
         const unsent = "Keep this draft when switching composers";
         await compose.getByTestId("native-text").fill(unsent);
         await compose.getByTestId("native-more").click({ timeout: STEP_TIMEOUT_MS });

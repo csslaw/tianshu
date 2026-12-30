@@ -1,46 +1,27 @@
-import {
-  resolveProjectProviderInstanceEnabled,
-  type HerdrAgent,
-  type HerdrAgentModel,
-  type HerdrEffort,
-  type HerdrPermissionMode,
-  type HerdrSnapshot,
+import type {
+  HerdrAgent,
+  HerdrAgentModel,
+  HerdrEffort,
+  HerdrPermissionMode,
 } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import {
-  ChevronDownIcon,
-  CpuIcon,
-  GaugeIcon,
-  ShieldAlertIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
+import { ChevronDownIcon, GaugeIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
   composerDraftHasUserContent,
   useComposerDraftStore,
   type DraftId,
 } from "../composerDraftStore";
-import { useEnvironmentSettings } from "../hooks/useSettings";
-import { providersIgnoringCheckedAtAtom } from "../state/server";
 import { prepareAttachmentFile } from "../components/chat/uploadAttachmentFile";
 import { Button } from "../components/ui/button";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuTrigger,
-} from "../components/ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { useHerdr } from "./HerdrProvider";
 import { useChatProject } from "./NativeChatList";
-import { HerdrAgentIcon, agentName, isHerdrAgent } from "./herdrAgentMeta";
+import { agentName, isHerdrAgent } from "./herdrAgentMeta";
 import { useIssueText } from "./HerdrPage";
 import { NativeMessageBox } from "./NativeMessageBox";
+import { NativeAgentPicker, type LaunchAgent } from "./NativeAgentPicker";
 import { NativeChannelBar } from "./NativeChannelBar";
-
-type LaunchAgent = NonNullable<HerdrSnapshot["launch"]>["agents"][number];
 
 function effortLabel(level: HerdrEffort, gt: ReturnType<typeof useGT>) {
   switch (level) {
@@ -110,12 +91,16 @@ function NativeDraftActive({
     return isHerdrAgent(last) ? last : null;
   });
   const [text, setText] = useState(() => state.drafts.get(id) ?? "");
-  const [modelSearch, setModelSearch] = useState("");
-  const [, bump] = useState(0);
+  // The shared draft map is mutable, so choices made here also live in state to re-render.
+  const [choices, setChoices] = useState<ReadonlyMap<string, string | undefined>>(new Map());
+  const readChoice = (key: string) => (choices.has(key) ? choices.get(key) : state.drafts.get(key));
+  const saveChoice = (key: string, value: string | undefined) => {
+    if (value === undefined) state.drafts.delete(key);
+    else state.drafts.set(key, value);
+    setChoices((current) => new Map(current).set(key, value));
+  };
   const issue = useIssueText(state.issue ?? state.actionIssue ?? null);
   const launch = state.snapshot?.launch;
-  const providers = useAtomValue(providersIgnoringCheckedAtAtom(draft.environmentId));
-  const settings = useEnvironmentSettings(draft.environmentId);
 
   const switchToSdk = () => {
     const store = useComposerDraftStore.getState();
@@ -193,13 +178,12 @@ function NativeDraftActive({
 
   const selected: LaunchAgent =
     (agent && launch.agents.find((a) => a.agent === agent)) || launch.agents[0]!;
-  const herdrAgents = new Set<HerdrAgent>(launch.agents.map((a) => a.agent));
 
   const modelKey = `model/${selected.agent}`;
   const effortKey = `effort/${selected.agent}`;
   const permKey = `perm/${selected.agent}`;
 
-  const savedModel = state.drafts.get(modelKey);
+  const savedModel = readChoice(modelKey);
   const chosenModel = savedModel && savedModel !== "__default__" ? savedModel : undefined;
   const availableModels: readonly HerdrAgentModel[] = selected.models ?? [];
   const activeModelObj = chosenModel
@@ -207,42 +191,20 @@ function NativeDraftActive({
     : selected.defaultModel
       ? availableModels.find((m) => m.id === selected.defaultModel)
       : undefined;
-  const displayModelLabel =
-    activeModelObj?.label ??
-    chosenModel ??
-    selected.defaultModel ??
-    selected.model ??
-    gt("Default");
+  const modelLabel =
+    activeModelObj?.label ?? chosenModel ?? selected.defaultModel ?? selected.model ?? undefined;
 
   const allowedEfforts: readonly HerdrEffort[] =
     activeModelObj?.efforts !== undefined ? activeModelObj.efforts : (selected.efforts ?? []);
-  const savedEffort = state.drafts.get(effortKey) as HerdrEffort | undefined;
-  const chosenEffort =
-    savedEffort && allowedEfforts.includes(savedEffort) ? savedEffort : undefined;
+  const savedEffort = readChoice(effortKey);
+  const chosenEffort = allowedEfforts.find((level) => level === savedEffort);
   const displayEffort =
     chosenEffort ?? activeModelObj?.defaultEffort ?? selected.defaultEffort ?? undefined;
 
   const permissionMode: HerdrPermissionMode =
-    selected.supportsPermissionMode !== false && state.drafts.get(permKey) === "bypass"
+    selected.supportsPermissionMode !== false && readChoice(permKey) === "bypass"
       ? "bypass"
       : "ask";
-
-  const filteredModels = availableModels.filter((m) => {
-    if (!modelSearch.trim()) return true;
-    const q = modelSearch.trim().toLowerCase();
-    return (
-      m.id.toLowerCase().includes(q) ||
-      (m.label?.toLowerCase().includes(q) ?? false) ||
-      (m.group?.toLowerCase().includes(q) ?? false)
-    );
-  });
-  const groupedModels = new Map<string, HerdrAgentModel[]>();
-  for (const m of filteredModels) {
-    const key = m.group ?? "";
-    const list = groupedModels.get(key) ?? [];
-    list.push(m);
-    groupedModels.set(key, list);
-  }
 
   const update = (value: string) => {
     setText(value);
@@ -267,14 +229,6 @@ function NativeDraftActive({
     if (started) update("");
   };
 
-  const hasNonHerdrProviders = (providers ?? []).some(
-    (p) =>
-      (["fastctx", "dsh", "zcode", "mcode"].includes(p.driver) ||
-        (p.driver === "agy" && !herdrAgents.has("agy"))) &&
-      p.enabled &&
-      resolveProjectProviderInstanceEnabled(settings, draft.projectId, p.instanceId),
-  );
-
   return (
     <div data-testid="native-draft">
       <NativeChannelBar
@@ -295,116 +249,28 @@ function NativeDraftActive({
         onChange={update}
         onSend={() => void submit()}
         action={gt("Send message to agent")}
-        placeholder={gt("Message {agent}…", { agent: agentName(selected.agent) })}
+        placeholder={
+          selected.commands?.length
+            ? gt("Message {agent}, or type / for commands…", { agent: agentName(selected.agent) })
+            : gt("Message {agent}…", { agent: agentName(selected.agent) })
+        }
         busy={!!state.pending}
         disabled={!text.trim() && !attached}
         {...(selected.commands ? { commands: selected.commands } : {})}
       >
-        {launch.agents.map((a) => (
-          <Button
-            key={a.agent}
-            type="button"
-            size="sm"
-            variant={selected.agent === a.agent ? "secondary" : "ghost-muted"}
-            data-testid={"native-choose-" + a.agent}
-            aria-pressed={selected.agent === a.agent}
-            disabled={!!state.pending}
-            onClick={() => {
-              state.drafts.set("mode/" + id, a.agent);
-              state.drafts.set("last-agent", a.agent);
-              setModelSearch("");
-              choose(a.agent);
-            }}
-            title={a.defaultModel ?? a.model ?? a.launcher}
-          >
-            <HerdrAgentIcon agent={a.agent} className="size-4 shrink-0" />
-            {agentName(a.agent)}
-          </Button>
-        ))}
-
-        {availableModels.length > 0 && (
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-testid="native-model-picker"
-                  disabled={!!state.pending}
-                  className="max-w-44"
-                />
-              }
-            >
-              <CpuIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{displayModelLabel}</span>
-              <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
-            </MenuTrigger>
-            <MenuPopup align="start" className="max-h-80 w-72 overflow-y-auto">
-              {availableModels.length > 8 && (
-                <div className="sticky top-0 z-10 bg-popover p-1.5">
-                  <input
-                    type="text"
-                    value={modelSearch}
-                    onChange={(event) => setModelSearch(event.target.value)}
-                    onKeyDown={(event) => event.stopPropagation()}
-                    placeholder={gt("Search models…")}
-                    className="h-7 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-ring"
-                  />
-                </div>
-              )}
-              <MenuItem
-                data-testid="native-model-default"
-                onClick={() => {
-                  state.drafts.set(modelKey, "__default__");
-                  setModelSearch("");
-                  bump((n) => n + 1);
-                }}
-              >
-                <span className="flex-1 truncate">{gt("Default")}</span>
-                {(selected.defaultModel ?? selected.model) && (
-                  <span className="max-w-36 truncate text-2xs text-muted-foreground">
-                    {selected.defaultModel ?? selected.model}
-                  </span>
-                )}
-              </MenuItem>
-              {[...groupedModels.entries()].map(([group, items]) =>
-                group ? (
-                  <MenuGroup key={group}>
-                    <MenuGroupLabel>{group}</MenuGroupLabel>
-                    {items.map((m) => (
-                      <MenuItem
-                        key={m.id}
-                        data-testid={"native-model-" + m.id}
-                        onClick={() => {
-                          state.drafts.set(modelKey, m.id);
-                          setModelSearch("");
-                          bump((n) => n + 1);
-                        }}
-                      >
-                        <span className="truncate">{m.label ?? m.id}</span>
-                      </MenuItem>
-                    ))}
-                  </MenuGroup>
-                ) : (
-                  items.map((m) => (
-                    <MenuItem
-                      key={m.id}
-                      data-testid={"native-model-" + m.id}
-                      onClick={() => {
-                        state.drafts.set(modelKey, m.id);
-                        setModelSearch("");
-                        bump((n) => n + 1);
-                      }}
-                    >
-                      <span className="truncate">{m.label ?? m.id}</span>
-                    </MenuItem>
-                  ))
-                ),
-              )}
-            </MenuPopup>
-          </Menu>
-        )}
+        <NativeAgentPicker
+          agents={launch.agents}
+          selected={selected}
+          model={chosenModel}
+          modelLabel={modelLabel}
+          disabled={!!state.pending}
+          onAgentChange={(next) => {
+            state.drafts.set("mode/" + id, next);
+            state.drafts.set("last-agent", next);
+            choose(next);
+          }}
+          onModelChange={(next) => saveChoice(modelKey, next)}
+        />
 
         {allowedEfforts.length > 0 && (
           <Menu>
@@ -413,23 +279,20 @@ function NativeDraftActive({
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
+                  variant="ghost-muted"
                   data-testid="native-effort-picker"
                   disabled={!!state.pending}
                 />
               }
             >
-              <GaugeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <GaugeIcon className="size-3.5 shrink-0" />
               <span>{displayEffort ? effortLabel(displayEffort, gt) : gt("Default")}</span>
-              <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+              <ChevronDownIcon className="size-3 shrink-0" />
             </MenuTrigger>
             <MenuPopup align="start">
               <MenuItem
                 data-testid="native-effort-default"
-                onClick={() => {
-                  state.drafts.delete(effortKey);
-                  bump((n) => n + 1);
-                }}
+                onClick={() => saveChoice(effortKey, undefined)}
               >
                 {gt("Default")}
               </MenuItem>
@@ -437,10 +300,7 @@ function NativeDraftActive({
                 <MenuItem
                   key={level}
                   data-testid={"native-effort-" + level}
-                  onClick={() => {
-                    state.drafts.set(effortKey, level);
-                    bump((n) => n + 1);
-                  }}
+                  onClick={() => saveChoice(effortKey, level)}
                 >
                   {effortLabel(level, gt)}
                 </MenuItem>
@@ -470,24 +330,19 @@ function NativeDraftActive({
               <span>
                 {permissionMode === "bypass" ? gt("Auto-approve") : gt("Ask before edits")}
               </span>
+              <ChevronDownIcon className="size-3 shrink-0" />
             </MenuTrigger>
             <MenuPopup align="start">
               <MenuItem
                 data-testid="native-permission-ask"
-                onClick={() => {
-                  state.drafts.set(permKey, "ask");
-                  bump((n) => n + 1);
-                }}
+                onClick={() => saveChoice(permKey, "ask")}
               >
                 <ShieldCheckIcon className="size-3.5 shrink-0" />
                 {gt("Ask before edits")}
               </MenuItem>
               <MenuItem
                 data-testid="native-permission-bypass"
-                onClick={() => {
-                  state.drafts.set(permKey, "bypass");
-                  bump((n) => n + 1);
-                }}
+                onClick={() => saveChoice(permKey, "bypass")}
               >
                 <ShieldAlertIcon className="size-3.5 shrink-0 text-warning-foreground" />
                 {gt("Auto-approve")}
@@ -496,21 +351,6 @@ function NativeDraftActive({
           </Menu>
         )}
       </NativeMessageBox>
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-t border-border/60 px-4 py-1.5 text-2xs text-muted-foreground">
-        <span className="max-w-full truncate">
-          {selected.launcher} · {launch.workspace}
-          {selected.commands?.length ? " · /" : ""}
-        </span>
-        {hasNonHerdrProviders && (
-          <button
-            type="button"
-            className="cursor-pointer underline decoration-border underline-offset-2 hover:text-foreground"
-            onClick={switchToSdk}
-          >
-            {gt("Need remote Claude / DSH / ZCode / MiniMax? Switch to SDK access")}
-          </button>
-        )}
-      </div>
     </div>
   );
 }

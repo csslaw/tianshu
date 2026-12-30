@@ -36,7 +36,8 @@ export function draftFolderSections<T extends FolderProject>(input: {
   readonly threads: readonly Usage[];
   readonly query: string;
   readonly isScratch: (project: T) => boolean;
-}): { recent: T[]; all: T[]; temporary: T[]; matches: T[] } {
+  readonly isPinned: (project: T) => boolean;
+}): { pinned: T[]; recent: T[]; all: T[]; temporary: T[]; matches: T[] } {
   const lastUsed = new Map<string, number>();
   for (const thread of input.threads) {
     const at = Date.parse(String(thread.latestUserMessageAt ?? ""));
@@ -48,10 +49,14 @@ export function draftFolderSections<T extends FolderProject>(input: {
   const live = input.projects
     .filter((project) => project.archivedAt == null)
     .toSorted((a, b) => usedAt(b) - usedAt(a) || a.title.localeCompare(b.title, "zh-CN"));
+  const pinned = live.filter(input.isPinned);
   const temporary = live.filter(
-    (project) => isTemporaryFolderProject(project) && !input.isScratch(project),
+    (project) =>
+      isTemporaryFolderProject(project) && !input.isScratch(project) && !pinned.includes(project),
   );
-  const regular = live.filter((project) => !temporary.includes(project));
+  const regular = live.filter(
+    (project) => !temporary.includes(project) && !pinned.includes(project),
+  );
   const used = regular.filter((project) => usedAt(project) > 0).slice(0, RECENT_LIMIT);
   const recent = used.length ? used : regular.slice(0, RECENT_LIMIT);
   const shown = new Set(recent);
@@ -66,5 +71,5 @@ export function draftFolderSections<T extends FolderProject>(input: {
         )
         .slice(0, MATCH_LIMIT)
     : [];
-  return { recent, all, temporary, matches };
+  return { pinned, recent, all, temporary, matches };
 }

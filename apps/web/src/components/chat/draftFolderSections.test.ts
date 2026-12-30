@@ -48,22 +48,37 @@ describe("draftFolderSections", () => {
     used("dated", "2026-11-16T11:00:00Z"),
   ];
   const isScratch = (p: { id: string }) => p.id === "scratch";
+  const isPinned = () => false;
 
   it("lists recently used real folders first and tucks generated folders away", () => {
     using _locale = testUiLocale("zh-CN");
-    const sections = draftFolderSections({ projects, threads, query: "", isScratch });
+    const sections = draftFolderSections({ projects, threads, query: "", isScratch, isPinned });
+    expect(sections.pinned).toEqual([]);
     expect(sections.recent.map((p) => p.id)).toEqual(["scratch", "site"]);
     expect(sections.all.map((p) => p.id)).toEqual(["codex"]);
     expect(sections.temporary.map((p) => p.id)).toEqual(["dated", "claude"]);
   });
 
+  it("lists a pinned folder once, ahead of the section it would otherwise fall in", () => {
+    const sections = draftFolderSections({
+      projects,
+      threads,
+      query: "",
+      isScratch,
+      isPinned: (p) => ["site", "codex", "dated", "old"].includes(p.id),
+    });
+    expect(sections.pinned.map((p) => p.id)).toEqual(["dated", "site", "codex"]);
+    expect(sections.recent.map((p) => p.id)).toEqual(["scratch"]);
+    expect(sections.all).toEqual([]);
+    expect(sections.temporary.map((p) => p.id)).toEqual(["claude"]);
+  });
+
   it("searches names and paths, never archived folders", () => {
     using _locale = testUiLocale("zh-CN");
-    const sections = draftFolderSections({ projects, threads, query: "codex", isScratch });
+    const search = { projects, threads, isScratch, isPinned };
+    const sections = draftFolderSections({ ...search, query: "codex" });
     expect(sections.matches.map((p) => p.id)).toEqual(["dated", "codex"]);
-    expect(draftFolderSections({ projects, threads, query: "归档", isScratch }).matches).toEqual(
-      [],
-    );
+    expect(draftFolderSections({ ...search, query: "归档" }).matches).toEqual([]);
   });
 
   it("names the scratch root by its custom title, otherwise as a temporary chat", () => {

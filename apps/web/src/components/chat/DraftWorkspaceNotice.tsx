@@ -1,7 +1,9 @@
 import { useSidebarCategories } from "~/hooks/useSidebarCategories";
 import { useUiText } from "~/i18n/useUiText";
 
+import { useAtomValue } from "@effect/atom-react";
 import {
+  scopedProjectKey,
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
@@ -29,9 +31,14 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { useProjectPin } from "../../hooks/useProjectGroupUpdate";
+import { useScratchProject } from "../../hooks/useScratchProject";
 import { useClientSettings } from "../../hooks/useSettings";
+import { shortcutLabelForCommand } from "../../keybindings";
+import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import {
   carryDraftCategory,
   takeCarriedDraftCategory,
@@ -40,7 +47,9 @@ import {
 } from "../../threadCategories";
 import type { Project } from "../../types";
 import { draftFolderSections, folderDisplayName } from "./draftFolderSections";
+import { useSortedProjectGroups } from "../CommandPaletteLookups";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 
@@ -70,11 +79,16 @@ export function DraftWorkspaceNotice({
   const { environments } = useEnvironments();
   const { overrides, categories, groups } = useSidebarCategories();
   const openProjectDraft = useNewThreadHandler();
+  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
   const session = useComposerDraftStore((store) => store.getDraftSession(draftId));
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"folders" | "categories">("folders");
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<"all" | "temporary" | null>(null);
+  // Fixed when the list opens, so pinning a row does not move it from under the pointer.
+  const [pinnedOnOpen, setPinnedOnOpen] = useState<ReadonlySet<string>>(new Set());
 
   const scratchRootFor = (environmentId: string) =>
     environments.find((e) => e.environmentId === environmentId)?.serverConfig?.scratchWorkspaceRoot;
@@ -95,11 +109,36 @@ export function DraftWorkspaceNotice({
     if (carried && !overrides[threadKey]) setThreadCategory(threadKey, carried);
   }, [threadKey, session, overrides]);
 
+  const environmentLabelById = new Map(
+    environments.map((environment) => [environment.environmentId, environment.label] as const),
+  );
+  const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const showMachine = projectGroupsSpanEnvironments(projectGroups);
+  const groupByProject = new Map(
+    projectGroups.flatMap((group) =>
+      group.memberProjectRefs.map((ref) => [scopedProjectKey(ref), group] as const),
+    ),
+  );
+  const projectKey = (candidate: Project) =>
+    scopedProjectKey(scopeProjectRef(candidate.environmentId, candidate.id));
+  const groupOf = (candidate: Project) => groupByProject.get(projectKey(candidate));
+
+  // The temporary chat keeps a fixed row, so it stays reachable before its project exists.
+  const temporaryEnvironmentId = isScratch
+    ? project.environmentId
+    : scratchEnvironmentId(project.environmentId);
+  const temporaryProject = projects.find(
+    (candidate) =>
+      candidate.environmentId === temporaryEnvironmentId &&
+      candidate.archivedAt == null &&
+      isScratchProject(candidate, scratchRootFor(candidate.environmentId)),
+  );
   const sections = draftFolderSections({
-    projects,
+    projects: query ? projects : projects.filter((candidate) => candidate !== temporaryProject),
     threads,
     query,
     isScratch: (candidate) => isScratchProject(candidate, scratchRootFor(candidate.environmentId)),
+    isPinned: (candidate) => pinnedOnOpen.has(projectKey(candidate)),
   });
 
   const chooseCategory = (categoryId: string | null) => {
@@ -139,46 +178,107 @@ export function DraftWorkspaceNotice({
     }
   };
 
+  const chooseTemporary = async () => {
+    if (temporaryEnvironmentId === null) return;
+    setOpen(false);
+    const target = () => useComposerDraftStore.getState().getDraftSession(draftId)?.projectId;
+    const before = target();
+    const opened = await openScratchProject(temporaryEnvironmentId);
+    if (opened && target() === before) await chooseFolder(opened);
+  };
+
+  const row = (input: {
+    key: string;
+    selected: boolean;
+    icon: ReactNode;
+    title: string;
+    detail: string;
+    onChoose: () => void;
+    pinGroup?: ReturnType<typeof groupOf>;
+  }) => {
+    const { pinGroup } = input;
+    return (
+      <div
+        key={input.key}
+        className="group/project-row flex min-w-0 items-center rounded-lg pr-1 hover:bg-accent"
+      >
+        <button
+          type="button"
+          role="option"
+          aria-selected={input.selected}
+          data-draft-folder-row
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
+          onClick={input.onChoose}
+          onKeyDown={(event) => {
+            if (!pinGroup || !isProjectPinShortcut(event, keybindings)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            toggleProjectGroupPin(pinGroup);
+          }}
+        >
+          <span className="flex size-4 shrink-0 items-center justify-center text-primary">
+            {input.selected ? <CheckIcon className="size-3.5" /> : null}
+          </span>
+          <span className="flex size-[22px] shrink-0 items-center justify-center rounded-md bg-muted">
+            {input.icon}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm text-foreground">{input.title}</span>
+            <span className="block truncate text-2xs text-muted-foreground">{input.detail}</span>
+          </span>
+        </button>
+        {pinGroup ? (
+          <ProjectPinButton
+            name={pinGroup.displayName}
+            pinned={pinGroup.pinned}
+            shortcutLabel={shortcutLabelForCommand(keybindings, "thread.pin")}
+            onToggle={() => toggleProjectGroupPin(pinGroup)}
+          />
+        ) : null}
+      </div>
+    );
+  };
+
+  const folderIcon = <FolderIcon className="size-3.5 text-muted-foreground" strokeWidth={1.6} />;
+
   const folderRow = (candidate: Project) => {
-    const selected =
-      candidate.id === project.id && candidate.environmentId === project.environmentId;
     const scratch = isScratchProject(candidate, scratchRootFor(candidate.environmentId));
+    const group = scratch ? undefined : groupOf(candidate);
     const icon = candidate.projectIcon;
     const hasImage =
       candidate.faviconPath || (icon && icon.kind !== "emoji" && icon.kind !== "monogram");
-    return (
-      <button
-        key={`${candidate.environmentId}:${candidate.id}`}
-        type="button"
-        role="option"
-        aria-selected={selected}
-        data-draft-folder-row
-        className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
-        onClick={() => void chooseFolder(candidate)}
-      >
-        <span className="flex size-4 shrink-0 items-center justify-center text-primary">
-          {selected ? <CheckIcon className="size-3.5" /> : null}
-        </span>
-        <span className="flex size-[22px] shrink-0 items-center justify-center rounded-md bg-muted">
-          {hasImage ? (
-            <ProjectFavicon project={candidate} className="size-3.5" />
-          ) : (
-            <FolderIcon className="size-3.5 text-muted-foreground" strokeWidth={1.6} />
-          )}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm text-foreground">
-            {folderDisplayName(candidate, scratch)}
-          </span>
-          <span className="block truncate text-2xs text-muted-foreground">
-            {scratch
-              ? uiText("Temporary thread · Each task has its own folder")
-              : compactPath(candidate.workspaceRoot)}
-          </span>
-        </span>
-      </button>
-    );
+    const machine = showMachine ? environmentLabelById.get(candidate.environmentId) : undefined;
+    return row({
+      key: projectKey(candidate),
+      selected: candidate.id === project.id && candidate.environmentId === project.environmentId,
+      icon: hasImage ? <ProjectFavicon project={candidate} className="size-3.5" /> : folderIcon,
+      title: folderDisplayName(candidate, scratch),
+      detail: [
+        machine,
+        scratch
+          ? uiText("Temporary thread · Each task has its own folder")
+          : compactPath(candidate.workspaceRoot),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      onChoose: () => void chooseFolder(candidate),
+      ...(group && canPinProjectGroup(group) ? { pinGroup: group } : {}),
+    });
   };
+
+  const temporaryRow = () =>
+    temporaryProject
+      ? folderRow(temporaryProject)
+      : temporaryEnvironmentId === null
+        ? null
+        : row({
+            key: "temporary",
+            selected: false,
+            icon: folderIcon,
+            title: uiText("Temporary conversation"),
+            detail: uiText("Temporary thread · Each task has its own folder"),
+            onChoose: () => void chooseTemporary(),
+          });
 
   const disclosure = (key: "all" | "temporary", label: string, rows: readonly Project[]) =>
     rows.length ? (
@@ -198,7 +298,7 @@ export function DraftWorkspaceNotice({
           />
         </button>
         {expanded === key ? (
-          <div className="max-h-56 overflow-y-auto">{rows.map((row) => folderRow(row))}</div>
+          <div className="max-h-56 overflow-y-auto">{rows.map(folderRow)}</div>
         ) : null}
       </div>
     ) : null;
@@ -213,7 +313,11 @@ export function DraftWorkspaceNotice({
         onOpenChange={(next) => {
           if (next && !canChange()) return;
           setOpen(next);
-          if (!next) {
+          if (next) {
+            setPinnedOnOpen(
+              new Set(projects.filter((entry) => groupOf(entry)?.pinned).map(projectKey)),
+            );
+          } else {
             setView("folders");
             setQuery("");
             setExpanded(null);
@@ -325,7 +429,7 @@ export function DraftWorkspaceNotice({
               >
                 {query ? (
                   sections.matches.length ? (
-                    sections.matches.map((row) => folderRow(row))
+                    sections.matches.map(folderRow)
                   ) : (
                     <p className="px-3 py-3 text-xs text-muted-foreground">
                       {uiText("No matching folders")}
@@ -333,10 +437,21 @@ export function DraftWorkspaceNotice({
                   )
                 ) : (
                   <>
-                    <p className="px-3 pt-1.5 pb-0.5 text-2xs text-muted-foreground">
-                      {uiText("Recently used")}
-                    </p>
-                    {sections.recent.map((row) => folderRow(row))}
+                    {temporaryRow()}
+                    {sections.pinned.length ? (
+                      <>
+                        <p className="px-3 pt-1.5 pb-0.5 text-2xs text-muted-foreground">
+                          {uiText("Pinned")}
+                        </p>
+                        {sections.pinned.map(folderRow)}
+                      </>
+                    ) : null}
+                    {sections.recent.length ? (
+                      <p className="px-3 pt-1.5 pb-0.5 text-2xs text-muted-foreground">
+                        {uiText("Recently used")}
+                      </p>
+                    ) : null}
+                    {sections.recent.map(folderRow)}
                     {disclosure("all", uiText("All folders"), sections.all)}
                     {disclosure("temporary", uiText("Older temporary folders"), sections.temporary)}
                   </>

@@ -27,10 +27,17 @@ export function agentName(agent: HerdrAgent): string {
   return AGENT_NAMES[agent];
 }
 
+const LOGO_AGENTS = new Set<HerdrAgent>(["claude", "codex", "agy", "grok", "opencode", "pi"]);
+
+/** The remaining agents share one terminal glyph, so an icon alone does not identify them. */
+export function hasAgentLogo(agent: HerdrAgent): boolean {
+  return LOGO_AGENTS.has(agent);
+}
+
 export function HerdrAgentIcon({ agent, className }: { agent: HerdrAgent; className?: string }) {
   if (agent === "claude") return <ClaudeAI className={cn("size-4 shrink-0", className)} />;
   if (agent === "codex") return <OpenAI className={cn("size-4 shrink-0", className)} />;
-  if (agent === "agy" || agent === "grok" || agent === "opencode" || agent === "pi") {
+  if (hasAgentLogo(agent)) {
     return (
       <ProviderInstanceIcon
         driverKind={ProviderDriverKind.make(agent)}

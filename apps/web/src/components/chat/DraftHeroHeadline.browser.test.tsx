@@ -13,6 +13,7 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useUiStateStore } from "~/uiStateStore";
+import { useWorkbenchMode } from "~/workbenchMode";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -59,6 +60,9 @@ it("the new-thread project picker follows the manual sidebar project order", asy
     ],
   });
   using _order = { [Symbol.dispose]: () => useUiStateStore.setState({ projectOrder: [] }) };
+  // Only the classic heading names the project; Alma leaves the choice to the folder chip.
+  useWorkbenchMode.getState().setAlma(false);
+  using _layout = { [Symbol.dispose]: () => useWorkbenchMode.getState().setAlma(true) };
   const draftId = DraftId.make("draft-manual-order");
   useComposerDraftStore
     .getState()

@@ -12645,6 +12645,7 @@
   "b2ac3183408cf717": "Médio",
   "31e4cd294be7530f": "Alto",
   "3333673bd86d6732": "Muito alto",
-  "c0ff4d15e01a7f48": "Precisa de Claude remoto / DSH / ZCode / MiniMax? Mude para Acesso SDK",
+  "d10794e003607fe4": "Mensagem para {agent}, ou digite / para comandos…",
+  "cd03eb1b84271c02": "Agente",
   "e6901ab4dc3ca09a": "Habilidade"
 }
