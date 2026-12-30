@@ -15,7 +15,8 @@ import javax.net.ssl.*;
 final class Pipe implements Closeable {
     private final ServerSocket listener;
     private final SSLSocketFactory factory;
-    private final String cookie, nonce, host;
+    private final long pairingRevision;
+    private final String nonce, host;
     volatile String remote;
     private final Context app;
     private final Runnable failure;
@@ -34,7 +35,8 @@ final class Pipe implements Closeable {
         failure=onFailure;
         remote=chosen;
         new URL(remote);
-        cookie=Link.token(context);
+        pairingRevision=Link.revision();
+        Link.access(pairingRevision);
         factory=Link.factory(context);
         byte[] value=new byte[32];new SecureRandom().nextBytes(value);
         nonce=Base64.getUrlEncoder().withoutPadding().encodeToString(value);
@@ -112,7 +114,7 @@ final class Pipe implements Closeable {
             c.setConnectTimeout(Link.isDirect(app,site)?2600:5600);
             c.setReadTimeout(24000);
             c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("Cookie","__Host-pocket="+cookie);
+            c.setRequestProperty("Cookie","__Host-pocket="+Link.access(pairingRevision));
             c.setRequestProperty("Accept-Encoding","gzip, identity");
             try {
                 int status=c.getResponseCode();
@@ -205,7 +207,7 @@ final class Pipe implements Closeable {
             }
             req.append("Host: ").append(target.getAuthority()).append("\r\n");
             if(origin)req.append("Origin: ").append(site).append("\r\n");
-            req.append("Cookie: __Host-pocket=").append(cookie).append("\r\n");
+            req.append("Cookie: __Host-pocket=").append(Link.access(pairingRevision)).append("\r\n");
             req.append(ws?"Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n":"Connection: close\r\n\r\n");
             int port=target.getPort()<0?443:target.getPort();
             tcp=new Socket();sockets.add(tcp);

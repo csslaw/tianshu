@@ -64,8 +64,21 @@ public final class WatchService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
+    private boolean polling;
+    private final android.net.ConnectivityManager.NetworkCallback network=new android.net.ConnectivityManager.NetworkCallback(){
+        @Override public void onAvailable(android.net.Network n){
+            main.post(()->{
+                if(!watching)return;
+                Link.networkChanged();
+                failures=0;
+                if(!polling){main.removeCallbacks(tick);main.postDelayed(tick,500);}
+            });
+        }
+    };
+
     @Override public void onCreate() {
         super.onCreate();
+        try{getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(network);}catch(RuntimeException ignored){}
         manager = getSystemService(NotificationManager.class);
         NotificationChannel card = new NotificationChannel(CHANNEL,"任务监看",NotificationManager.IMPORTANCE_LOW);
         card.setShowBadge(false);
@@ -164,13 +177,15 @@ public final class WatchService extends Service {
     private void poll() {
         if (!allowed()) { finishWatch(); return; }
         try {
+            if(polling)return;
+            polling=true;
             worker.execute(() -> {
                 long started = System.currentTimeMillis();
                 try {
                     JSONObject data = Link.fetchStatus(this);
-                    main.post(() -> receive(data,started));
+                    main.post(() -> {polling=false;receive(data,started);});
                 } catch (Exception unavailable) {
-                    main.post(() -> receive(null,started));
+                    main.post(() -> {polling=false;receive(null,started);});
                 }
             });
         } catch (RejectedExecutionException stopped) {
@@ -339,6 +354,7 @@ public final class WatchService extends Service {
     }
 
     @Override public void onDestroy() {
+        try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(network);}catch(RuntimeException ignored){}
         live=false;
         watching = false;
         main.removeCallbacksAndMessages(null);

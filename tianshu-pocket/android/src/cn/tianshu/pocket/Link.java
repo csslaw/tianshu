@@ -43,7 +43,12 @@ import org.json.JSONObject;
 final class Link {
     private static final String PROVIDER = "AndroidKeyStore";
     private static final String KEY = "cn.tianshu.pocket.link.v1";
-    private static final String COOKIE = "__Host-pocket=";
+    private static String access;
+    static synchronized long revision(){ return generation; }
+    static synchronized String access(long revision) throws IOException {
+        if(revision!=generation || access==null)throw new IOException("请等待手机恢复连接");
+        return access;
+    }
     private static final long COOLDOWN = 45_000L;
     private static long probeAt, generation, networkVersion;
     private static String preferredDirect;
@@ -81,7 +86,7 @@ final class Link {
     static String relay(Context ctx) { return prefs(ctx).getString("relay",""); }
     static boolean isPaired(Context ctx) {
         SharedPreferences p = prefs(ctx);
-        return p.contains("sealed") && p.contains("iv") && p.contains("cert")
+        return p.getBoolean("trustedV4",false) && p.contains("sealed") && p.contains("iv") && p.contains("cert")
                 && !direct(ctx).isEmpty() && p.getLong("expires",0) > System.currentTimeMillis();
     }
 
@@ -175,7 +180,7 @@ final class Link {
     }
 
     static synchronized void forget(Context ctx) {
-        generation++;
+        generation++; access=null;
         probeAt = 0;
         preferredDirect=null;
         cachedFactory = null;
@@ -202,9 +207,11 @@ final class Link {
         } catch (Exception e) { throw new Exception("手机安全存储不可用，请解锁手机后再试。"); }
         ensureCurrent(revision);
         // A code is one-use. Never send it via relay, redirect or retry the POST.
-        JSONObject data = request(tls,d,null,new JSONObject().put("code",code).toString(),false);
+        JSONObject data = request(tls,d,null,new JSONObject().put("code",code).put("protocol",4).toString(),false);
         String token = data.optString("token","");
-        long expires = data.optLong("expires",0);
+        if(data.optInt("protocol")!=4)throw new Exception("请更新电脑端随行服务，解除旧配对后再扫码。");
+        // Server enforces sliding inactivity. This marker is authenticated with the sealed secret.
+        long expires = Long.MAX_VALUE;
         if (!token.matches("[A-Za-z0-9_-]{43}") || expires <= System.currentTimeMillis())
             throw new Exception("配对凭证无效或已过期，请核对手机时间并重新配对。");
         String sealed, iv;
@@ -215,12 +222,12 @@ final class Link {
         } catch (Exception e) { throw new Exception("手机无法加密配对信息，请重新配对。"); }
         synchronized (Link.class) {
             ensureCurrent(revision);
-            generation++;
+            generation++; access=null;
             probeAt = 0;
             preferredDirect=null;
             cachedFactory = tls;
             cachedCert = cert;
-            if (!prefs(ctx).edit().putString("direct",d).putString("relay",r).putLong("expires",expires)
+            if (!prefs(ctx).edit().putBoolean("trustedV4",true).putString("direct",d).putString("relay",r).putLong("expires",expires)
                     .remove("eventCursor").putString("cert",cert).putString("iv",iv).putString("sealed",sealed).commit()) {
                 forget(ctx);
                 throw new Exception("手机无法保存配对信息，请检查存储空间。");
@@ -284,6 +291,7 @@ final class Link {
         ExecutorCompletionService<Result> queue=new ExecutorCompletionService<>(probes);
         Future<Result> primary=queue.submit(()->new Result(request(tls,first,token,null,relayFirst),first));
         Future<Result> secondary=null;
+        boolean desktopUnavailable=false;
         try {
             Future<Result> done=queue.poll(other.isEmpty()?16_000:600,TimeUnit.MILLISECONDS);
             for (int attempts=0; attempts<(other.isEmpty()?1:2); attempts++) {
@@ -298,6 +306,10 @@ final class Link {
                     synchronized(Link.class) {
                         ensureCurrent(revision);
                         if(!isPaired(ctx))throw new Expired();
+                        String freshAccess=result.data.optString("access","");
+                        if(!freshAccess.matches("[A-Za-z0-9_-]{43}"))throw new IOException("电脑未签发访问凭证");
+                        result.data.remove("access");
+                        access=freshAccess;
                         if(networkVersion==version) {
                             if(result.origin.equals(d))probeAt=0;
                             else if(!relayFirst)probeAt=SystemClock.elapsedRealtime()+COOLDOWN;
@@ -314,6 +326,7 @@ final class Link {
                         synchronized(Link.class){if(revision==generation)forget(ctx);}
                         throw (Expired)cause;
                     }
+                    if(cause instanceof IOException && String.valueOf(cause.getMessage()).contains("电脑天枢"))desktopUnavailable=true;
                     if(!(cause instanceof IOException)) {
                         if(cause instanceof Exception)throw (Exception)cause;
                         break;
@@ -321,7 +334,8 @@ final class Link {
                     done=null;
                 }
             }
-            throw new IOException(other.isEmpty()?"直连暂不可用。请检查电脑网络和手机连接服务。":"直连和中转暂不可用。请检查电脑网络和手机连接服务。");
+            if(desktopUnavailable)throw new IOException("已连到随行服务，电脑天枢暂不可用");
+            throw new IOException(other.isEmpty()?"直连暂不可用。请检查电脑网络和手机连接服务。":"直连和中转均不可达，请检查电脑是否唤醒及中转状态。");
         } finally {
             primary.cancel(true);
             if(secondary!=null)secondary.cancel(true);
@@ -331,7 +345,7 @@ final class Link {
     // Only IO failures on the read-only status endpoint may trigger an alternate route.
     private static JSONObject request(SSLSocketFactory tls, String host, String token, String body, boolean viaRelay) throws Exception {
         boolean pairing = body != null;
-        HttpsURLConnection conn = (HttpsURLConnection)new URL(host + (pairing ? "/pocket/pair" : "/pocket/status")).openConnection(Proxy.NO_PROXY);
+        HttpsURLConnection conn = (HttpsURLConnection)new URL(host + (pairing ? "/pocket/pair" : "/pocket/resume")).openConnection(Proxy.NO_PROXY);
         try {
             // Keep Android's hostname verifier. Only the trust anchors change.
             conn.setSSLSocketFactory(tls);
@@ -350,16 +364,18 @@ final class Link {
                 try (OutputStream out = conn.getOutputStream()) { out.write(bytes); }
             } else {
                 conn.setRequestMethod("GET");
-                conn.setRequestProperty("Cookie",COOKIE + token);
+                conn.setRequestProperty("Authorization","Bearer " + token);
             }
             int status = conn.getResponseCode();
             if (!pairing && status == 401) throw new Expired();
+            if (pairing && status == 426) throw new Exception("请更新手机和电脑的随行版本后重新扫码。");
             if (pairing && status == 403) throw new Exception("请将手机和电脑连到同一局域网，再扫描电脑上的二维码。");
             if (pairing && (status == 400 || status == 401 || status == 410))
                 throw new Exception("二维码不正确或已过期，请扫描电脑上新生成的二维码。");
             if (status == 429) throw new Exception("请求过于频繁，请稍后再试。");
             if (status == 403) throw new Exception("电脑拒绝访问，请检查授权。");
             if (status >= 300 && status < 400) throw new Exception("已阻止地址跳转，请确认二维码来自自己的电脑。");
+            if (status == 503) throw new IOException("电脑天枢暂不可用，请确认桌面端已启动");
             if (status == 408 || status >= 500) throw new IOException("服务暂不可用");
             if (status < 200 || status >= 300) throw new Exception("连接请求未通过，请检查服务状态（"+status+"）。");
             String type = conn.getContentType();
@@ -382,6 +398,7 @@ final class Link {
         } catch (SSLException invalidCertificate) {
             throw new IOException("证书或安全连接验证失败，请核对地址和手机时间");
         } catch (IOException unavailable) {
+            if(!pairing && String.valueOf(unavailable.getMessage()).startsWith("电脑天枢"))throw unavailable;
             throw new IOException(pairing ? "配对未确认，请检查电脑服务，必要时重新扫码。" : "暂不可用");
         } finally {
             conn.disconnect();

@@ -32,3 +32,6 @@ store-pass
 tunnel.sh
 .DS_Store
 lib/*.jar
+
+trusted-*.json*
+tunnel040.sh

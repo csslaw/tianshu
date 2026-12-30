@@ -94,7 +94,7 @@ function interact() {
       }
       return;
     }
-    $("timer").textContent = current.paired ? "本次授权至" : "二维码有效期";
+    $("timer").textContent = current.paired ? "未连接失效日" : "二维码有效期";
     $("count").textContent = current.paired
       ? new Date(until).toLocaleString("zh-CN", {
           month: "numeric",
@@ -116,7 +116,7 @@ function interact() {
     const { paired, busy: waiting } = state;
     $("title").textContent = paired ? "手机已配对" : waiting ? "正在验证手机" : "用手机扫码连接";
     $("subtitle").textContent = paired
-      ? "在手机上打开天枢随行，即可查看任务、发起协作。"
+      ? "连续 90 天未连接才失效。后台监看也会续期。"
       : "让手机与电脑连接同一局域网，在天枢随行里选择扫码配对。";
     $("status").textContent = paired ? "已配对" : waiting ? "验证中" : "等待扫码";
     $("status").className = paired ? "ok" : "";
@@ -265,7 +265,8 @@ function interact() {
   };
   $("reset").onclick = () => call("reset");
   $("stop").onclick = () => {
-    if (confirm("确定停止天枢随行？手机会断开连接，电脑上的天枢任务会继续运行。")) call("stop");
+    if (confirm("停止服务会保留配对。若要取消信任，请选择「解除手机授权」。确定停止？"))
+      call("stop");
   };
   setInterval(count, 300);
   call();
@@ -279,7 +280,7 @@ function page(nonce) {
     '<main><header><div class="brand"><span class="logo">✦</span>天枢随行</div><span id="status">正在连接</span></header>' +
     '<nav><button id="pair" aria-pressed="true">连接手机</button><button id="download" aria-pressed="false">下载安卓客户端</button></nav>' +
     '<section id="getApp" hidden><div class="code"><img id="apk" alt="安卓安装包下载码" hidden><div id="apkHint">请刷新下载码</div></div>' +
-    '<aside><h1>安装天枢随行</h1><p>安卓 0.3.0 · 使用手机相机或浏览器扫码下载。升级时请直接覆盖安装。</p><div class="time"><span>下载码有效期</span><strong id="apkTime"></strong></div>' +
+    '<aside><h1>安装天枢随行</h1><p>安卓 0.5.0 · 使用手机相机或浏览器扫码下载。升级时请直接覆盖安装。</p><div class="time"><span>下载码有效期</span><strong id="apkTime"></strong></div>' +
     '<button id="installed">已安装，去配对</button><button id="refreshApk">刷新下载码</button><p class="fine">请在同一可信局域网下载。此码只提供安装包，不包含配对凭据。切回配对页时停止下载服务，请先等下载完成。</p>' +
     '<p class="fine">安装包校验值</p><code id="digest"></code></aside></section>' +
     '<section id="pairPhone"><div class="code"><img id="qr" alt="请用天枢随行扫码" hidden><div id="hint"><b id="symbol">…</b><span id="reason">正在准备二维码</span></div></div>' +

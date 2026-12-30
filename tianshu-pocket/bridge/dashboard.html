@@ -1164,7 +1164,7 @@
           offline || authLost ? "var(--fault)" : lastSuccess ? "var(--yes)" : "var(--muted)";
       }
       async function poll() {
-        if (working || document.hidden || authLost) return;
+        if (working || document.hidden) return;
         working = true;
         const control = new AbortController(),
           timer = setTimeout(() => control.abort(), 9500);
@@ -1184,7 +1184,7 @@
             $("sheetBody").textContent = "";
             project = "";
             $("query").value = "";
-            note = "连接已失效。";
+            note = "正在尝试恢复授权。";
             return;
           }
           if (!res.ok) throw Error();
@@ -1237,6 +1237,7 @@
               labels[updates[0].phase] +
               "　›"
             : "";
+          authLost = false;
           offline = false;
           lastSuccess = new Date();
           note = safeId(data.environmentId) ? "" : "没有收到主机标识，请在完整版中选择对话。";

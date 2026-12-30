@@ -604,7 +604,9 @@ public final class MainActivity extends Activity {
         Pipe checking=pipe;
         worker.execute(()->{
             String result=null;
-            try{result=Link.connect(getApplicationContext());}catch(Exception ignored){}
+            String issue=null;
+            try{result=Link.connect(getApplicationContext());}catch(Exception problem){issue=problem.getMessage();}
+            final String reason=issue!=null && (issue.startsWith("直连")||issue.startsWith("已连到随行"))?issue:"连接中断，正在重试";
             final String chosen=result;
             runOnUiThread(()->{
                 choosing=false;
@@ -612,7 +614,7 @@ public final class MainActivity extends Activity {
                 if(!Link.isPaired(this)){lostSession();return;}
                 if(probeAgain){probeAgain=false;probe(web,true);return;}
                 if(chosen==null){
-                    warn("连接中断，正在重试。点此立即检查线路");
+                    warn(reason+" · 点此重试");
                     missed=Math.min(missed+1,3);
                     if(resumed)root.postDelayed(repeatProbe,2000L<<missed);
                     return;
