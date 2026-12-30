@@ -24,6 +24,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import * as TianshuMacUpdater from "./TianshuMacUpdater.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
@@ -1535,9 +1536,7 @@ describe("DesktopUpdates feed ownership", () => {
 
   it.effect("keeps updates on for this fork's own feed", () =>
     Effect.gen(function* () {
-      const result = yield* configured(
-        "provider: github\nowner: tianshu\nrepo: tianshu\n",
-      );
+      const result = yield* configured("provider: github\nowner: tianshu\nrepo: tianshu\n");
       assert.equal(result.state.status, "idle");
       assert.isTrue(result.canInstallUpdates);
     }),
@@ -1556,9 +1555,246 @@ describe("updateFeedPointsUpstream", () => {
       }),
     );
     assert.isTrue(upstream({ provider: "generic", url: "https://updates.t3.codes/latest" }));
-    assert.isFalse(
-      upstream({ provider: "github", owner: "tianshu", repo: "tianshu" }),
-    );
+    assert.isFalse(upstream({ provider: "github", owner: "tianshu", repo: "tianshu" }));
     assert.isFalse(upstream({ provider: "generic", url: "https://mirror.example.com/t3" }));
+  });
+});
+
+describe("DesktopUpdates tianshu-direct mode", () => {
+  const COMMIT_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const COMMIT_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const VALID_SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  const FEED_URL =
+    "https://github.com/doctorllll/tianshu/releases/latest/download/latest-mac-arm64.json";
+
+  const makeManifest = (
+    overrides: Partial<TianshuMacUpdater.TianshuReleaseManifest> = {},
+  ): TianshuMacUpdater.TianshuReleaseManifest => ({
+    schemaVersion: 1,
+    app: "tianshu",
+    platform: "darwin",
+    arch: "arm64",
+    version: "0.1.11",
+    commit: COMMIT_B,
+    buildSeq: 42,
+    publishedAt: "2026-12-30T10:00:00.000Z",
+    zipFileName: "Tianshu-0.1.11-arm64.zip",
+    zipUrl:
+      "https://github.com/doctorllll/tianshu/releases/download/build-42/Tianshu-0.1.11-arm64.zip",
+    sha256: VALID_SHA,
+    size: 4096,
+    bundleId: TianshuMacUpdater.TIANSHU_BUNDLE_ID,
+    releaseNotes: ["feat(herdr): native session restore"],
+    releaseUrl: "https://github.com/doctorllll/tianshu/releases/tag/build-42",
+    ...overrides,
+  });
+
+  const makeStaged = (manifest: TianshuMacUpdater.TianshuReleaseManifest) => ({
+    manifest,
+    displayVersion: TianshuMacUpdater.formatTianshuBuildVersion(manifest),
+    zipPath: "/tmp/update.zip",
+    stagingDir: "/tmp/staging",
+  });
+
+  const makePrepared = (manifest: TianshuMacUpdater.TianshuReleaseManifest) => ({
+    manifest,
+    displayVersion: TianshuMacUpdater.formatTianshuBuildVersion(manifest),
+    targetAppPath: "/Applications/Tianshu.app",
+    stagedAppPath: "/Applications/.Tianshu.app.new-123",
+    backupAppPath: "/Applications/.Tianshu.app.prev",
+    scriptPath: "/tmp/apply-update.sh",
+    logFilePath: "/tmp/apply-update.log",
+  });
+
+  it.effect(
+    "keeps auto-update disabled for legacy tianshu-build.json without updateFeedUrl",
+    () => {
+      const harness = makeHarness({
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        tianshuMacUpdater: {
+          readBuildMarker: () => Effect.succeedSome({ app: "tianshu", version: "0.1.11" }),
+        },
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
+
+          const state = yield* updates.getState;
+          assert.equal(state.status, "disabled");
+          assert.isFalse(state.enabled);
+          assert.isFalse(yield* Ref.get(desktopState.canInstallUpdates));
+          assert.equal(state.currentVersion, "0.1.11");
+          assert.include(state.message ?? "", "天枢没有自动更新");
+          assert.equal(harness.listenerCount(), 0);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
+    "runs check, download, preflight failure recovery, and install in tianshu-direct mode",
+    () => {
+      const manifest = makeManifest();
+      let checkCalls = 0;
+      let downloadCalls = 0;
+      let launchCalls = 0;
+      let stopCalls = 0;
+      let failPreflight = true;
+      const cleanupCalls: boolean[] = [];
+
+      const harness = makeHarness({
+        appPath: "/Applications/Tianshu.app",
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        stopBackend: Effect.sync(() => {
+          stopCalls += 1;
+        }),
+        tianshuMacUpdater: {
+          readBuildMarker: () =>
+            Effect.succeedSome({
+              app: "tianshu",
+              version: "0.1.11",
+              commit: COMMIT_A,
+              buildSeq: 41,
+              channel: "main",
+              updateFeedUrl: FEED_URL,
+              releaseRepo: TianshuMacUpdater.TIANSHU_RELEASE_REPO,
+            }),
+          cleanupAfterStartup: ({ keepBackup }) =>
+            Effect.sync(() => {
+              cleanupCalls.push(keepBackup);
+            }),
+          check: () =>
+            Effect.sync(() => {
+              checkCalls += 1;
+              return {
+                _tag: "update-available" as const,
+                manifest,
+                displayVersion: "0.1.11+42",
+              };
+            }),
+          download: ({ onProgress }) =>
+            Effect.sync(() => {
+              downloadCalls += 1;
+              onProgress?.(50);
+              onProgress?.(100);
+              return makeStaged(manifest);
+            }),
+          prepareInstall: () =>
+            failPreflight
+              ? Effect.fail(
+                  new TianshuMacUpdater.TianshuUpdateError({
+                    phase: "preflight",
+                    message: "请先将天枢拖入「应用程序」目录后再更新。",
+                  }),
+                )
+              : Effect.succeed(makePrepared(manifest)),
+          launchSwapAndExit: () =>
+            Effect.sync(() => {
+              launchCalls += 1;
+            }),
+        },
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
+
+          const initial = yield* updates.getState;
+          assert.equal(initial.status, "idle");
+          assert.isTrue(initial.enabled);
+          assert.equal(initial.currentVersion, "0.1.11+41");
+          assert.deepEqual(cleanupCalls, [false]);
+          assert.equal(harness.listenerCount(), 0);
+
+          // Polls every 10 minutes after startup delay in tianshu-direct mode.
+          yield* TestClock.adjust("15 seconds");
+          assert.equal(checkCalls, 1);
+          const available = yield* updates.getState;
+          assert.equal(available.status, "available");
+          assert.equal(available.availableVersion, "0.1.11+42");
+          assert.deepEqual(available.releaseNotes, [
+            {
+              version: "0.1.11+42",
+              items: ["feat(herdr): native session restore"],
+              totalItems: 1,
+              releasedAt: "2026-12-30T10:00:00.000Z",
+            },
+          ]);
+
+          yield* TestClock.adjust("10 minutes");
+          assert.equal(checkCalls, 2);
+
+          const downloaded = yield* updates.download;
+          assert.isTrue(downloaded.accepted);
+          assert.isTrue(downloaded.completed);
+          assert.equal(downloaded.state.status, "downloaded");
+          assert.equal(downloaded.state.downloadedVersion, "0.1.11+42");
+          assert.equal(downloadCalls, 1);
+
+          // Preflight failure must NOT stop backends or set quitting=true.
+          const failedInstall = yield* updates.install;
+          assert.isTrue(failedInstall.accepted);
+          assert.isFalse(failedInstall.completed);
+          assert.equal(failedInstall.state.errorContext, "install");
+          assert.equal(failedInstall.state.message, "请先将天枢拖入「应用程序」目录后再更新。");
+          assert.isFalse(yield* Ref.get(desktopState.quitting));
+          assert.equal(stopCalls, 0);
+          assert.equal(launchCalls, 0);
+          assert.equal(harness.updateRestartMarkers.size, 0);
+
+          // Successful preflight stops backends, writes markers, and launches swapper.
+          failPreflight = false;
+          const okInstall = yield* updates.install;
+          assert.isTrue(okInstall.accepted);
+          assert.equal(stopCalls, 1);
+          assert.equal(launchCalls, 1);
+          assert.equal(harness.updateRestartMarkers.size, 1);
+          assert.isDefined(harness.updateInProgressMarker());
+          assert.deepEqual(
+            [...harness.installRecords.values()].map((value) => JSON.parse(value)),
+            [{ fromVersion: "0.1.11+41", targetVersion: "0.1.11+42" }],
+          );
+          assert.equal(harness.quitAndInstalls(), 0);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect("keeps backup during startup cleanup when the last install was not applied", () => {
+    const cleanupCalls: boolean[] = [];
+    const harness = makeHarness({
+      appPath: "/Applications/Tianshu.app",
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      installRecord: JSON.stringify({ fromVersion: "0.1.11+41", targetVersion: "0.1.11+42" }),
+      tianshuMacUpdater: {
+        readBuildMarker: () =>
+          Effect.succeedSome({
+            app: "tianshu",
+            version: "0.1.11",
+            commit: COMMIT_A,
+            buildSeq: 41,
+            updateFeedUrl: FEED_URL,
+          }),
+        cleanupAfterStartup: ({ keepBackup }) =>
+          Effect.sync(() => {
+            cleanupCalls.push(keepBackup);
+          }),
+      },
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        assert.equal((yield* updates.getState).notAppliedVersion, "0.1.11+42");
+        assert.deepEqual(cleanupCalls, [true]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 });

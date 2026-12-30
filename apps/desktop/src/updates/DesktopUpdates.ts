@@ -43,6 +43,7 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
+import * as TianshuMacUpdater from "./TianshuMacUpdater.ts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
@@ -63,9 +64,11 @@ const CHANNEL_CHANGE_RETRY_DELAY = Duration.seconds(1);
 const CHANNEL_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "4 hours";
+const TIANSHU_AUTO_UPDATE_POLL_INTERVAL = "10 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
+type ActiveUpdaterMode = "disabled" | "tianshu-direct" | "electron-updater";
 
 interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
   readonly failed: boolean;
@@ -95,6 +98,7 @@ const encodeInstallRecord = Schema.encodeEffect(DesktopUpdateInstallRecord);
 const decodeAppUpdateYmlConfig = Schema.decodeUnknownEffect(AppUpdateYmlConfig);
 const decodeUpdateInfo = Schema.decodeUnknownEffect(UpdateInfo);
 const decodeDownloadProgressInfo = Schema.decodeUnknownEffect(DownloadProgressInfo);
+const isTianshuUpdateError = Schema.is(TianshuMacUpdater.TianshuUpdateError);
 
 const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
@@ -318,10 +322,11 @@ function createBaseUpdateState(
   channel: DesktopUpdateChannel,
   disabledReason: Option.Option<string>,
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
+  currentVersion: string = environment.appVersion,
 ): DesktopUpdateState {
   const enabled = Option.isNone(disabledReason);
   return {
-    ...createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo, channel),
+    ...createInitialDesktopUpdateState(currentVersion, environment.runtimeInfo, channel),
     enabled,
     status: enabled ? "idle" : "disabled",
     message: Option.getOrNull(disabledReason),
@@ -393,6 +398,51 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean 
   return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
 }
 
+function buildTianshuReleaseNotes(
+  manifest: TianshuMacUpdater.TianshuReleaseManifest,
+  displayVersion: string,
+) {
+  if (manifest.releaseNotes.length === 0) return [];
+  return [
+    {
+      version: displayVersion,
+      items: manifest.releaseNotes,
+      totalItems: manifest.releaseNotes.length,
+      releasedAt: manifest.publishedAt,
+    },
+  ];
+}
+
+function getTianshuDisabledReason(args: {
+  policy: DesktopUpdatePolicy.UpdatePolicy;
+  isDevelopment: boolean;
+  isPackaged: boolean;
+  platform: NodeJS.Platform;
+  disabledByEnv: boolean;
+  mockUpdates: boolean;
+  feedUrl: string | undefined;
+}): string | null {
+  if (args.policy.mode === "off") {
+    return args.policy.message ?? "Updates are turned off on this machine.";
+  }
+  if (args.disabledByEnv) {
+    return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
+  }
+  if (args.platform !== "darwin") {
+    return "天枢直连自动更新目前仅支持 macOS。";
+  }
+  if ((args.isDevelopment || !args.isPackaged) && !args.mockUpdates) {
+    return "Automatic updates are only available in packaged production builds.";
+  }
+  if (!args.feedUrl) {
+    return "天枢没有自动更新：新版本在本机重新打包后安装。";
+  }
+  if (!TianshuMacUpdater.validateTianshuFeedUrl(args.feedUrl, args.mockUpdates)) {
+    return "天枢更新源地址不在允许列表中，已禁用自动更新。";
+  }
+  return null;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
@@ -405,8 +455,22 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const tianshuMacUpdater = yield* TianshuMacUpdater.TianshuMacUpdater;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
+
+  const updaterModeRef = yield* Ref.make<ActiveUpdaterMode>("disabled");
+  const tianshuBuildMarkerRef = yield* Ref.make<
+    Option.Option<TianshuMacUpdater.TianshuBuildMarker>
+  >(Option.none());
+  const tianshuFeedUrlRef = yield* Ref.make<Option.Option<string>>(Option.none());
+  const tianshuCurrentVersionRef = yield* Ref.make<string>(environment.appVersion);
+  const tianshuAvailableManifestRef = yield* Ref.make<
+    Option.Option<TianshuMacUpdater.TianshuReleaseManifest>
+  >(Option.none());
+  const tianshuStagedDownloadRef = yield* Ref.make<
+    Option.Option<TianshuMacUpdater.TianshuStagedDownload>
+  >(Option.none());
 
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
@@ -493,8 +557,30 @@ export const make = Effect.gen(function* () {
   );
 
   const resolveDisabledReason = Effect.gen(function* () {
+    const tianshuMarker = yield* Ref.get(tianshuBuildMarkerRef);
+    if (Option.isSome(tianshuMarker)) {
+      const feedUrl = mockUpdates
+        ? `http://localhost:${config.mockUpdateServerPort}/${TianshuMacUpdater.TIANSHU_MANIFEST_FILE}`
+        : (policy.feedUrl ?? tianshuMarker.value.updateFeedUrl);
+      return Option.fromNullishOr(
+        getTianshuDisabledReason({
+          policy,
+          isDevelopment: environment.isDevelopment,
+          isPackaged: environment.isPackaged,
+          platform: environment.platform,
+          disabledByEnv: config.disableAutoUpdate,
+          mockUpdates,
+          feedUrl,
+        }),
+      );
+    }
     const customBuild = yield* fileSystem
-      .exists(environment.path.join(environment.resourcesPath, "tianshu-build.json"))
+      .exists(
+        environment.path.join(
+          environment.resourcesPath,
+          TianshuMacUpdater.TIANSHU_BUILD_MARKER_FILE,
+        ),
+      )
       .pipe(Effect.orElseSucceed(() => false));
     if (customBuild) return Option.some("天枢没有自动更新：新版本在本机重新打包后安装。");
     const bakedFeed = Option.getOrUndefined(yield* Ref.get(appUpdateYmlConfigRef));
@@ -623,6 +709,64 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const applyTianshuCheckResult = Effect.fn("desktop.updates.applyTianshuCheckResult")(function* (
+    result: TianshuMacUpdater.TianshuCheckResult,
+  ) {
+    const state = yield* Ref.get(updateStateRef);
+    const checkedAt = yield* currentIsoTimestamp;
+    if (result._tag === "up-to-date") {
+      if (state.downloadedVersion === null) {
+        yield* Ref.set(tianshuAvailableManifestRef, Option.none());
+        yield* Ref.set(tianshuStagedDownloadRef, Option.none());
+      }
+      yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt));
+      yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
+      yield* logUpdaterInfo("no updates available");
+      return;
+    }
+
+    yield* Ref.set(tianshuAvailableManifestRef, Option.some(result.manifest));
+    if (isOffered(state) && state.availableVersion === result.displayVersion) {
+      return;
+    }
+    if (state.downloadedVersion !== result.displayVersion) {
+      yield* Ref.set(tianshuStagedDownloadRef, Option.none());
+    }
+    const releaseNotes = buildTianshuReleaseNotes(result.manifest, result.displayVersion);
+    yield* setState(
+      reduceDesktopUpdateStateOnUpdateAvailable(
+        state,
+        result.displayVersion,
+        checkedAt,
+        releaseNotes,
+        0,
+      ),
+    );
+    yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
+    yield* logUpdaterInfo("update available", {
+      version: result.displayVersion,
+      releaseNoteGroups: releaseNotes.length,
+      omittedReleaseCount: 0,
+    });
+  });
+
+  const runTianshuCheck = Effect.gen(function* () {
+    const marker = yield* Ref.get(tianshuBuildMarkerRef);
+    const feedUrl = yield* Ref.get(tianshuFeedUrlRef);
+    if (Option.isNone(marker) || Option.isNone(feedUrl)) {
+      return yield* new TianshuMacUpdater.TianshuUpdateError({
+        phase: "check",
+        message: "天枢更新配置未初始化。",
+      });
+    }
+    const result = yield* tianshuMacUpdater.check({
+      marker: marker.value,
+      feedUrl: feedUrl.value,
+      allowLoopback: mockUpdates,
+    });
+    yield* applyTianshuCheckResult(result);
+  });
+
   const checkForUpdates = Effect.fn("desktop.updates.checkForUpdates")(function* (
     reason: string,
     actionReservation: "acquire" | "held" = "acquire",
@@ -651,6 +795,29 @@ export const make = Effect.gen(function* () {
         yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
       }
       yield* logUpdaterInfo("checking for updates", { reason });
+
+      const mode = yield* Ref.get(updaterModeRef);
+      if (mode === "tianshu-direct") {
+        return yield* runTianshuCheck.pipe(
+          Effect.as(true),
+          Effect.catchTags({
+            TianshuUpdateError: Effect.fn("desktop.updates.handleTianshuCheckFailure")(
+              function* (error) {
+                const failedAt = yield* currentIsoTimestamp;
+                yield* updateState((current) =>
+                  reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
+                );
+                yield* logUpdaterError(error.message, {
+                  errorTag: error._tag,
+                  phase: error.phase,
+                  cause: describeUpdateErrorCause(error.cause ?? error.message),
+                });
+                return true;
+              },
+            ),
+          }),
+        );
+      }
 
       return yield* runUpdaterCheck(allowDowngrade).pipe(
         Effect.as(true),
@@ -709,8 +876,54 @@ export const make = Effect.gen(function* () {
     }
 
     const offered = yield* Ref.get(updateStateRef);
+    const mode = yield* Ref.get(updaterModeRef);
     let state = offered;
     return yield* Effect.gen(function* () {
+      if (mode === "tianshu-direct") {
+        if (refresh) {
+          yield* logUpdaterInfo("checking for updates", { reason: "download" });
+          yield* runTianshuCheck.pipe(
+            Effect.catchTags({
+              TianshuUpdateError: (error) =>
+                logUpdaterWarning(error.message, {
+                  errorTag: error._tag,
+                  phase: error.phase,
+                  cause: describeUpdateErrorCause(error.cause ?? error.message),
+                }),
+            }),
+          );
+        }
+        state = yield* Ref.get(updateStateRef);
+        const manifest = yield* Ref.get(tianshuAvailableManifestRef);
+        if (state.status !== "available" || Option.isNone(manifest)) {
+          return { accepted: true, completed: false };
+        }
+        yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
+        yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
+        yield* logUpdaterInfo("downloading update", {
+          version: TianshuMacUpdater.formatTianshuBuildVersion(manifest.value),
+        });
+        const context = yield* Effect.context<never>();
+        const runProgress = (percent: number) => {
+          void Effect.runPromiseWith(context)(handleDownloadProgress({ percent }));
+        };
+        const staged = yield* tianshuMacUpdater.download({
+          manifest: manifest.value,
+          baseDir: environment.baseDir,
+          allowLoopback: mockUpdates,
+          onProgress: runProgress,
+        });
+        yield* Ref.set(tianshuStagedDownloadRef, Option.some(staged));
+        yield* setState(
+          reduceDesktopUpdateStateOnDownloadComplete(
+            yield* Ref.get(updateStateRef),
+            staged.displayVersion,
+          ),
+        );
+        yield* logUpdaterInfo("update downloaded", { version: staged.displayVersion });
+        return { accepted: true, completed: true };
+      }
+
       if (refresh) {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
@@ -740,6 +953,20 @@ export const make = Effect.gen(function* () {
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
+        TianshuUpdateError: Effect.fn("desktop.updates.handleTianshuDownloadFailure")(
+          function* (error) {
+            const cause = describeUpdateErrorCause(error.cause ?? error.message);
+            yield* updateState((current) =>
+              reduceDesktopUpdateStateOnDownloadFailure(current, error.message),
+            );
+            yield* logUpdaterError(error.message, {
+              errorTag: error._tag,
+              phase: error.phase,
+              cause,
+            });
+            return { accepted: true, completed: false };
+          },
+        ),
         ElectronUpdaterDownloadUpdateError: Effect.fn("desktop.updates.handleDownloadFailure")(
           function* (error) {
             const cause = describeUpdateErrorCause(error.cause);
@@ -833,7 +1060,8 @@ export const make = Effect.gen(function* () {
     DESKTOP_UPDATE_INSTALL_RECORD_FILE,
   );
   const writeInstallRecord = (targetVersion: string) =>
-    encodeInstallRecord({ fromVersion: environment.appVersion, targetVersion }).pipe(
+    Ref.get(tianshuCurrentVersionRef).pipe(
+      Effect.flatMap((fromVersion) => encodeInstallRecord({ fromVersion, targetVersion })),
       Effect.flatMap((text) => fileSystem.writeFileString(installRecordPath, text)),
       Effect.catch((error) =>
         logUpdaterWarning("Could not record the update install.", { errorTag: error._tag }),
@@ -843,23 +1071,24 @@ export const make = Effect.gen(function* () {
     .remove(installRecordPath, { force: true })
     .pipe(Effect.ignore);
 
-  const readNotAppliedInstallVersion = fileSystem.readFileString(installRecordPath).pipe(
-    Effect.flatMap(decodeInstallRecord),
-    Effect.option,
-    Effect.map((record) =>
-      Option.flatMap(record, (value) =>
-        Option.fromNullishOr(resolveNotAppliedInstallVersion(value, environment.appVersion)),
+  const readNotAppliedInstallVersion = (currentVersion: string) =>
+    fileSystem.readFileString(installRecordPath).pipe(
+      Effect.flatMap(decodeInstallRecord),
+      Effect.option,
+      Effect.map((record) =>
+        Option.flatMap(record, (value) =>
+          Option.fromNullishOr(resolveNotAppliedInstallVersion(value, currentVersion)),
+        ),
       ),
-    ),
-    Effect.tap((notAppliedVersion) =>
-      Option.isNone(notAppliedVersion) ? removeInstallRecord : Effect.void,
-    ),
-  );
+      Effect.tap((notAppliedVersion) =>
+        Option.isNone(notAppliedVersion) ? removeInstallRecord : Effect.void,
+      ),
+    );
 
   const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
-    Ref.get(notAppliedVersionRef).pipe(
-      Effect.map((notAppliedVersion) => ({
-        ...createBaseUpdateState(channel, disabledReason, environment),
+    Effect.all([Ref.get(notAppliedVersionRef), Ref.get(tianshuCurrentVersionRef)]).pipe(
+      Effect.map(([notAppliedVersion, currentVersion]) => ({
+        ...createBaseUpdateState(channel, disabledReason, environment, currentVersion),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&
         disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
@@ -955,6 +1184,47 @@ export const make = Effect.gen(function* () {
           return { accepted: false, completed: false, failed: false };
         }
 
+        const mode = yield* Ref.get(updaterModeRef);
+        let preparedTianshuInstall: TianshuMacUpdater.TianshuPreparedInstall | undefined;
+        if (mode === "tianshu-direct") {
+          const staged = yield* Ref.get(tianshuStagedDownloadRef);
+          if (Option.isNone(staged)) {
+            const message = "未找到已下载的更新包，请重新下载。";
+            yield* updateState((current) =>
+              reduceDesktopUpdateStateOnInstallFailure(current, message),
+            );
+            yield* finishUpdateAction("install");
+            return { accepted: true, completed: false, failed: true };
+          }
+          // Run preflight, SHA-256 verification, ditto extraction, and bundle ID check BEFORE stopping backends.
+          const preflightExit = yield* tianshuMacUpdater
+            .prepareInstall({
+              staged: staged.value,
+              appPath: environment.appPath,
+              baseDir: environment.baseDir,
+            })
+            .pipe(Effect.exit);
+          if (Exit.isFailure(preflightExit)) {
+            const failure = Cause.findErrorOption(preflightExit.cause);
+            const message =
+              Option.isSome(failure) && isTianshuUpdateError(failure.value)
+                ? failure.value.message
+                : "准备安装更新失败。";
+            yield* updateState((current) =>
+              reduceDesktopUpdateStateOnInstallFailure(current, message),
+            );
+            yield* logUpdaterError(message, {
+              errorTag: Option.isSome(failure)
+                ? failure.value._tag
+                : "DesktopUpdatePreflightFailure",
+              cause: describeUpdateErrorCause(preflightExit.cause),
+            });
+            yield* finishUpdateAction("install");
+            return { accepted: true, completed: false, failed: true };
+          }
+          preparedTianshuInstall = preflightExit.value;
+        }
+
         yield* Ref.set(desktopState.quitting, true);
         yield* Ref.set(installRunningBackendsRef, []);
 
@@ -963,7 +1233,7 @@ export const make = Effect.gen(function* () {
           yield* writeUpdateInProgressMarker;
           const { downloadedVersion } = yield* Ref.get(updateStateRef);
           if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
-          // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
+          // Stop pooled backends and SSH tunnels before swapping or quitAndInstall can outrun their scope finalizers.
           const instances = yield* pool.list;
           // stop clears desiredRunning, so retain the recovery set beforehand.
           const runningInstances = yield* Effect.filter(instances, (instance) =>
@@ -982,13 +1252,28 @@ export const make = Effect.gen(function* () {
             ],
             { concurrency: "unbounded" },
           );
-          yield* electronUpdater.quitAndInstall({
-            isSilent: true,
-            isForceRunAfter: true,
-          });
+          if (preparedTianshuInstall !== undefined) {
+            yield* tianshuMacUpdater.launchSwapAndExit(preparedTianshuInstall);
+          } else {
+            yield* electronUpdater.quitAndInstall({
+              isSilent: true,
+              isForceRunAfter: true,
+            });
+          }
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
+            TianshuUpdateError: Effect.fn("desktop.updates.handleTianshuInstallFailure")(
+              function* (error) {
+                yield* recoverFailedInstall(error.message);
+                yield* logUpdaterError(error.message, {
+                  errorTag: error._tag,
+                  phase: error.phase,
+                  cause: describeUpdateErrorCause(error.cause ?? error.message),
+                });
+                return { accepted: true, completed: false, failed: true };
+              },
+            ),
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
                 yield* recoverFailedInstall(error.message);
@@ -1035,9 +1320,43 @@ export const make = Effect.gen(function* () {
       };
     }
     let installVersion = expectedVersion;
+    const mode = yield* Ref.get(updaterModeRef);
     // A download can be hours old: a release published since replaces it before restarting.
     const retained = yield* Ref.get(updateStateRef);
     if (
+      mode === "tianshu-direct" &&
+      retained.downloadedVersion !== null &&
+      (expectedVersion === undefined || retained.downloadedVersion === expectedVersion)
+    ) {
+      const staged = yield* Ref.get(tianshuStagedDownloadRef);
+      if (
+        Option.isSome(staged) &&
+        (yield* checkForUpdates("install", "acquire", false)) &&
+        (yield* Ref.get(updateStateRef)).status === "available"
+      ) {
+        const availableManifest = yield* Ref.get(tianshuAvailableManifestRef);
+        if (
+          Option.isNone(availableManifest) ||
+          !TianshuMacUpdater.isNewerTianshuRelease(staged.value.manifest, availableManifest.value)
+        ) {
+          yield* setState(retained);
+        } else {
+          const download = yield* downloadAvailableUpdate(false);
+          if (!download.completed) {
+            return {
+              accepted: download.accepted,
+              completed: false,
+              failed: download.accepted,
+              state: yield* Ref.get(updateStateRef),
+            };
+          }
+          if (expectedVersion !== undefined) {
+            installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
+          }
+        }
+      }
+    } else if (
+      mode === "electron-updater" &&
       retained.downloadedVersion !== null &&
       (expectedVersion === undefined || retained.downloadedVersion === expectedVersion) &&
       (yield* checkForUpdates(
@@ -1078,7 +1397,9 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const startUpdatePollers: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
+  const startUpdatePollers = Effect.fn("desktop.updates.startPollers")(function* (
+    pollInterval: Duration.Input,
+  ) {
     yield* Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(
       Effect.andThen(checkForUpdates("startup")),
       Effect.catchCause((cause) => {
@@ -1094,7 +1415,7 @@ export const make = Effect.gen(function* () {
       }),
       Effect.forkScoped,
     );
-    yield* Effect.sleep(AUTO_UPDATE_POLL_INTERVAL).pipe(
+    yield* Effect.sleep(pollInterval).pipe(
       Effect.andThen(checkForUpdates("poll")),
       Effect.forever,
       Effect.catchCause((cause) => {
@@ -1110,7 +1431,7 @@ export const make = Effect.gen(function* () {
       }),
       Effect.forkScoped,
     );
-  }).pipe(Effect.withSpan("desktop.updates.startPollers"));
+  });
 
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
     raw: unknown,
@@ -1315,10 +1636,59 @@ export const make = Effect.gen(function* () {
         void Effect.runPromiseWith(context)(effect);
       };
 
+      const tianshuMarker = yield* tianshuMacUpdater.readBuildMarker(environment.resourcesPath);
+      yield* Ref.set(tianshuBuildMarkerRef, tianshuMarker);
+      if (Option.isSome(tianshuMarker)) {
+        const currentVersion = TianshuMacUpdater.formatTianshuBuildVersion(tianshuMarker.value);
+        yield* Ref.set(tianshuCurrentVersionRef, currentVersion);
+
+        const notAppliedVersion = yield* readNotAppliedInstallVersion(currentVersion);
+        yield* Ref.set(notAppliedVersionRef, notAppliedVersion);
+        if (Option.isSome(notAppliedVersion)) {
+          yield* logUpdaterWarning("the last update install did not apply", {
+            version: currentVersion,
+            targetVersion: notAppliedVersion.value,
+          });
+        }
+
+        yield* tianshuMacUpdater.cleanupAfterStartup({
+          appPath: environment.appPath,
+          baseDir: environment.baseDir,
+          keepBackup: Option.isSome(notAppliedVersion),
+        });
+
+        const settings = yield* desktopSettings.get;
+        const disabledReason = yield* resolveDisabledReason;
+        yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
+        yield* setState(yield* baseUpdateState(settings.updateChannel, disabledReason));
+        if (Option.isSome(disabledReason)) {
+          yield* Ref.set(updaterModeRef, "disabled");
+          return;
+        }
+
+        const feedUrl = mockUpdates
+          ? `http://localhost:${config.mockUpdateServerPort}/${TianshuMacUpdater.TIANSHU_MANIFEST_FILE}`
+          : (policy.feedUrl ?? tianshuMarker.value.updateFeedUrl);
+        if (feedUrl === undefined) {
+          yield* Ref.set(updaterModeRef, "disabled");
+          return;
+        }
+
+        yield* Ref.set(tianshuFeedUrlRef, Option.some(feedUrl));
+        yield* Ref.set(updaterModeRef, "tianshu-direct");
+        yield* Ref.set(updaterConfiguredRef, true);
+        yield* logUpdaterInfo("using tianshu direct macOS updater", {
+          currentVersion,
+          feedUrl: redactMessage(feedUrl),
+        });
+        yield* startUpdatePollers(TIANSHU_AUTO_UPDATE_POLL_INTERVAL);
+        return;
+      }
+
       const appUpdateYmlConfig = yield* readAppUpdateYml;
       yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
 
-      const notAppliedVersion = yield* readNotAppliedInstallVersion;
+      const notAppliedVersion = yield* readNotAppliedInstallVersion(environment.appVersion);
       yield* Ref.set(notAppliedVersionRef, notAppliedVersion);
       if (Option.isSome(notAppliedVersion)) {
         yield* logUpdaterWarning("the last update install did not apply", {
@@ -1351,8 +1721,10 @@ export const make = Effect.gen(function* () {
         ),
       );
       if (Option.isSome(disabledReason)) {
+        yield* Ref.set(updaterModeRef, "disabled");
         return;
       }
+      yield* Ref.set(updaterModeRef, "electron-updater");
       yield* Ref.set(updaterConfiguredRef, true);
 
       yield* electronUpdater.setAutoDownload(false);
@@ -1391,13 +1763,16 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdateDownloaded(info));
       });
 
-      yield* startUpdatePollers;
+      yield* startUpdatePollers(AUTO_UPDATE_POLL_INTERVAL);
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     setChannel: Effect.fn("desktop.updates.setChannel")(function* (
       nextChannel: DesktopUpdateChannel,
       options?: { readonly minimumVersion?: string | undefined },
     ) {
       yield* Effect.annotateCurrentSpan({ channel: nextChannel });
+      if ((yield* Ref.get(updaterModeRef)) === "tianshu-direct") {
+        return yield* Ref.get(updateStateRef);
+      }
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,
@@ -1446,7 +1821,11 @@ export const make = Effect.gen(function* () {
         const disabledReason = yield* resolveDisabledReason;
         yield* setState(yield* baseUpdateState(nextChannel, disabledReason));
 
-        if (Option.isSome(disabledReason) || !(yield* Ref.get(updaterConfiguredRef))) {
+        if (
+          Option.isSome(disabledReason) ||
+          (yield* Ref.get(updaterModeRef)) !== "electron-updater" ||
+          !(yield* Ref.get(updaterConfiguredRef))
+        ) {
           return yield* Ref.get(updateStateRef);
         }
 

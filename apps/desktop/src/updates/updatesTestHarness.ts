@@ -17,6 +17,7 @@ import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import * as TianshuMacUpdater from "./TianshuMacUpdater.ts";
 
 export const flushCallbacks = Effect.yieldNow;
 
@@ -46,6 +47,12 @@ export interface UpdatesHarnessOptions {
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
   readonly wslBackend?: boolean;
+  /** Optional overrides for TianshuMacUpdater in tests. */
+  readonly tianshuMacUpdater?: Partial<TianshuMacUpdater.TianshuMacUpdaterService>;
+  /** Override appPath passed to DesktopEnvironment (e.g. /Applications/Tianshu.app). */
+  readonly appPath?: string;
+  /** Override isPackaged passed to DesktopEnvironment. */
+  readonly isPackaged?: boolean;
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -187,8 +194,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     platform: options.platform ?? "darwin",
     processArch: "x64",
     appVersion: options.appVersion ?? "1.2.3",
-    appPath: "/repo",
-    isPackaged: true,
+    appPath: options.appPath ?? "/repo",
+    isPackaged: options.isPackaged ?? true,
     resourcesPath: "/missing/resources",
     runningUnderArm64Translation: false,
   }).pipe(
@@ -297,6 +304,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const layer = DesktopUpdates.layer.pipe(
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
+    Layer.provide(TianshuMacUpdater.layerNoop(options.tianshuMacUpdater)),
     Layer.provideMerge(layerUpdater),
     Layer.provideMerge(layerWindow),
     Layer.provideMerge(layerBackend),
