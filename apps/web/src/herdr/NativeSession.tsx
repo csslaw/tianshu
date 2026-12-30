@@ -440,6 +440,10 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
           busy={!!state.pending}
           disabled={disabled}
           action={action}
+          commands={
+            snapshot.launch?.agents.find((item) => item.agent === selected.native?.agent)
+              ?.commands ?? []
+          }
           placeholder={
             blocked
               ? gt("Use the terminal keys to answer the prompt.")
@@ -456,8 +460,16 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
               : agentName(selected.native.agent)}
             {" · "}
             {route === "direct"
-              ? (snapshot.launch?.agents.find((item) => item.agent === selected.native?.agent)
-                  ?.model ?? selected.program)
+              ? [
+                  selected.native.model ??
+                    snapshot.launch?.agents.find((item) => item.agent === selected.native?.agent)
+                      ?.model ??
+                    selected.program,
+                  selected.native.effort,
+                  selected.native.permissionMode === "bypass" ? gt("Auto-approve") : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
               : action}
           </span>
           {keyboard}

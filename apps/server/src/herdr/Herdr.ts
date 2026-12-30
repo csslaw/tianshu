@@ -4,11 +4,13 @@ import * as NodePath from "node:path";
 import {
   HerdrError,
   isHerdrError,
+  type HerdrAgent,
   type HerdrControlInput,
   type HerdrTarget,
   type HerdrSnapshot,
   type HerdrSnapshotInput,
   type ProjectId,
+  type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -19,10 +21,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { controlCore, observeCore } from "./core.ts";
 import { NativeChatIndex } from "./nativeChat.ts";
-import { nativeLaunch } from "./native.ts";
-import { startDesktopCore } from "./desktopCore.ts";
+import { nativeLaunch, type LaunchAgentExtras, type NativeLaunch } from "./native.ts";
+import { discoverNativeAgents, startDesktopCore } from "./desktopCore.ts";
+import { HerdrCatalogService } from "./herdrCatalog.ts";
+import { listHerdrCommands } from "./herdrCommands.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 
 export class Herdr extends Context.Service<
@@ -70,9 +75,17 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const projects = Option.getOrUndefined(yield* Effect.serviceOption(ProjectStoreV2));
   const settingsService = Option.getOrUndefined(yield* Effect.serviceOption(ServerSettingsService));
+  const providerRegistry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
   const uid = yield* HostProcess.UserId;
   const home = yield* HostProcess.HomeDirectory;
   const user = yield* HostProcess.Username;
+  const catalog = new HerdrCatalogService({
+    env,
+    now,
+    ...(local
+      ? { diskCachePath: NodePath.join(local.stateDir, "herdr", "models-cache.json") }
+      : {}),
+  });
   let cachedSettings: ServerSettings | undefined;
   if (settingsService) {
     cachedSettings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => undefined));
@@ -116,6 +129,27 @@ const make = Effect.gen(function* () {
     : undefined;
   const socket = desktop?.socket ?? (yield* endpoint);
   const fixed = nativeLaunch(env, local?.attachmentsDir);
+  if (fixed) {
+    catalog.warm(
+      fixed.agents.map((entry) => ({
+        agent: entry.agent,
+        program: entry.argv[0] ?? entry.agent,
+        sessionHome: entry.sessionHome,
+        model: entry.model,
+      })),
+    );
+  } else if (desktop) {
+    const discovered = discoverNativeAgents(home, env, platform, cachedSettings);
+    catalog.warm(
+      Object.entries(discovered)
+        .filter(([, spec]) => !!spec)
+        .map(([agent, spec]) => ({
+          agent: agent as HerdrAgent,
+          program: spec!.program,
+          sessionHome: spec!.sessions,
+        })),
+    );
+  }
   const resolve = Effect.fn("Herdr.resolve")(function* (id?: ProjectId, binding?: string) {
     if (!desktop) {
       if (binding !== undefined) return yield* new HerdrError({ reason: "unavailable" });
@@ -169,9 +203,49 @@ const make = Effect.gen(function* () {
   const snapshot = Effect.fn("Herdr.snapshot")(function* (input: HerdrSnapshotInput) {
     if (!socket) return yield* new HerdrError({ reason: "offline" });
     const launch = desktop && !input.chat ? undefined : yield* resolve(input.projectId);
+    const providers: readonly ServerProvider[] | undefined =
+      input.chat && providerRegistry
+        ? yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    const enrich = (
+      currentLaunch: NativeLaunch,
+      req: HerdrSnapshotInput,
+    ): Partial<Record<HerdrAgent, LaunchAgentExtras>> => {
+      const extras: Partial<Record<HerdrAgent, LaunchAgentExtras>> = {};
+      for (const entry of currentLaunch.agents) {
+        const program = entry.argv[0];
+        if (!program) continue;
+        const currentNow = now();
+        const cat = catalog.getAgentCatalog(
+          entry.agent,
+          { program, sessionHome: entry.sessionHome, model: entry.model },
+          providers,
+          currentNow,
+        );
+        const includeModels = !!req.chat && !req.target;
+        const commands = req.chat
+          ? listHerdrCommands({
+              agent: entry.agent,
+              sessionHome: entry.sessionHome,
+              cwd: currentLaunch.cwd,
+              home,
+              now: currentNow,
+            })
+          : undefined;
+        extras[entry.agent] = {
+          defaultModel: cat.defaultModel,
+          defaultEffort: cat.defaultEffort,
+          efforts: cat.efforts,
+          supportsPermissionMode: cat.supportsPermissionMode,
+          ...(includeModels ? { models: cat.models } : {}),
+          ...(commands ? { commands } : {}),
+        };
+      }
+      return extras;
+    };
     return yield* withCoreRetry(
       Effect.tryPromise({
-        try: (signal) => observeCore(socket, input, signal, launch, history),
+        try: (signal) => observeCore(socket, input, signal, launch, history, enrich),
         catch: (error) => (isHerdrError(error) ? error : new HerdrError({ reason: "offline" })),
       }).pipe(
         Effect.timeoutOrElse({

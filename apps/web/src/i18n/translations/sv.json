@@ -12638,5 +12638,20 @@
   "6b3aaee92a867b20": "Tilldela en uppgift till {agent}…",
   "ab611949d0894afd": "Native-terminaler",
   "0782b317e0f96d2a": "Den nativa terminaltjänsten är offline. Klicka på Försök igen eller starta om Tianshu.",
-  "3f2be49b73798903": "Inga aktiva terminaler. Starta en native-session eller visa avslutade terminaler."
+  "3f2be49b73798903": "Inga aktiva terminaler. Starta en native-session eller visa avslutade terminaler.",
+  "5b5eb514ed0d4029": "Anslutningskanal",
+  "fe95e9c452d786ba": "Inbyggd chatt (Herdr)",
+  "70c43af0a39f1569": "SDK-åtkomst",
+  "4c17e0178adc6943": "Lokal CLI via Herdr · använder ditt konto och kvot",
+  "a528ed36ace83b08": "SDK & direkt · fjärrkonton, worktrees och multimodell",
+  "7ed9c74f3f76b632": "Godkänn auto",
+  "364c706e4eaf16f1": "Fråga före ändringar",
+  "a172f1734dab143c": "Sök modeller…",
+  "de306e8708f64c7f": "Minimal",
+  "af3d81238e8baedd": "Låg",
+  "b2ac3183408cf717": "Medel",
+  "31e4cd294be7530f": "Hög",
+  "3333673bd86d6732": "Extra hög",
+  "c0ff4d15e01a7f48": "Behöver du fjärr-Claude / DSH / ZCode / MiniMax? Byt till SDK-åtkomst",
+  "e6901ab4dc3ca09a": "Färdighet"
 }

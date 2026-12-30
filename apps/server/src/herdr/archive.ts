@@ -9,6 +9,7 @@ import {
   ChatImageAttachment,
   HerdrAgent,
   HerdrError,
+  HerdrStartOptions,
   HerdrTarget,
   type HerdrChatMessage,
 } from "@t3tools/contracts";
@@ -40,6 +41,7 @@ const Saved = Schema.Struct({
   previousAddresses: Schema.optionalKey(Schema.Array(HerdrTarget.fields.address)),
   ended: Schema.Boolean,
   title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(160))),
+  options: Schema.optionalKey(HerdrStartOptions),
   log: Schema.optionalKey(Log),
   files: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Union([ChatFileAttachment, ChatImageAttachment])),
@@ -255,8 +257,15 @@ export class NativeArchive {
     }
   }
 
-  started(id: string, agent: HerdrAgent, target: HerdrTarget, parent: string | null) {
+  started(
+    id: string,
+    agent: HerdrAgent,
+    target: HerdrTarget,
+    parent: string | null,
+    options?: HerdrStartOptions,
+  ) {
     const previous = this.all(target.coreId).get(id);
+    const resolvedOptions = options ?? previous?.options;
     return this.save({
       ...previous,
       id,
@@ -264,6 +273,7 @@ export class NativeArchive {
       parent,
       origin: previous?.origin ?? target,
       latest: target,
+      ...(resolvedOptions ? { options: resolvedOptions } : {}),
       ...(previous && !sameRun(previous.latest, target)
         ? { previousAddresses: [...(previous.previousAddresses ?? []), previous.latest.address] }
         : {}),

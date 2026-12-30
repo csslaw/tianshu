@@ -13152,5 +13152,20 @@
   "6b3aaee92a867b20": "Assign a task to {agent}…",
   "ab611949d0894afd": "Native terminals",
   "0782b317e0f96d2a": "Native terminal service is offline. Click Retry or restart Tianshu.",
-  "3f2be49b73798903": "No active terminals. Start a native session or show finished terminals."
+  "3f2be49b73798903": "No active terminals. Start a native session or show finished terminals.",
+  "5b5eb514ed0d4029": "Connection channel",
+  "fe95e9c452d786ba": "Native chat (Herdr)",
+  "70c43af0a39f1569": "SDK access",
+  "4c17e0178adc6943": "Local CLI via Herdr · uses your own account & quota",
+  "a528ed36ace83b08": "Workbench SDK & direct · remote accounts, worktrees & multi-model",
+  "7ed9c74f3f76b632": "Auto-approve",
+  "364c706e4eaf16f1": "Ask before edits",
+  "a172f1734dab143c": "Search models…",
+  "de306e8708f64c7f": "Minimal",
+  "af3d81238e8baedd": "Low",
+  "b2ac3183408cf717": "Medium",
+  "31e4cd294be7530f": "High",
+  "3333673bd86d6732": "Extra High",
+  "c0ff4d15e01a7f48": "Need remote Claude / DSH / ZCode / MiniMax? Switch to SDK access",
+  "e6901ab4dc3ca09a": "Skill"
 }

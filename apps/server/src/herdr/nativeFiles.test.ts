@@ -529,4 +529,22 @@ it("migrates legacy v1 catalogs into v2 without deleting v1 and supports multi-a
   const pinnedOc = fresh.pinDb(ocRow.latest, "ses_abc12345");
   expect(pinnedOc?.log).toMatchObject({ id: "ses_abc12345", file: "opencode.db" });
   expect(fresh.check(pinnedOc!)).toBe(ocDb);
+
+  const customOpts = {
+    model: "claude-opus-5-6",
+    effort: "high" as const,
+    permissionMode: "bypass" as const,
+  };
+  const optedRow = fresh.started(
+    NodeCrypto.randomUUID(),
+    "claude",
+    { ...target, address: "t14" },
+    null,
+    customOpts,
+  );
+  expect(f.launch().archive!.find(optedRow.latest)?.options).toEqual(customOpts);
+  const resumed = f
+    .launch()
+    .archive!.started(optedRow.id, "claude", { ...target, address: "t15" }, null);
+  expect(resumed.options).toEqual(customOpts);
 });

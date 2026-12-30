@@ -3,7 +3,7 @@ import { ArrowUpIcon, LoaderCircleIcon, PaperclipIcon, XIcon, FileIcon } from "l
 import { useRef, useState, type ReactNode } from "react";
 import { randomUUID } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
-import { getProviderAttachmentLimitError } from "@t3tools/contracts";
+import { getProviderAttachmentLimitError, type HerdrSlashCommand } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { prepareAttachmentFile } from "../components/chat/uploadAttachmentFile";
 import { useHerdr } from "./HerdrProvider";
@@ -19,6 +19,7 @@ export function NativeMessageBox({
   disabled,
   action,
   placeholder,
+  commands,
   children,
 }: {
   text: string;
@@ -29,6 +30,7 @@ export function NativeMessageBox({
   disabled: boolean;
   action: string;
   placeholder: string;
+  commands?: readonly HerdrSlashCommand[];
   children?: ReactNode;
 }) {
   const gt = useGT();
@@ -36,8 +38,28 @@ export function NativeMessageBox({
   const chooser = useRef<HTMLInputElement>(null);
   const [error, setError] = useState(false);
   const [over, drag] = useState(false);
+  const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
   const files = state?.files.get(filesKey) ?? [];
   const canAttach = state?.canAttach;
+  const slashQuery = /^\/([\w:.-]*)$/.exec(text)?.[1];
+  const filteredCommands =
+    slashQuery !== undefined && commands?.length && slashDismissed !== text
+      ? commands
+          .filter((cmd) => {
+            if (!slashQuery) return true;
+            const q = slashQuery.toLowerCase();
+            return cmd.name.toLowerCase().includes(q) || cmd.description.toLowerCase().includes(q);
+          })
+          .slice(0, 12)
+      : [];
+  const activeSlashIndex =
+    filteredCommands.length > 0 ? Math.min(slashIndex, filteredCommands.length - 1) : 0;
+  const selectCommand = (cmd: HerdrSlashCommand) => {
+    setSlashDismissed(null);
+    setSlashIndex(0);
+    onChange(`/${cmd.name} `);
+  };
   const add = (picked: FileList) => {
     if (!picked.length || !state?.canAttach || busy) return;
     const combined = [...files, ...Array.from(picked, (file) => ({ id: randomUUID(), file }))];
@@ -142,7 +164,49 @@ export function NativeMessageBox({
           )}
         </div>
       )}
-      <div data-chat-composer-body="" className="min-w-0 text-sm">
+      <div data-chat-composer-body="" className="relative min-w-0 text-sm">
+        {filteredCommands.length > 0 && (
+          <div
+            data-testid="native-slash-menu"
+            role="listbox"
+            className="absolute right-0 bottom-full left-0 z-30 mb-1 max-h-60 overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg"
+          >
+            {filteredCommands.map((cmd, idx) => (
+              <button
+                key={`${cmd.source}:${cmd.name}`}
+                type="button"
+                role="option"
+                aria-selected={idx === activeSlashIndex}
+                data-testid={"native-slash-" + cmd.name}
+                onMouseEnter={() => setSlashIndex(idx)}
+                onClick={() => selectCommand(cmd)}
+                className={
+                  "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs " +
+                  (idx === activeSlashIndex
+                    ? "bg-accent text-accent-foreground"
+                    : "hover:bg-accent/50")
+                }
+              >
+                <span className="shrink-0 font-mono font-medium">/{cmd.name}</span>
+                {cmd.hint ? (
+                  <span className="shrink-0 font-mono text-2xs text-muted-foreground">
+                    {cmd.hint}
+                  </span>
+                ) : null}
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                  {cmd.description}
+                </span>
+                <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-3xs text-muted-foreground">
+                  {cmd.source === "builtin"
+                    ? gt("Built-in")
+                    : cmd.source === "skill"
+                      ? gt("Skill")
+                      : gt("Command")}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         <Textarea
           unstyled
           rows={2}
@@ -159,8 +223,37 @@ export function NativeMessageBox({
           }}
           data-testid="native-text"
           placeholder={placeholder}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => {
+            setSlashDismissed(null);
+            setSlashIndex(0);
+            onChange(event.target.value);
+          }}
           onKeyDown={(event) => {
+            if (filteredCommands.length > 0 && !event.nativeEvent.isComposing) {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setSlashIndex((i) => (i + 1) % filteredCommands.length);
+                return;
+              }
+              if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setSlashIndex((i) => (i - 1 + filteredCommands.length) % filteredCommands.length);
+                return;
+              }
+              if (event.key === "Tab" || event.key === "Enter") {
+                const picked = filteredCommands[activeSlashIndex];
+                if (picked) {
+                  event.preventDefault();
+                  selectCommand(picked);
+                  return;
+                }
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setSlashDismissed(text);
+                return;
+              }
+            }
             if (
               event.nativeEvent.isComposing ||
               event.keyCode === 229 ||

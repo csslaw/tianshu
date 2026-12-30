@@ -12626,5 +12626,20 @@
   "6b3aaee92a867b20": "Asignar una tarea a {agent}…",
   "ab611949d0894afd": "Terminales nativos",
   "0782b317e0f96d2a": "El servicio de terminal nativo está desconectado. Haz clic en Reintentar o reinicia Tianshu.",
-  "3f2be49b73798903": "No hay terminales activos. Inicia una sesión nativa o muestra los terminales finalizados."
+  "3f2be49b73798903": "No hay terminales activos. Inicia una sesión nativa o muestra los terminales finalizados.",
+  "5b5eb514ed0d4029": "Canal de conexión",
+  "fe95e9c452d786ba": "Chat nativo (Herdr)",
+  "70c43af0a39f1569": "Acceso SDK",
+  "4c17e0178adc6943": "CLI local vía Herdr · usa tu cuenta y cuota",
+  "a528ed36ace83b08": "SDK y directo · cuentas remotas, worktrees y multimodelo",
+  "7ed9c74f3f76b632": "Aprobar automáticamente",
+  "364c706e4eaf16f1": "Preguntar antes de editar",
+  "a172f1734dab143c": "Buscar modelos…",
+  "de306e8708f64c7f": "Mínimo",
+  "af3d81238e8baedd": "Bajo",
+  "b2ac3183408cf717": "Medio",
+  "31e4cd294be7530f": "Alto",
+  "3333673bd86d6732": "Muy alto",
+  "c0ff4d15e01a7f48": "¿Necesitas Claude remoto / DSH / ZCode / MiniMax? Cambia a Acceso SDK",
+  "e6901ab4dc3ca09a": "Habilidad"
 }

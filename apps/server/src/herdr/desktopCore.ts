@@ -19,7 +19,7 @@ const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 const absolute = Schema.String.check(
   Schema.makeFilter((s) => NodePath.isAbsolute(s) && !s.includes("\0")),
 );
-const modelPattern = Schema.String.check(Schema.isPattern(/^[\w][\w./:[\]-]{0,100}$/));
+const modelPattern = Schema.String.check(Schema.isPattern(/^[\w][\w./:@[\]-]{0,120}$/));
 const agent = Schema.Struct({
   program: absolute,
   sessions: absolute,

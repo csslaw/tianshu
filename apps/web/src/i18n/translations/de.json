@@ -12631,5 +12631,20 @@
   "6b3aaee92a867b20": "Aufgabe an {agent} zuweisen…",
   "ab611949d0894afd": "Native Terminals",
   "0782b317e0f96d2a": "Der native Terminaldienst ist offline. Klicke auf Erneut versuchen oder starte Tianshu neu.",
-  "3f2be49b73798903": "Keine aktiven Terminals. Starte eine native Sitzung oder zeige beendete Terminals an."
+  "3f2be49b73798903": "Keine aktiven Terminals. Starte eine native Sitzung oder zeige beendete Terminals an.",
+  "5b5eb514ed0d4029": "Verbindungskanal",
+  "fe95e9c452d786ba": "Nativer Chat (Herdr)",
+  "70c43af0a39f1569": "SDK-Zugriff",
+  "4c17e0178adc6943": "Lokale CLI über Herdr · eigenes Konto & Kontingent",
+  "a528ed36ace83b08": "Workbench-SDK & direkt · Remote-Konten, Worktrees & Multi-Modell",
+  "7ed9c74f3f76b632": "Automatisch genehmigen",
+  "364c706e4eaf16f1": "Vor Änderungen fragen",
+  "a172f1734dab143c": "Modelle suchen…",
+  "de306e8708f64c7f": "Minimal",
+  "af3d81238e8baedd": "Niedrig",
+  "b2ac3183408cf717": "Mittel",
+  "31e4cd294be7530f": "Hoch",
+  "3333673bd86d6732": "Sehr hoch",
+  "c0ff4d15e01a7f48": "Remote-Claude / DSH / ZCode / MiniMax? Zu SDK-Zugriff wechseln",
+  "e6901ab4dc3ca09a": "Skill"
 }

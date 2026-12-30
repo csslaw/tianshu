@@ -337,7 +337,15 @@ function Conversation({
             {row.native?.caption || (key && state.titles.get(key)) || agentName(agent)}
           </h1>
         </div>
-        <div className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground [-webkit-app-region:no-drag]">
+        <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground [-webkit-app-region:no-drag]">
+          <span className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground/80 sm:inline">
+            {["Herdr", row.native?.model, row.native?.effort].filter(Boolean).join(" · ")}
+          </span>
+          {row.native?.permissionMode === "bypass" ? (
+            <span className="hidden rounded bg-warning-surface px-1.5 py-0.5 text-2xs font-medium text-warning-foreground sm:inline">
+              {gt("Auto-approve")}
+            </span>
+          ) : null}
           <span data-testid="native-status" data-state={row.status}>
             {row.status === "unknown" && state.output?.text.trim()
               ? labels.blocked

@@ -7,18 +7,22 @@ import {
   HerdrError,
   isHerdrError,
   HerdrTarget,
+  type HerdrAgent,
   type HerdrControlInput,
   type HerdrSnapshot,
   type HerdrSnapshotInput,
+  type HerdrStartOptions,
   type HerdrTerminal,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import {
+  extractManagedOptions,
   hasTranscriptAgent,
   launchChoices,
   launchParams,
   managedAgent,
+  type LaunchAgentExtras,
   type NativeLaunch,
 } from "./native.ts";
 import type { NativeChatIndex } from "./nativeChat.ts";
@@ -124,15 +128,36 @@ function owner(config: NativeLaunch | undefined, coreId: string, row: Row) {
   const saved = savedFor(config, coreId, row);
   if (!saved || !sameRun(saved.latest, handle(coreId, row))) return;
   const session = sameRun(saved.origin, saved.latest) ? undefined : saved.log?.id;
-  const agent = managedAgent(config, row, session);
+  const agent = managedAgent(config, row, session, saved.options);
   return agent === saved.agent ? agent : undefined;
 }
 
 function summarize(row: Row, coreId: string, config?: NativeLaunch): HerdrTerminal {
   const agent = owner(config, coreId, row);
   const program = label(row.status?.app || basename(row.argv[0] ?? ""));
+  const entry = agent ? config?.agents.find((a) => a.agent === agent) : undefined;
+  const saved = agent ? savedFor(config, coreId, row) : undefined;
+  const opts =
+    saved?.options ??
+    (entry
+      ? extractManagedOptions(
+          entry,
+          row.argv,
+          saved && !sameRun(saved.origin, saved.latest) ? saved.log?.id : undefined,
+        )
+      : undefined);
   return {
-    ...(agent ? { native: { agent, parent: localAddress(row.parent) ? row.parent : null } } : {}),
+    ...(agent
+      ? {
+          native: {
+            agent,
+            parent: localAddress(row.parent) ? row.parent : null,
+            ...(opts?.model ? { model: opts.model } : {}),
+            ...(opts?.effort ? { effort: opts.effort } : {}),
+            ...(opts?.permissionMode ? { permissionMode: opts.permissionMode } : {}),
+          },
+        }
+      : {}),
     address: row.address,
     createdAt: row.created_ms,
     title: label(row.status?.title || row.name || row.title || program) || row.address,
@@ -286,6 +311,9 @@ function chatView(
         ...(archived ? { archived: true } : {}),
         ...(count !== undefined ? { resumeCount: count } : {}),
         ...(saved.title ? { caption: saved.title } : {}),
+        ...(saved.options?.model ? { model: saved.options.model } : {}),
+        ...(saved.options?.effort ? { effort: saved.options.effort } : {}),
+        ...(saved.options?.permissionMode ? { permissionMode: saved.options.permissionMode } : {}),
       },
     });
   }
@@ -398,6 +426,10 @@ export function observeCore(
   signal: AbortSignal,
   config?: NativeLaunch,
   history?: NativeChatIndex,
+  enrich?: (
+    launch: NativeLaunch,
+    input: HerdrSnapshotInput,
+  ) => Partial<Record<HerdrAgent, LaunchAgentExtras>>,
 ): Promise<HerdrSnapshot> {
   const all = input.includeFinished && !(input.chat && config?.archive);
   return withCore(path, all, signal, async (hello, list, request) => {
@@ -513,7 +545,7 @@ export function observeCore(
     return {
       coreId: hello.core.id,
       version: hello.version,
-      ...(launch ? { launch: launchChoices(launch) } : {}),
+      ...(launch ? { launch: launchChoices(launch, enrich?.(launch, input)) } : {}),
       terminals,
       hiddenFinished: list.hidden_finished,
       ...(conversation ? { conversation } : {}),
@@ -578,18 +610,25 @@ async function resumeFamily(
       if (!member.log || (member.parent && !parent) || archive.find(member.latest) !== member)
         throw new HerdrError({ reason: "history" });
       archive.check(member);
-      const params = launchParams(config, member.agent, parent?.address, member.id, member.log.id);
+      const params = launchParams(
+        config,
+        member.agent,
+        parent?.address,
+        member.id,
+        member.log.id,
+        member.options,
+      );
       const row = decodeTerminal(await request("terminal.run", params));
       if (
         !localAddress(row.address) ||
         row.state !== "live" ||
         row.labels?.tianshu_chat !== member.id ||
-        managedAgent(config, row, member.log.id) !== member.agent ||
+        managedAgent(config, row, member.log.id, member.options) !== member.agent ||
         (row.parent ?? null) !== (parent?.address ?? null)
       )
         throw new HerdrError({ reason: "uncertain" });
       const actual = handle(coreId, row);
-      archive.started(member.id, member.agent, actual, member.parent);
+      archive.started(member.id, member.agent, actual, member.parent, member.options);
       available.set(member.id, actual);
     }
     return available.get(saved.id)!;
@@ -637,18 +676,27 @@ export function controlCore(
         if (parent && !parentRecord) throw new HerdrError({ reason: "unavailable" });
         if (parent && !parentRecord?.log) await bindLog(config, coreId, parent, signal);
       }
-      const params = launchParams(config, action.agent, parent?.address, id);
+      const options: HerdrStartOptions | undefined =
+        action.model || action.effort || action.permissionMode
+          ? {
+              ...(action.model ? { model: action.model } : {}),
+              ...(action.effort ? { effort: action.effort } : {}),
+              ...(action.permissionMode ? { permissionMode: action.permissionMode } : {}),
+            }
+          : undefined;
+      const params = launchParams(config, action.agent, parent?.address, id, undefined, options);
       const row = decodeTerminal(await request("terminal.run", params));
       if (
         !localAddress(row.address) ||
-        managedAgent(config, row) !== action.agent ||
+        managedAgent(config, row, undefined, options) !== action.agent ||
         row.state !== "live" ||
         (id && row.labels?.tianshu_chat !== id) ||
         (row.parent ?? null) !== (parent?.address ?? null)
       )
         throw new HerdrError({ reason: "uncertain" });
       const actual = handle(coreId, row);
-      if (id && archive) archive.started(id, action.agent, actual, parentRecord?.id ?? null);
+      if (id && archive)
+        archive.started(id, action.agent, actual, parentRecord?.id ?? null, options);
       return actual;
     }
     const row = resolve(action.target);

@@ -626,6 +626,66 @@ it("discovers all Alma-supported Herdr CLIs and applies per-agent launch and res
       "thread-1",
     ]);
     expect(() => launchParams(launch, "hermes", undefined, undefined, "sess-1234")).toThrow();
+    expect(
+      launchParams(launch, "claude", undefined, undefined, undefined, {
+        model: "claude-opus-5-6",
+        effort: "high",
+        permissionMode: "bypass",
+      }).argv,
+    ).toEqual([
+      bins.claude,
+      "--dangerously-skip-permissions",
+      "--model",
+      "claude-opus-5-6",
+      "--effort",
+      "high",
+    ]);
+    expect(
+      launchParams(launch, "codex", undefined, undefined, undefined, {
+        model: "gpt-6.3-astra",
+        effort: "xhigh",
+        permissionMode: "bypass",
+      }).argv,
+    ).toEqual([
+      bins.codex,
+      "--no-daemon",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "--model",
+      "gpt-6.3-astra",
+      "-c",
+      "model_reasoning_effort=xhigh",
+    ]);
+    expect(
+      launchParams(launch, "grok", undefined, undefined, undefined, {
+        model: "grok-4.7",
+        effort: "high",
+        permissionMode: "bypass",
+      }).argv,
+    ).toEqual([bins.grok, "--always-approve", "--model", "grok-4.7", "--reasoning-effort", "high"]);
+    expect(
+      launchParams(launch, "pi", undefined, undefined, undefined, {
+        model: "auto/deepseek-v4.1-flash",
+        effort: "medium",
+        permissionMode: "bypass",
+      }).argv,
+    ).toEqual([
+      bins.pi,
+      "--approve",
+      "--model",
+      "auto/deepseek-v4.1-flash",
+      "--thinking",
+      "medium",
+    ]);
+    expect(() =>
+      launchParams(launch, "claude", undefined, undefined, undefined, {
+        model: "--evil",
+      }),
+    ).toThrow();
+    expect(() =>
+      launchParams(launch, "opencode", undefined, undefined, undefined, {
+        effort: "high",
+      }),
+    ).toThrow();
   } finally {
     NodeFS.rmSync(tmp, { recursive: true, force: true });
   }
