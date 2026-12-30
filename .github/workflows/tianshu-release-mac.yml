@@ -68,7 +68,7 @@ jobs:
   package_mac_arm64:
     name: Package macOS arm64
     needs: build_bundle
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - name: Checkout
