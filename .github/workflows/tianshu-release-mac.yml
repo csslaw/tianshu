@@ -68,7 +68,7 @@ jobs:
   package_mac_arm64:
     name: Package macOS arm64
     needs: build_bundle
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -114,13 +114,25 @@ jobs:
           name: js-bundle
           path: apps
 
+      - name: Select Xcode 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          XCODE_26="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -z "$XCODE_26" ]]; then
+            echo "Xcode 26 not found under /Applications" >&2
+            ls -la /Applications >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_26/Contents/Developer"
+          xcodebuild -version
+
       - name: Package macOS arm64 zip
         env:
           TIANSHU_BUILD_SEQ: ${{ github.run_number }}
           TIANSHU_BUILD_COMMIT: ${{ github.sha }}
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
         run: |
-          xcodebuild -version
           df -h /
           env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY \
             TIANSHU_BUILD_SEQ="${{ github.run_number }}" \
