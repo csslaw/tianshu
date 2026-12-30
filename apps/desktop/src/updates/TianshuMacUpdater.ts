@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- macOS direct updater needs Node child_process/crypto/fs/stream for ditto extraction, streaming SHA-256, detached .app swapping, and fetch with AbortSignal.timeout plus redirected response.url allowlist checks.
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalTimers:off -- macOS direct updater needs Node child_process/crypto/fs/stream for ditto extraction, streaming SHA-256, detached .app swapping, and fetch with separate connect/idle/total AbortController timers plus redirected response.url allowlist checks.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -30,6 +30,8 @@ const ALLOWED_GITHUB_ASSET_HOSTS = new Set([
 ]);
 const CHECK_FETCH_TIMEOUT_MS = 30_000;
 const DOWNLOAD_CONNECT_TIMEOUT_MS = 30_000;
+const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
+const DOWNLOAD_TOTAL_TIMEOUT_MS = 20 * 60_000;
 const DOWNLOAD_PROGRESS_MIN_INTERVAL_MS = 150;
 const SWAP_SCRIPT_FILE_NAME = "apply-update.sh";
 const SWAP_LOG_FILE_NAME = "apply-update.log";
@@ -40,7 +42,7 @@ export const TianshuBuildMarkerSchema = Schema.Struct({
   app: Schema.Literal("tianshu"),
   version: Schema.String,
   commit: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i))),
-  buildSeq: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  buildSeq: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   channel: Schema.optionalKey(Schema.String),
   updateFeedUrl: Schema.optionalKey(Schema.String),
   releaseRepo: Schema.optionalKey(Schema.String),
@@ -95,7 +97,7 @@ export type TianshuCheckResult =
     }
   | {
       readonly _tag: "up-to-date";
-      readonly manifest: TianshuReleaseManifest;
+      readonly manifest?: TianshuReleaseManifest;
     };
 
 export interface TianshuStagedDownload {
@@ -409,6 +411,9 @@ async function fetchManifestJson(feedUrl: string, allowLoopback: boolean): Promi
       message: "天枢更新清单重定向到了不被信任的地址。",
     });
   }
+  if (response.status === 404) {
+    return null;
+  }
   if (!response.ok) {
     throw new TianshuUpdateError({
       phase: "check",
@@ -418,13 +423,23 @@ async function fetchManifestJson(feedUrl: string, allowLoopback: boolean): Promi
   return (await response.json()) as unknown;
 }
 
+export interface TianshuDownloadTimeouts {
+  readonly connectMs?: number;
+  readonly idleMs?: number;
+  readonly totalMs?: number;
+}
+
 async function downloadZipWithVerification(args: {
   readonly manifest: TianshuReleaseManifest;
   readonly baseDir: string;
   readonly allowLoopback: boolean;
   readonly onProgress?: (percent: number) => void;
+  readonly timeouts?: TianshuDownloadTimeouts;
 }): Promise<TianshuStagedDownload> {
-  const { manifest, baseDir, allowLoopback, onProgress } = args;
+  const { manifest, baseDir, allowLoopback, onProgress, timeouts } = args;
+  const connectMs = timeouts?.connectMs ?? DOWNLOAD_CONNECT_TIMEOUT_MS;
+  const idleMs = timeouts?.idleMs ?? DOWNLOAD_IDLE_TIMEOUT_MS;
+  const totalMs = timeouts?.totalMs ?? DOWNLOAD_TOTAL_TIMEOUT_MS;
   if (!validateTianshuZipUrl(manifest.zipUrl, allowLoopback)) {
     throw new TianshuUpdateError({
       phase: "download",
@@ -441,12 +456,44 @@ async function downloadZipWithVerification(args: {
   await NodeFSP.mkdir(stagingDir, { recursive: true });
   await NodeFSP.rm(partPath, { force: true });
 
+  const controller = new AbortController();
+  let connectTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let totalTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearTimers = () => {
+    if (connectTimer !== undefined) {
+      clearTimeout(connectTimer);
+      connectTimer = undefined;
+    }
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+    if (totalTimer !== undefined) {
+      clearTimeout(totalTimer);
+      totalTimer = undefined;
+    }
+  };
+
   try {
+    connectTimer = setTimeout(() => {
+      controller.abort(
+        new TianshuUpdateError({
+          phase: "download",
+          message: "连接更新服务器超时，请稍后重试。",
+        }),
+      );
+    }, connectMs);
+
     const response = await fetch(manifest.zipUrl, {
       method: "GET",
       redirect: "follow",
-      signal: AbortSignal.timeout(DOWNLOAD_CONNECT_TIMEOUT_MS),
+      signal: controller.signal,
     });
+    clearTimeout(connectTimer);
+    connectTimer = undefined;
+
     const finalUrl = response.url || manifest.zipUrl;
     if (!validateTianshuZipUrl(finalUrl, allowLoopback)) {
       throw new TianshuUpdateError({
@@ -487,8 +534,33 @@ async function downloadZipWithVerification(args: {
       response.body as Parameters<typeof NodeStream.Readable.fromWeb>[0],
     );
 
+    const armIdleTimer = () => {
+      if (idleTimer !== undefined) {
+        clearTimeout(idleTimer);
+      }
+      idleTimer = setTimeout(() => {
+        const timeoutError = new TianshuUpdateError({
+          phase: "download",
+          message: "下载更新包中断（长时间无数据），请稍后重试。",
+        });
+        readable.destroy(timeoutError);
+        controller.abort(timeoutError);
+      }, idleMs);
+    };
+
+    totalTimer = setTimeout(() => {
+      const timeoutError = new TianshuUpdateError({
+        phase: "download",
+        message: "下载更新包总时长超时，请检查网络后重试。",
+      });
+      readable.destroy(timeoutError);
+      controller.abort(timeoutError);
+    }, totalMs);
+    armIdleTimer();
+
     await new Promise<void>((resolve, reject) => {
       readable.on("data", (chunk: Buffer | string) => {
+        armIdleTimer();
         const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
         receivedBytes += buffer.byteLength;
         if (receivedBytes > manifest.size) {
@@ -542,12 +614,15 @@ async function downloadZipWithVerification(args: {
   } catch (error) {
     await NodeFSP.rm(partPath, { force: true }).catch(() => undefined);
     throw error;
+  } finally {
+    clearTimers();
   }
 }
 
 export function makeTianshuMacUpdaterService(options: {
   readonly destroyAllWindows: Effect.Effect<void>;
   readonly exitApp: (code: number) => Effect.Effect<void>;
+  readonly downloadTimeouts?: TianshuDownloadTimeouts;
 }): TianshuMacUpdaterService {
   const readBuildMarker: TianshuMacUpdaterService["readBuildMarker"] = (resourcesPath) =>
     Effect.tryPromise({
@@ -574,6 +649,9 @@ export function makeTianshuMacUpdaterService(options: {
       try: () => fetchManifestJson(feedUrl, allowLoopback),
       catch: (cause) => toTianshuError("check", "检查更新失败，请稍后重试。", cause),
     });
+    if (rawJson === null) {
+      return { _tag: "up-to-date" as const };
+    }
 
     const manifest = yield* decodeManifest(rawJson).pipe(
       Effect.mapError(
@@ -617,6 +695,7 @@ export function makeTianshuMacUpdaterService(options: {
           baseDir,
           allowLoopback,
           ...(onProgress === undefined ? {} : { onProgress }),
+          ...(options.downloadTimeouts === undefined ? {} : { timeouts: options.downloadTimeouts }),
         }),
       catch: (cause) => toTianshuError("download", "下载更新包失败，请稍后重试。", cause),
     });

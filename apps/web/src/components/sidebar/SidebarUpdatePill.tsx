@@ -293,6 +293,86 @@ export async function updateAndRestartLocal(
   );
 }
 
+export function SidebarUpdateActionBanner() {
+  return isElectron ? <SidebarUpdateActionBannerContent /> : null;
+}
+
+function SidebarUpdateActionBannerContent() {
+  const state = useDesktopUpdateState();
+  const gt = useGT();
+  const [isActionPending, setIsActionPending] = useState(false);
+
+  const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
+  const isDownloading = state?.status === "downloading";
+  const localUpdateVersion =
+    state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
+  const everything = useUpdateEverything(localUpdateVersion);
+  const run = useUpdateEverythingRun();
+
+  const visible =
+    !everything.hasUpdates &&
+    run === null &&
+    (action === "download" || action === "install" || isDownloading);
+  if (!visible || !state) return null;
+
+  const version = state.downloadedVersion ?? state.availableVersion;
+  const isInteractionDisabled =
+    isDownloading || isActionPending || isDesktopUpdateButtonDisabled(state);
+  const label = isDownloading
+    ? typeof state.downloadPercent === "number" && Number.isFinite(state.downloadPercent)
+      ? gt("Updating {percent}%", {
+          percent: Math.min(100, Math.max(0, Math.floor(state.downloadPercent))),
+        })
+      : gt("Updating…")
+    : gt("Update now");
+  const iconStatus: DesktopUpdateStatusIconState = isDownloading
+    ? "downloading"
+    : action === "install"
+      ? "downloaded"
+      : "available";
+
+  const handleClick = async () => {
+    const bridge = window.desktopBridge;
+    if (!bridge || isInteractionDisabled) return;
+    setIsActionPending(true);
+    try {
+      await updateAndRestartLocal(bridge, state, {
+        confirm: (message) =>
+          ensureLocalApi().dialogs.confirm(message, { initialFocus: "confirm" }),
+      });
+    } finally {
+      setIsActionPending(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      data-testid="sidebar-update-action-banner"
+      aria-disabled={isInteractionDisabled || undefined}
+      className={cn(
+        "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg bg-sidebar-control-surface px-2.5 text-xs font-medium text-sidebar-foreground outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
+        isInteractionDisabled
+          ? "cursor-not-allowed opacity-80"
+          : "cursor-pointer hover:bg-sidebar-row-hover",
+      )}
+      onClick={() => void handleClick()}
+    >
+      <span className="flex min-w-0 items-center gap-1.5">
+        <DesktopUpdateStatusIcon
+          downloadPercent={state.downloadPercent ?? null}
+          isCheckAnimating={false}
+          status={iconStatus}
+        />
+        <span className="truncate">{label}</span>
+      </span>
+      {version ? (
+        <span className="shrink-0 truncate text-2xs text-muted-foreground">{version}</span>
+      ) : null}
+    </button>
+  );
+}
+
 export function SidebarUpdatePill() {
   return <SidebarUpdateControl />;
 }
@@ -540,19 +620,6 @@ function SidebarUpdateControl() {
     );
   }
 
-  const showCompactActionLabel =
-    !runsEverything && !isRunningEverything && (action === "download" || action === "install");
-  const showCompactDownloadingLabel = !runsEverything && !isRunningEverything && isDownloading;
-  const compactLabel = showCompactActionLabel
-    ? gt("Update now")
-    : showCompactDownloadingLabel
-      ? typeof state?.downloadPercent === "number" && Number.isFinite(state.downloadPercent)
-        ? gt("Updating {percent}%", {
-            percent: Math.min(100, Math.max(0, Math.floor(state.downloadPercent))),
-          })
-        : gt("Updating…")
-      : null;
-
   const updateButton = (
     <button
       type="button"
@@ -563,10 +630,7 @@ function SidebarUpdateControl() {
       }
       aria-disabled={isInteractionDisabled || undefined}
       className={cn(
-        "inline-flex items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
-        compactLabel !== null
-          ? "h-8 gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap"
-          : "size-8",
+        "inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
         isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
         showUpdateIconState
           ? cn(
@@ -604,7 +668,6 @@ function SidebarUpdateControl() {
       }}
     >
       {statusIcon}
-      {compactLabel !== null ? <span>{compactLabel}</span> : null}
     </button>
   );
 

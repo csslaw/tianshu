@@ -195,6 +195,7 @@ jobs:
             gh release create "$RELEASE_TAG" \
               "$ZIP_PATH" \
               release/latest-mac-arm64.json \
+              --target "${{ github.sha }}" \
               --title "$TITLE" \
               --notes-file "$NOTES_MD" \
               --latest

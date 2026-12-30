@@ -4,7 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
-import { SidebarUpdatePill } from "./SidebarUpdatePill";
+import { SidebarUpdateActionBanner, SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
 const mocks = vi.hoisted(() => {
@@ -235,13 +235,80 @@ describe("SidebarUpdatePill one-click update", () => {
     await using screen = await render(<SidebarUpdatePill />);
 
     const button = screen.getByRole("button", { name: /ready to download/i });
-    await expect.element(button).toHaveTextContent("Update now");
     await userEvent.click(button);
 
     await vi.waitFor(() => {
       expect(mocks.confirm).toHaveBeenCalledTimes(1);
       expect(downloadUpdate).toHaveBeenCalledTimes(1);
       expect(installUpdate).toHaveBeenCalledTimes(1);
+      expect(installUpdate).toHaveBeenCalledWith("0.1.11+42");
+    });
+  });
+
+  it("renders a full-width Update now banner without overflowing a narrow 200px footer", async () => {
+    const update = availableUpdate("0.1.11+42");
+    setup(update);
+    const downloadedState: DesktopUpdateState = {
+      ...update,
+      status: "downloaded",
+      downloadedVersion: "0.1.11+42",
+      downloadPercent: 100,
+    };
+    const downloadUpdate = vi.fn(async () => ({
+      accepted: true,
+      completed: true,
+      state: downloadedState,
+    }));
+    const installUpdate = vi.fn(async () => ({
+      accepted: true,
+      completed: true,
+      state: downloadedState,
+    }));
+    using _bridge = installBridge({ downloadUpdate, installUpdate });
+    await using screen = await render(
+      <div data-testid="narrow-footer" style={{ width: "200px" }}>
+        <SidebarUpdateActionBanner />
+        <ul
+          data-testid="narrow-utility-row"
+          style={{ display: "flex", alignItems: "center", gap: "4px" }}
+        >
+          <li>
+            <button type="button" style={{ width: "32px", height: "32px" }}>
+              A
+            </button>
+          </li>
+          <li>
+            <button type="button" style={{ width: "32px", height: "32px" }}>
+              B
+            </button>
+          </li>
+          <li>
+            <button type="button" style={{ width: "32px", height: "32px" }}>
+              C
+            </button>
+          </li>
+          <li>
+            <button type="button" style={{ width: "32px", height: "32px" }}>
+              D
+            </button>
+          </li>
+          <SidebarUpdatePill />
+        </ul>
+      </div>,
+    );
+
+    const banner = screen.getByTestId("sidebar-update-action-banner");
+    await expect.element(banner).toBeVisible();
+    await expect.element(banner.getByText("Update now")).toBeVisible();
+    await expect.element(banner.getByText("0.1.11+42")).toBeVisible();
+
+    const row = screen.getByTestId("narrow-utility-row").element();
+    expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+
+    await userEvent.click(banner);
+    await vi.waitFor(() => {
+      expect(mocks.confirm).toHaveBeenCalledTimes(1);
+      expect(downloadUpdate).toHaveBeenCalledTimes(1);
       expect(installUpdate).toHaveBeenCalledWith("0.1.11+42");
     });
   });
@@ -284,13 +351,15 @@ describe("SidebarUpdatePill one-click update", () => {
     expect(installUpdate).not.toHaveBeenCalled();
   });
 
-  it("shows compact progress text while downloading", async () => {
+  it("shows compact progress text on the banner while downloading", async () => {
     setup({
       ...availableUpdate("0.1.11+42"),
       status: "downloading",
       downloadPercent: 42.8,
     });
-    await using screen = await render(<SidebarUpdatePill />);
-    await expect.element(screen.getByRole("button")).toHaveTextContent("Updating 42%");
+    await using screen = await render(<SidebarUpdateActionBanner />);
+    await expect
+      .element(screen.getByTestId("sidebar-update-action-banner").getByText("Updating 42%"))
+      .toBeVisible();
   });
 });

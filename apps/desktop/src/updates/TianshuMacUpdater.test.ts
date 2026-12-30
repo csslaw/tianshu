@@ -285,6 +285,30 @@ describe("TianshuMacUpdater pure helpers", () => {
     assert.equal(legacy.version, "0.1.11");
     assert.isUndefined(legacy.updateFeedUrl);
 
+    const localBuild = decodeMarker({
+      app: "tianshu",
+      version: "0.1.11",
+      commit: COMMIT_A,
+      buildSeq: 0,
+      channel: "main",
+      updateFeedUrl:
+        "https://github.com/doctorllll/tianshu/releases/latest/download/latest-mac-arm64.json",
+      releaseRepo: "doctorllll/tianshu",
+    });
+    assert.equal(localBuild.buildSeq, 0);
+    assert.isTrue(
+      TianshuMacUpdater.isNewerTianshuRelease(
+        localBuild,
+        makeManifest({ version: "0.1.11", commit: COMMIT_B, buildSeq: 1 }),
+      ),
+    );
+    assert.isFalse(
+      TianshuMacUpdater.isNewerTianshuRelease(
+        localBuild,
+        makeManifest({ version: "0.1.11", commit: COMMIT_A, buildSeq: 1 }),
+      ),
+    );
+
     const decodeManifest = Schema.decodeUnknownSync(TianshuMacUpdater.TianshuReleaseManifestSchema);
     assert.equal(decodeManifest(makeManifest()).buildSeq, 43);
     assert.throws(() => decodeManifest(makeManifest({ sha256: "not-a-sha" })));
@@ -629,5 +653,123 @@ describe("TianshuMacUpdater live operations", () => {
         yield* Effect.promise(() => NodeFSP.rm(tempDir, { recursive: true, force: true }));
       }
     }),
+  );
+
+  it.live("treats HTTP 404 before first release as up-to-date", () =>
+    Effect.gen(function* () {
+      const server = yield* Effect.promise(() =>
+        startLocalServer((_req, res) => {
+          res.writeHead(404);
+          res.end("Not Found");
+        }),
+      );
+      try {
+        const service = TianshuMacUpdater.makeTianshuMacUpdaterService({
+          destroyAllWindows: Effect.void,
+          exitApp: () => Effect.void,
+        });
+        const result = yield* service.check({
+          marker: { app: "tianshu", version: "0.1.11", buildSeq: 0, commit: COMMIT_A },
+          feedUrl: `${server.baseUrl}/latest-mac-arm64.json`,
+          allowLoopback: true,
+        });
+        assert.equal(result._tag, "up-to-date");
+      } finally {
+        yield* Effect.promise(() => server.close());
+      }
+    }),
+  );
+
+  it.live(
+    "completes streaming downloads that outlive connectMs and aborts stalled downloads past idleMs",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tianshu-stream-timeout-")),
+        );
+        const part1 = Buffer.from("chunk-one-payload-");
+        const part2 = Buffer.from("chunk-two-payload");
+        const fullPayload = Buffer.concat([part1, part2]);
+        const openResponses: Array<NodeHttp.ServerResponse> = [];
+
+        const server = yield* Effect.promise(() =>
+          startLocalServer((req, res) => {
+            if (req.url === "/slow-ok.zip") {
+              res.writeHead(200, { "Content-Type": "application/zip" });
+              res.write(part1);
+              NodeChildProcess.execFile("/bin/sleep", ["0.25"], () => {
+                if (!res.destroyed) {
+                  res.end(part2);
+                }
+              });
+              return;
+            }
+            if (req.url === "/stalled.zip") {
+              openResponses.push(res);
+              res.writeHead(200, { "Content-Type": "application/zip" });
+              res.write(part1);
+              return;
+            }
+            res.writeHead(404);
+            res.end();
+          }),
+        );
+
+        try {
+          const service = TianshuMacUpdater.makeTianshuMacUpdaterService({
+            destroyAllWindows: Effect.void,
+            exitApp: () => Effect.void,
+            downloadTimeouts: {
+              connectMs: 120,
+              idleMs: 1_500,
+              totalMs: 5_000,
+            },
+          });
+
+          const okManifest = makeManifest({
+            zipUrl: `${server.baseUrl}/slow-ok.zip`,
+            sha256: sha256Hex(fullPayload),
+            size: fullPayload.byteLength,
+          });
+          const staged = yield* service.download({
+            manifest: okManifest,
+            baseDir: tempDir,
+            allowLoopback: true,
+          });
+          assert.equal(
+            yield* Effect.promise(() => NodeFSP.readFile(staged.zipPath, "utf8")),
+            fullPayload.toString("utf8"),
+          );
+
+          const stalledManifest = makeManifest({
+            zipUrl: `${server.baseUrl}/stalled.zip`,
+            sha256: sha256Hex(fullPayload),
+            size: fullPayload.byteLength,
+          });
+          const stalledService = TianshuMacUpdater.makeTianshuMacUpdaterService({
+            destroyAllWindows: Effect.void,
+            exitApp: () => Effect.void,
+            downloadTimeouts: {
+              connectMs: 5_000,
+              idleMs: 40,
+              totalMs: 5_000,
+            },
+          });
+          const exit = yield* stalledService
+            .download({
+              manifest: stalledManifest,
+              baseDir: tempDir,
+              allowLoopback: true,
+            })
+            .pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(exit));
+        } finally {
+          for (const res of openResponses) {
+            res.destroy();
+          }
+          yield* Effect.promise(() => server.close());
+          yield* Effect.promise(() => NodeFSP.rm(tempDir, { recursive: true, force: true }));
+        }
+      }),
   );
 });
