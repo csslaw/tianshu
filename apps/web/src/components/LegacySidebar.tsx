@@ -301,6 +301,7 @@ import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import { SidebarSubtasksContext } from "../sidebarSubtasksContext";
 import {
   buildSubtaskTree,
+  filterSidebarOrchestrationThreads,
   groupSidebarWithSubtasks,
   subtaskThreadKey,
   mutateSubtasks,
@@ -4098,11 +4099,8 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
   const roomThreadKeys = useCollabRoomThreadKeys(primaryEnvId);
   const workflowThreadKeys = useDynamicWorkflowThreadKeys(primaryEnvId);
   const swarmThreadKeys = useSwarmThreadKeys(primaryEnvId);
-  const liveSidebarThreads = allLiveThreads.filter((thread) => {
-    if (thread.id.startsWith("thread:wf:") || thread.id.startsWith("thread:swarm:")) return false;
-    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-    return !roomThreadKeys.has(key) && !workflowThreadKeys.has(key) && !swarmThreadKeys.has(key);
-  });
+  const orchestrationFilter = { roomThreadKeys, workflowThreadKeys, swarmThreadKeys };
+  const liveSidebarThreads = filterSidebarOrchestrationThreads(allLiveThreads, orchestrationFilter);
   const archiveEnvironmentIds = (() => [
     ...new Set(liveSidebarThreads.map((thread) => thread.environmentId)),
   ])();
@@ -4116,8 +4114,9 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
         }),
       ),
     );
-    for (const thread of liveSidebarThreads) all.set(subtaskThreadKey(thread), thread);
-    return [...all.values()];
+    // Keep live hidden parents in the map until ancestry filtering completes.
+    for (const thread of allLiveThreads) all.set(subtaskThreadKey(thread), thread);
+    return filterSidebarOrchestrationThreads([...all.values()], orchestrationFilter);
   })();
   const subtaskTree = (() => buildSubtaskTree(sidebarThreads))();
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);

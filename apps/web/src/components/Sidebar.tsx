@@ -257,6 +257,7 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { CollabRoomsSidebarSection } from "./rooms/CollabRoomsSidebarSection";
+import { filterSidebarOrchestrationThreads } from "../sidebarSubtasks";
 import { useCollabRoomThreadKeys } from "../state/collabRooms";
 import { useDynamicWorkflowThreadKeys } from "../state/dynamicWorkflows";
 import { useSwarmThreadKeys } from "../state/swarms";
@@ -1125,10 +1126,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const roomThreadKeys = useCollabRoomThreadKeys(primaryEnvId);
   const workflowThreadKeys = useDynamicWorkflowThreadKeys(primaryEnvId);
   const swarmThreadKeys = useSwarmThreadKeys(primaryEnvId);
-  const threads = allThreads.filter((thread) => {
-    if (thread.id.startsWith("thread:wf:") || thread.id.startsWith("thread:swarm:")) return false;
-    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-    return !roomThreadKeys.has(key) && !workflowThreadKeys.has(key) && !swarmThreadKeys.has(key);
+  const threads = filterSidebarOrchestrationThreads(allThreads, {
+    roomThreadKeys,
+    workflowThreadKeys,
+    swarmThreadKeys,
   });
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =

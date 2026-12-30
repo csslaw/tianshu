@@ -5,6 +5,7 @@ import { makeThreadFixture } from "./test-fixtures";
 import { testUiLocale } from "../test/uiLocale";
 import {
   buildSubtaskTree,
+  filterSidebarOrchestrationThreads,
   groupSidebarWithSubtasks,
   subtaskDescendants,
   subtaskThreadKey,
@@ -187,5 +188,213 @@ describe("subtask inbox and archive lifecycle", () => {
     );
     expect(calls).toEqual([1, 2, 3, 4]);
     expect(failures.map((f) => f.thread)).toEqual([2, 3]);
+  });
+});
+
+describe("orchestration thread filtering", () => {
+  it("excludes collab room members and their nested subagents before building the subtask tree", () => {
+    const roomMember = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("thread:room:room-1:0"),
+      title: "Room · Codex",
+    });
+    const scanSubagent = child("thread:subagent:scan", {
+      lineage: {
+        parentThreadId: roomMember.id,
+        rootThreadId: roomMember.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const grandchild = child("thread:subagent:grandchild", {
+      lineage: {
+        parentThreadId: scanSubagent.id,
+        rootThreadId: roomMember.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const normal = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("normal"),
+      title: "Normal",
+    });
+    const filtered = filterSidebarOrchestrationThreads(
+      [roomMember, scanSubagent, grandchild, normal],
+      { roomThreadKeys: new Set([subtaskThreadKey(roomMember)]) },
+    );
+    expect(filtered.map((t) => t.id)).toEqual([normal.id]);
+    expect(buildSubtaskTree(filtered).roots.map((t) => t.id)).toEqual([normal.id]);
+  });
+
+  it("excludes attached pre-existing room threads and their descendants while keeping unrelated threads", () => {
+    const attached = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("attached-uuid"),
+      title: "Attached room chat",
+    });
+    const sub = child("thread:subagent:attached-sub", {
+      lineage: {
+        parentThreadId: attached.id,
+        rootThreadId: attached.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const subGrandchild = child("thread:subagent:attached-grand", {
+      lineage: {
+        parentThreadId: sub.id,
+        rootThreadId: attached.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const forkFromAttached = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("fork-of-attached"),
+      lineage: {
+        parentThreadId: attached.id,
+        rootThreadId: attached.id,
+        relationshipToParent: "fork",
+      },
+    });
+    const subOfFork = child("thread:subagent:fork-sub", {
+      lineage: {
+        parentThreadId: forkFromAttached.id,
+        rootThreadId: attached.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const filtered = filterSidebarOrchestrationThreads(
+      [attached, sub, subGrandchild, forkFromAttached, subOfFork],
+      { roomThreadKeys: new Set([subtaskThreadKey(attached)]) },
+    );
+    expect(filtered.map((t) => t.id)).toEqual([forkFromAttached.id, subOfFork.id]);
+    expect(buildSubtaskTree(filtered).roots.map((t) => t.id)).toEqual([forkFromAttached.id]);
+  });
+
+  it("excludes orphaned subagents whose missing parent/root is a reserved room, workflow, or swarm id", () => {
+    const fromRoom = child("thread:subagent:orphan-room", {
+      lineage: {
+        parentThreadId: ThreadId.make("thread:room:deleted:0"),
+        rootThreadId: ThreadId.make("thread:room:deleted:0"),
+        relationshipToParent: "subagent",
+      },
+    });
+    const fromWf = child("thread:subagent:orphan-wf", {
+      lineage: {
+        parentThreadId: ThreadId.make("thread:wf:run-1:0"),
+        rootThreadId: ThreadId.make("thread:wf:run-1:0"),
+        relationshipToParent: "subagent",
+      },
+    });
+    const fromSwarm = child("thread:subagent:orphan-swarm", {
+      lineage: {
+        parentThreadId: ThreadId.make("thread:swarm:sw-1:worker"),
+        rootThreadId: ThreadId.make("thread:swarm:sw-1:worker"),
+        relationshipToParent: "subagent",
+      },
+    });
+    const wfMember = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("thread:wf:run-1:0"),
+    });
+    const swarmMember = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("thread:swarm:sw-1:worker"),
+    });
+    const normal = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("keep-me"),
+    });
+    const filtered = filterSidebarOrchestrationThreads(
+      [fromRoom, fromWf, fromSwarm, wfMember, swarmMember, normal],
+      { roomThreadKeys: new Set() },
+    );
+    expect(filtered.map((t) => t.id)).toEqual([normal.id]);
+  });
+
+  it("excludes archived room members with live subagents while preserving archived normal parents with live subagents", () => {
+    const archivedRoom = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("thread:room:room-arch:0"),
+      archivedAt: "2026-10-05",
+    });
+    const liveRoomSub = child("thread:subagent:arch-room-sub", {
+      lineage: {
+        parentThreadId: archivedRoom.id,
+        rootThreadId: archivedRoom.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const archivedNormal = { ...parent, archivedAt: "2026-10-05" };
+    const liveNormalSub = child("live-normal-sub");
+    const filtered = filterSidebarOrchestrationThreads(
+      [archivedRoom, liveRoomSub, archivedNormal, liveNormalSub],
+      { roomThreadKeys: new Set([subtaskThreadKey(archivedRoom)]) },
+    );
+    expect(filtered.map((t) => t.id)).toEqual([archivedNormal.id, liveNormalSub.id]);
+    expect(buildSubtaskTree(filtered).roots.map((t) => t.id)).toEqual([archivedNormal.id]);
+  });
+
+  it("excludes side chats by default and cross-environment delegated children of room members", () => {
+    const remoteEnv = EnvironmentId.make("remote");
+    const roomMember = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("thread:room:room-x:0"),
+    });
+    const sideChat = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("side-chat"),
+      lineage: {
+        parentThreadId: parent.id,
+        rootThreadId: parent.id,
+        relationshipToParent: null,
+        sideChat: true,
+      },
+    });
+    const delegatedChild = makeThreadFixture({
+      environmentId: remoteEnv,
+      id: ThreadId.make("delegated-from-room"),
+      delegatedFrom: {
+        environmentId: env,
+        threadId: roomMember.id,
+        title: "Room · Codex",
+      },
+    });
+    const normal = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("visible"),
+    });
+    const filtered = filterSidebarOrchestrationThreads(
+      [roomMember, sideChat, delegatedChild, normal],
+      { roomThreadKeys: new Set([subtaskThreadKey(roomMember)]) },
+    );
+    expect(filtered.map((t) => t.id)).toEqual([normal.id]);
+  });
+
+  it("handles cyclic parent chains without hanging or hiding unrelated threads", () => {
+    const a = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("cyc-a"),
+      lineage: {
+        parentThreadId: ThreadId.make("cyc-b"),
+        rootThreadId: ThreadId.make("cyc-b"),
+        relationshipToParent: "subagent",
+      },
+    });
+    const b = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("cyc-b"),
+      lineage: {
+        parentThreadId: a.id,
+        rootThreadId: a.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const normal = makeThreadFixture({
+      environmentId: env,
+      id: ThreadId.make("safe"),
+    });
+    const filtered = filterSidebarOrchestrationThreads([a, b, normal], {
+      roomThreadKeys: new Set(),
+    });
+    expect(filtered.map((t) => t.id)).toEqual([a.id, b.id, normal.id]);
   });
 });

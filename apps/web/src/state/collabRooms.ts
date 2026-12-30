@@ -53,9 +53,16 @@ export function useCollabRoomThreadKeys(environmentId: EnvironmentId | null): Re
         .map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id))),
     );
   }
-  return new Set(
+  const keys = new Set(
     rooms.flatMap((room) =>
       room.members.map((member) => scopedThreadKey(scopeThreadRef(environmentId, member.threadId))),
     ),
   );
+  // The sidebar only subscribes to the primary environment's rooms; hide reserved room ids from other environments too.
+  for (const shell of shells) {
+    if (shell.environmentId !== environmentId && shell.id.startsWith("thread:room:")) {
+      keys.add(scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id)));
+    }
+  }
+  return keys;
 }

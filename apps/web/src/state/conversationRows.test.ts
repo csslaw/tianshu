@@ -75,3 +75,40 @@ it("hides reserved member IDs while loading, then respects intentional room remo
     plain,
   ]);
 });
+
+it("hides subagents spawned by room members from conversation rows", () => {
+  const fromGenerated = makeThreadFixture({
+    ...project,
+    id: ThreadId.make("thread:subagent:scan"),
+    lineage: {
+      parentThreadId: first.id,
+      rootThreadId: first.id,
+      relationshipToParent: "subagent",
+    },
+  });
+  const fromLinked = makeThreadFixture({
+    ...project,
+    id: ThreadId.make("thread:subagent:linked-scan"),
+    lineage: {
+      parentThreadId: linked.id,
+      rootThreadId: linked.id,
+      relationshipToParent: "subagent",
+    },
+  });
+  const grandchild = makeThreadFixture({
+    ...project,
+    id: ThreadId.make("thread:subagent:grandchild"),
+    lineage: {
+      parentThreadId: fromLinked.id,
+      rootThreadId: linked.id,
+      relationshipToParent: "subagent",
+    },
+  });
+  const result = conversationRows(
+    [first, linked, fromGenerated, fromLinked, grandchild, plain, remote],
+    [room],
+    environmentId,
+    project,
+  );
+  expect(result.threads).toEqual([plain, remote]);
+});

@@ -1,4 +1,5 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { SidebarThreadSummary } from "./types";
 import type { SidebarProjectSnapshot } from "./sidebarProjectGrouping";
 import type { ThreadPlacements } from "./sidebarThreadPlacement";
@@ -8,8 +9,96 @@ type SubtaskThread = Pick<
   SidebarThreadSummary,
   "id" | "environmentId" | "lineage" | "archivedAt" | "deletedAt"
 >;
+type OrchestrationFilterThread = Pick<SidebarThreadSummary, "id" | "environmentId" | "lineage"> &
+  Partial<Pick<SidebarThreadSummary, "delegatedFrom">>;
+
+export interface SidebarOrchestrationFilter {
+  readonly roomThreadKeys: ReadonlySet<string>;
+  readonly workflowThreadKeys?: ReadonlySet<string>;
+  readonly swarmThreadKeys?: ReadonlySet<string>;
+  /** Side chats live inside their parent's drawer, never in top-level sidebar lists. Defaults to true. */
+  readonly hideSideChats?: boolean;
+}
+
+const isAlwaysHiddenThreadId = (id: string) =>
+  id.startsWith("thread:wf:") || id.startsWith("thread:swarm:");
+
+const isReservedContainerThreadId = (id: string) =>
+  id.startsWith("thread:room:") || isAlwaysHiddenThreadId(id);
+
 export const subtaskThreadKey = (thread: Pick<SubtaskThread, "id" | "environmentId">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+
+export function filterSidebarOrchestrationThreads<T extends OrchestrationFilterThread>(
+  threads: readonly T[],
+  filter: SidebarOrchestrationFilter,
+): T[] {
+  const byKey = new Map(threads.map((thread) => [subtaskThreadKey(thread), thread]));
+  const hideSideChats = filter.hideSideChats ?? true;
+  const isDirectHidden = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    if (isAlwaysHiddenThreadId(threadId)) return true;
+    const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+    return (
+      filter.roomThreadKeys.has(key) ||
+      filter.workflowThreadKeys?.has(key) === true ||
+      filter.swarmThreadKeys?.has(key) === true
+    );
+  };
+  const isHiddenAncestor = (environmentId: EnvironmentId, threadId: ThreadId) =>
+    isReservedContainerThreadId(threadId) || isDirectHidden(environmentId, threadId);
+
+  const isHidden = (thread: T): boolean => {
+    if (isDirectHidden(thread.environmentId, thread.id)) return true;
+    if (hideSideChats && thread.lineage.sideChat === true) return true;
+    const visited = new Set<string>([subtaskThreadKey(thread)]);
+    let cursor: OrchestrationFilterThread | undefined = thread;
+    while (cursor !== undefined) {
+      // MCP-launched threads can carry `delegatedFrom: null` at runtime.
+      if (cursor.delegatedFrom != null) {
+        const delEnv = cursor.delegatedFrom.environmentId;
+        const delId = cursor.delegatedFrom.threadId;
+        if (isHiddenAncestor(delEnv, delId)) return true;
+        const delKey = scopedThreadKey(scopeThreadRef(delEnv, delId));
+        if (!visited.has(delKey)) {
+          visited.add(delKey);
+          const delParent = byKey.get(delKey);
+          if (delParent !== undefined) {
+            if (isDirectHidden(delParent.environmentId, delParent.id)) return true;
+            if (
+              delParent.lineage.relationshipToParent === "subagent" ||
+              delParent.lineage.sideChat === true ||
+              delParent.delegatedFrom != null
+            ) {
+              cursor = delParent;
+              continue;
+            }
+          }
+        }
+      }
+      // Never walk through an explicit user fork into a room member.
+      if (cursor.lineage.relationshipToParent !== "subagent" && cursor.lineage.sideChat !== true) {
+        break;
+      }
+      const parentId = cursor.lineage.parentThreadId;
+      if (parentId !== null) {
+        if (isHiddenAncestor(cursor.environmentId, parentId)) return true;
+        const parentKey = scopedThreadKey(scopeThreadRef(cursor.environmentId, parentId));
+        if (visited.has(parentKey)) break;
+        visited.add(parentKey);
+        const parent = byKey.get(parentKey);
+        if (parent !== undefined) {
+          cursor = parent;
+          continue;
+        }
+      }
+      if (isHiddenAncestor(cursor.environmentId, cursor.lineage.rootThreadId)) return true;
+      break;
+    }
+    return false;
+  };
+
+  return threads.filter((thread) => !isHidden(thread));
+}
 export function buildSubtaskTree<T extends SubtaskThread>(threads: readonly T[]) {
   const byKey = new Map(threads.filter((t) => !t.deletedAt).map((t) => [subtaskThreadKey(t), t]));
   const parentByKey = new Map<string, T>();

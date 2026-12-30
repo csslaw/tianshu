@@ -2,6 +2,9 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import type { CollabRoom, EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import { inboxReason, inboxReasons } from "../workbenchInbox";
 
+const isReservedContainerThreadId = (id: string) =>
+  id.startsWith("thread:room:") || id.startsWith("thread:wf:") || id.startsWith("thread:swarm:");
+
 // A deleted room deliberately leaves its conversations behind. Consult membership,
 // including attached sessions without the reserved prefix, as soon as it is available.
 export function conversationRows(
@@ -11,9 +14,45 @@ export function conversationRows(
   project: ScopedProjectRef | null,
 ) {
   const memberIds = new Set((rooms ?? []).flatMap((room) => room.members.map((m) => m.threadId)));
+  const envById = new Map(
+    shells
+      .filter((t) => environmentId === null || t.environmentId === environmentId)
+      .map((t) => [t.id, t]),
+  );
+  const hasHiddenRoomAncestor = (thread: EnvironmentThreadShell): boolean => {
+    if (thread.lineage.relationshipToParent !== "subagent" && thread.lineage.sideChat !== true) {
+      return false;
+    }
+    const visited = new Set<string>([thread.id]);
+    let cursor: EnvironmentThreadShell | undefined = thread;
+    while (cursor !== undefined) {
+      if (cursor.lineage.relationshipToParent !== "subagent" && cursor.lineage.sideChat !== true) {
+        return false;
+      }
+      const parentId = cursor.lineage.parentThreadId;
+      if (parentId !== null) {
+        if (memberIds.has(parentId) || isReservedContainerThreadId(parentId)) return true;
+        if (visited.has(parentId)) return false;
+        visited.add(parentId);
+        const parent = envById.get(parentId);
+        if (parent !== undefined) {
+          cursor = parent;
+          continue;
+        }
+      }
+      return (
+        memberIds.has(cursor.lineage.rootThreadId) ||
+        isReservedContainerThreadId(cursor.lineage.rootThreadId)
+      );
+    }
+    return false;
+  };
   const threads = shells.filter((thread) => {
     if (environmentId !== null && thread.environmentId !== environmentId) return true;
-    return rooms === null ? !thread.id.startsWith("thread:room:") : !memberIds.has(thread.id);
+    if (rooms === null ? thread.id.startsWith("thread:room:") : memberIds.has(thread.id)) {
+      return false;
+    }
+    return !hasHiddenRoomAncestor(thread);
   });
   const roomRows: Array<{ room: CollabRoom; status: string; updatedAt: string }> = [];
   if (!rooms || !project || environmentId !== project.environmentId) return { threads, roomRows };
