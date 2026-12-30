@@ -60,6 +60,9 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private int navigation,fullFloor;
     private String failedDesk,failedFull;
+    private WebView retriedView;
+    private String retriedUrl;
+    private int retriedNavigation;
     private boolean resumed,probeAgain,resetRoute;
     private boolean reconnecting;
     private int missed;
@@ -76,7 +79,8 @@ public final class MainActivity extends Activity {
             full=createView();full.loadUrl(origin+"/rooms/");
         }
     };
-    private TextView alerts, warning,route;
+    private TextView alerts,warning,route,up,home,brandTitle;
+    private boolean pendingActivity;
     private ConnectivityManager.NetworkCallback networks;
     private final SharedPreferences.OnSharedPreferenceChangeListener watchChange=(prefs,key)->{
         if ("watch".equals(key)||"watchEnabled".equals(key)) updateWatch();
@@ -92,7 +96,7 @@ public final class MainActivity extends Activity {
     };
     private void lostSession(){
         if(closed||web==null)return;
-        web.clearCache(true);dropWeb();pending=null;origin=null;
+        web.clearCache(true);dropWeb();pending=null;pendingActivity=false;origin=null;
         WatchService.stopWatching(this);
         Link.forget(this);
         getSystemService(NotificationManager.class).cancelAll();
@@ -135,6 +139,8 @@ public final class MainActivity extends Activity {
         }
     }
     private String notification(Intent intent) {
+        pendingActivity=intent.getBooleanExtra("recentActivity",false);
+        intent.removeExtra("recentActivity");
         String id=intent.getStringExtra("threadId");
         intent.removeExtra("threadId");
         return id!=null && id.length()>0 && id.length()<=512 ? id : null;
@@ -143,7 +149,8 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         String id=notification(intent);
-        if (id==null || !Link.isPaired(this)) return;
+        if(!Link.isPaired(this)){pendingActivity=false;return;}
+        if(id==null&&!pendingActivity)return;
         pending=id;
         if (web!=null) openDesk();
         else if (!busy) connect(null,null,null,null);
@@ -231,7 +238,8 @@ public final class MainActivity extends Activity {
         name.setPadding(dp(13),0,0,0);
         add(name,label("天枢随行",23,INK,true),0);
         add(name,label("移动工作台",13,MUTED,false),3);
-        brand.addView(name);
+        brand.addView(name,grow());
+        brand.addView(tap("关于",v->About.show(this)));
         add(inner,brand,0);
         add(inner,label(title,25,INK,true),26);
         add(inner,label(sub,14,MUTED,false),9);
@@ -314,15 +322,15 @@ public final class MainActivity extends Activity {
                     if(resumed)root.postDelayed(retryConnect,9000);
                     LinearLayout p=page("正在尝试恢复连接",issue(ex,"请确认电脑没有休眠，且天枢随行正在运行。若配对已失效，请重新扫码。"));
                     add(p,mainButton("立即重试",v->connect(null,null,null,null)),24);
-                    add(p,tap("取消配对并重新扫码",v->confirmForget()),8);
+                    add(p,tap("清除本机配对",v->confirmForget()),8);
                 });
             }
         });
     }
     private void confirmForget() {
-        new AlertDialog.Builder(this).setTitle("取消这台手机的配对？")
-            .setMessage("将停止任务提醒，清除本机连接凭证和网页缓存。电脑上正在运行的任务会继续。")
-            .setNegativeButton("取消",null).setPositiveButton("取消配对",(dialog,id)->{
+        new AlertDialog.Builder(this).setTitle("清除本机配对？")
+            .setMessage("这会停止提醒，清除手机上的连接凭证和网页缓存。电脑上的任务会继续。\n\n如需重新扫码，请先在电脑「手机连接」中选择「解除手机授权」。仅清除本机配对不会撤销电脑端授权。")
+            .setNegativeButton("取消",null).setPositiveButton("清除本机配对",(dialog,id)->{
 
                 reconnecting=false;root.removeCallbacks(retryConnect);
                 WatchService.stopWatching(this);
@@ -332,7 +340,7 @@ public final class MainActivity extends Activity {
                 Link.forget(this);
                 WebStorage.getInstance().deleteAllData();
                 CookieManager.getInstance().removeAllCookies(null);
-                pending=null;
+                pending=null;pendingActivity=false;
                 origin=null;
                 pairPage(null);
             }).show();
@@ -357,15 +365,27 @@ public final class MainActivity extends Activity {
         navigation++;
         if(pipe!=null){pipe.close();pipe=null;}
         web=null;
-        alerts=null;
+        up=home=brandTitle=alerts=null;
         warning=null;
         disposeView(desk);disposeView(full);
         desk=null;full=null;
         failedDesk=failedFull=null;
+        retriedView=null;retriedUrl=null;
+    }
+    private boolean atDesk(String url){
+        return url!=null&&url.startsWith(origin+"/pocket/")&&"/pocket/".equals(Uri.parse(url).getPath());
+    }
+    private void updateBar(WebView view,String url){
+        if(view!=web||up==null)return;
+        boolean secondary=view==full||(url!=null&&!atDesk(url));
+        up.setVisibility(secondary?View.VISIBLE:View.GONE);
+        home.setVisibility(secondary?View.VISIBLE:View.GONE);
+        brandTitle.setVisibility(secondary?View.GONE:View.VISIBLE);
     }
     private void display(WebView target){
         if(web!=target&&web!=null)web.setVisibility(View.GONE);
         web=target;
+        updateBar(target,target.getUrl());
         target.setVisibility(View.VISIBLE);
         progress.setProgress(target.getProgress());
         progress.setVisibility(target.getProgress()<100?View.VISIBLE:View.INVISIBLE);
@@ -376,18 +396,19 @@ public final class MainActivity extends Activity {
         if(desk==null)return;
         int key=++navigation;
         String id=pending;
-        pending=null;
+        boolean recent=pendingActivity&&id==null;
+        pending=null;pendingActivity=false;
         display(desk);
-        String url=origin+"/pocket/"+(id==null?"":"?threadId="+Uri.encode(id));
+        String url=origin+"/pocket/"+(recent?"?activity=recent":id==null?"":"?threadId="+Uri.encode(id));
         String current=desk.getUrl();
-        if(current==null||!current.startsWith(origin+"/pocket/")||!"/pocket/".equals(Uri.parse(current).getPath())||failedDesk!=null){
+        if(!atDesk(current)||failedDesk!=null){
             failedDesk=null;
             desk.loadUrl(url);
             return;
         }
         String value=id==null?"null":org.json.JSONObject.quote(id);
-        desk.evaluateJavascript("typeof window.__pocketResume==='function'&&window.__pocketResume("+value+")",ok->{
-            if(key==navigation&&web==desk&&desk!=null&&id!=null&&!"true".equals(ok))desk.loadUrl(url);
+        desk.evaluateJavascript("typeof window.__pocketResume==='function'&&window.__pocketResume("+value+","+recent+")",ok->{
+            if(key==navigation&&web==desk&&desk!=null&&(id!=null||recent)&&!"true".equals(ok))desk.loadUrl(url);
         });
     }
     private void openFull(String path) {
@@ -397,9 +418,13 @@ public final class MainActivity extends Activity {
         if(full==null||failedFull!=null){
             if(full==null)full=createView();
             failedFull=null;
-            display(full);fullFloor=0;full.loadUrl(origin+path);
+            display(full);
+            fullFloor=Math.max(0,full.copyBackForwardList().getCurrentIndex()+1);
+            full.loadUrl(origin+path);
             return;
         }
+        // A quick Back while the router is starting must not reopen the previous session.
+        fullFloor=Math.max(0,full.copyBackForwardList().getCurrentIndex());
         display(full);
         // Booting the desktop shell can take several seconds on mobile. Wait for the
         // router to mount instead of starting another shell or losing the selection.
@@ -426,11 +451,17 @@ public final class MainActivity extends Activity {
         LinearLayout bar=row();
         bar.setPadding(dp(2),0,dp(4),0);
         bar.setBackgroundColor(PAPER);
-        TextView back=tap("‹",v->back());
-        back.setTextSize(28);
-        back.setContentDescription("返回");
-        bar.addView(back);
-        bar.addView(tap("工作台",v->openDesk()));
+        up=tap("‹",v->navigateUp());
+        up.setTextSize(28);
+        up.setContentDescription("返回上一级");
+        bar.addView(up,dp(48),FILL);
+        home=tap("工作台",v->openDesk());
+        home.setContentDescription("回到工作台");
+        bar.addView(home,WRAP,FILL);
+        brandTitle=label("天枢随行",17,INK,true);
+        brandTitle.setSingleLine(true);
+        brandTitle.setPadding(dp(14),0,dp(6),0);
+        bar.addView(brandTitle);
         boolean direct=Link.isDirect(this,pipe.remote);
         route=label(direct?"●  直连":"●  中转",12,direct?GREEN:BLUE,true);
         route.setGravity(Gravity.CENTER);
@@ -438,22 +469,25 @@ public final class MainActivity extends Activity {
         route.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(route,grow());
         alerts=tap("任务提醒",v->watch());
-        bar.addView(alerts);
-        TextView menu=tap("•••",v->new AlertDialog.Builder(this).setTitle("连接管理")
-            .setItems(new String[]{"重新检查线路","刷新当前页面","断开并取消配对"},(dialog,index)->{
+        bar.addView(alerts,WRAP,FILL);
+        TextView menu=tap("•••",v->new AlertDialog.Builder(this).setTitle("天枢随行")
+            .setItems(new String[]{"重新检查线路","刷新当前页面","关于天枢随行","清除本机配对…"},(dialog,index)->{
                 if(index==0)reconnect();
                 else if(index==1)new AlertDialog.Builder(this).setTitle("刷新当前页面？")
                     .setMessage("未发送的内容可能丢失。已发出的操作不会自动重发，请先核对任务进度。")
                     .setNegativeButton("取消",null).setPositiveButton("刷新",(d,i)->{
                         if(web!=null&&web.getUrl()!=null&&web.getUrl().startsWith(origin+"/")){
-                            navigation++;web.loadUrl(web.getUrl());
+                            navigation++;
+                            if(web==desk)failedDesk=null;else failedFull=null;
+                            web.reload();
                         }
                     }).show();
+                else if(index==2)About.show(this);
                 else confirmForget();
             }).show());
-        menu.setContentDescription("连接管理");
-        bar.addView(menu);
-        root.addView(bar,FILL,dp(46));
+        menu.setContentDescription("更多设置与关于");
+        bar.addView(menu,dp(48),FILL);
+        root.addView(bar,FILL,dp(50));
         updateWatch();
         warning=tap("",v->reconnect());
         warning.setSingleLine(false);
@@ -490,6 +524,11 @@ public final class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
         web.setDownloadListener((url,agent,disposition,mime,len)->toast("请在工作台的“查看成果”中打开预览。"));
         web.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onShowFileChooser(WebView view,android.webkit.ValueCallback<Uri[]> callback,FileChooserParams params){
+                if(view==MainActivity.this.web)toast("随行暂不支持从手机添加附件，请在电脑端添加。");
+                callback.onReceiveValue(null);
+                return true;
+            }
             @Override public void onProgressChanged(WebView v,int value) {
                 if(v!=MainActivity.this.web)return;
                 progress.setProgress(value);
@@ -517,6 +556,11 @@ public final class MainActivity extends Activity {
                 if(req.isForMainFrame()) toast("已拦截外部链接。");
                 return true;
             }
+            if("/pocket/about".equals(u.getPath())){
+                if(w==desk&&w==web&&req.isForMainFrame()&&req.hasGesture()&&"GET".equals(req.getMethod())&&atDesk(w.getUrl()))
+                    About.show(MainActivity.this);
+                return true;
+            }
             if("/pocket/route".equals(u.getPath())){
                 if(req.isForMainFrame())probe(web,false);
                 return true;
@@ -537,7 +581,20 @@ public final class MainActivity extends Activity {
             }
             return false;
         }
+        @Override public void doUpdateVisitedHistory(WebView w,String url,boolean reload) {
+            updateBar(w,url);
+        }
+        @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon) {
+            if(w==retriedView&&!java.util.Objects.equals(url,retriedUrl))retriedView=null;
+            if(w==desk&&!java.util.Objects.equals(url,failedDesk))failedDesk=null;
+            if(w==full&&!java.util.Objects.equals(url,failedFull))failedFull=null;
+            updateBar(w,url);
+        }
         @Override public void onPageFinished(WebView w,String url) {
+            if(w!=desk&&w!=full)return;
+            updateBar(w,w.getUrl());
+            if(w==desk&&atDesk(url)&&atDesk(w.getUrl()))
+                w.evaluateJavascript("window.__pocketCanShowAbout=true",null);
             if(w==desk&&failedDesk==null&&url!=null&&url.startsWith(trusted+"/pocket/")&&full==null){
                 root.removeCallbacks(warm);root.postDelayed(warm,1200);
             }
@@ -567,21 +624,26 @@ public final class MainActivity extends Activity {
         }
         @Override public void onReceivedError(WebView w, WebResourceRequest req, WebResourceError e) {
             if(!req.isForMainFrame()||!"GET".equals(req.getMethod())||!allowed(req.getUrl()))return;
+            failedRead(w,req,"页面连接中断，正在自动恢复",false);
+        }
+        private void failedRead(WebView w,WebResourceRequest req,String message,boolean force){
+            // Only a failed top-level GET is eligible. Never replay a form or a background request.
+            if(!"GET".equals(req.getMethod()))return;
             String url=req.getUrl().toString();
+            if(w==retriedView&&navigation==retriedNavigation&&url.equals(retriedUrl)){
+                if(w==web)toast("页面暂时无法打开，请稍后刷新。");
+                return;
+            }
             if(w==desk)failedDesk=url;
             if(w==full)failedFull=url;
-            if(w==web){warn("页面连接中断，正在自动恢复");probe(w,false);}
+            if(w==web){warn(message);probe(w,force);}
         }
         @Override public void onReceivedHttpError(WebView w, WebResourceRequest req, WebResourceResponse res) {
             if(!req.isForMainFrame()||!allowed(req.getUrl()))return;
-            if(res.getStatusCode()>=500&&"GET".equals(req.getMethod())){
-                if(w==desk)failedDesk=req.getUrl().toString();
-                if(w==full)failedFull=req.getUrl().toString();
-            }
-            if(w!=web)return;
-            if(res.getStatusCode()==401)probe(w,true);
-            else if(res.getStatusCode()==403)warn("当前内容无访问权限，可返回工作台");
-            else if(res.getStatusCode()>=500){warn("电脑暂时不可用，正在重试");probe(w,false);}
+            int code=res.getStatusCode();
+            if(code==401)failedRead(w,req,"正在恢复连接",true);
+            else if(code==403&&w==web)toast("当前内容无访问权限");
+            else if(code>=500)failedRead(w,req,"电脑暂时不可用，正在重试",false);
         }
         @Override public void onFormResubmission(WebView view,android.os.Message cancel,android.os.Message resend) {
             cancel.sendToTarget();
@@ -627,12 +689,11 @@ public final class MainActivity extends Activity {
                 route.setTextColor(direct?GREEN:BLUE);
                 if(changed&&resumed)toast(direct?"已改用直连":"已切换至中转");
                 warning.setVisibility(View.GONE);
-                if(web==desk&&failedDesk!=null){
-                    String url=failedDesk;failedDesk=null;
-                    desk.loadUrl(url);
-                }else if(web==full&&failedFull!=null){
-                    String url=failedFull;failedFull=null;
-                    full.loadUrl(url);
+                String failed=web==desk?failedDesk:failedFull;
+                if(web==desk)failedDesk=null;else failedFull=null;
+                if(failed!=null&&failed.equals(web.getUrl())){
+                    retriedView=web;retriedUrl=failed;retriedNavigation=navigation;
+                    web.reload();
                 }else if(changed&&web==desk){
                     desk.evaluateJavascript("typeof window.__pocketResume==='function'&&window.__pocketResume(null)",null);
                 }
@@ -682,19 +743,29 @@ public final class MainActivity extends Activity {
     private void updateWatch() {
         if (alerts==null)return;
         boolean on=watching();
-        alerts.setText(on?"全局提醒已开":"全局提醒未开");
+        boolean wanted=WatchService.wanted(this);
+        alerts.setText(on?"提醒已开":wanted?"提醒暂停":"提醒已关");
+        alerts.setContentDescription((on?"全局提醒已开启":wanted?"全局提醒已暂停":"全局提醒已关闭")+"，点按设置");
         alerts.setTextColor(on?GREEN:BLUE);
     }
     private void watch() {
         boolean on=watching();
-        new AlertDialog.Builder(this).setTitle("所有对话和协作室的提醒")
-            .setMessage("任务完成、失败、等你回复或审批时，手机都会提醒你，无需逐个设置。通知隐藏项目名称和消息正文。\n\n通知栏的“任务监看”显示连接状态。电脑需保持唤醒并开启手机连接。系统省电限制或后台运行时限可能暂停提醒。")
-            .setNegativeButton(on?"保持开启":"稍后",null)
-            .setPositiveButton(on?"关闭全局提醒":"开启全局提醒",(d,i)->{
-                WatchService.setWanted(this,!on);
-                if(!on)startWatch(true);
-                updateWatch();
-            }).show();
+        boolean wanted=WatchService.wanted(this);
+        String status=on?"已开启全局提醒。":!wanted?"已关闭全局提醒。":
+                notificationsAvailable()?"监看已暂停，可尝试恢复。":"系统通知未开启，提醒已暂停。";
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("所有对话和协作室的提醒")
+            .setMessage(status+"\n\n任务完成、失败、等你回复或审批时，手机会提醒你。通知隐藏项目名称和消息正文。\n\n电脑需保持唤醒并开启手机连接。系统省电限制或后台运行时限可能暂停提醒。")
+            .setNegativeButton("取消",null);
+        if(!on)dialog.setPositiveButton(wanted?"恢复提醒":"开启全局提醒",(d,i)->{
+            WatchService.setWanted(this,true);
+            startWatch(true);
+            updateWatch();
+        });
+        if(wanted||on)dialog.setNeutralButton("关闭全局提醒",(d,i)->{
+            WatchService.setWanted(this,false);
+            updateWatch();
+        });
+        dialog.show();
     }
     private void autoWatch(){
         if(!resumed||closed||!Link.isPaired(this)||!WatchService.wanted(this))return;
@@ -732,20 +803,40 @@ public final class MainActivity extends Activity {
             updateWatch();
         }
     }
-    private void back() {
-        if(web!=null) {
-            if(web==full){
-                if(web.canGoBack()&&web.copyBackForwardList().getCurrentIndex()>fullFloor)web.goBack();
-                else openDesk();
-                return;
-            }
-            String url=web.getUrl();
-            if(url!=null&&!"/pocket/".equals(Uri.parse(url).getPath())) {
-                if(web.canGoBack()) web.goBack(); else openDesk();
+    // An in-app control must never send the user to the launcher, even during a transition.
+    private void navigateUp(){
+        if(web==null)return;
+        if(web==full){
+            navigation++; // cancel any pending warm navigation
+            if(failedFull==null&&full.canGoBack()&&full.copyBackForwardList().getCurrentIndex()>fullFloor)
+                full.goBack();
+            else openDesk();
+            return;
+        }
+        String url=desk.getUrl();
+        if(url==null||atDesk(url))return;
+        // A preview may replace itself with the list. Skip duplicate list entries on the way home.
+        boolean list="/pocket/artifacts".equals(Uri.parse(url).getPath());
+        android.webkit.WebBackForwardList history=desk.copyBackForwardList();
+        for(int i=history.getCurrentIndex()-1;i>=0;i--){
+            String previous=history.getItemAtIndex(i).getUrl();
+            if(atDesk(previous)||(!list&&previous!=null&&previous.startsWith(origin+"/pocket/artifacts?"))){
+                navigation++;failedDesk=null;
+                desk.goBackOrForward(i-history.getCurrentIndex());
                 return;
             }
         }
-        moveTaskToBack(true);
+        openDesk();
+    }
+    private void back() {
+        if(web==null){moveTaskToBack(true);return;}
+        if(web==full||!atDesk(web.getUrl())){navigateUp();return;}
+        int key=navigation;
+        WebView target=web;
+        target.evaluateJavascript("typeof window.__pocketBack==='function' && window.__pocketBack()",handled->{
+            if("false".equals(handled)&&key==navigation&&resumed&&web==target&&atDesk(target.getUrl()))
+                moveTaskToBack(true);
+        });
     }
     @Override public void onBackPressed(){back();}
     @Override protected void onResume() {

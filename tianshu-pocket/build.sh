@@ -33,8 +33,8 @@ zip -q -j "$d/raw.apk" "$d"/dex/classes*.dex
 zip -q -r "$d/raw.apk" notices
 zipalign -p 4 "$d/raw.apk" "$d/aligned.apk"
 sign="$HOME/Library/Application Support/Tianshu Pocket/signing"
-apksigner sign --ks "$sign/pocket.p12" --ks-pass "file:$sign/store-pass" --out "$d/Tianshu-Pocket-0.5.0.apk" "$d/aligned.apk"
-apksigner verify --verbose "$d/Tianshu-Pocket-0.5.0.apk"
-aapt dump badging "$d/Tianshu-Pocket-0.5.0.apk" | head -14 || true
-printf '%s\n' "$d/Tianshu-Pocket-0.5.0.apk" > builds/latest
+apksigner sign --ks "$sign/pocket.p12" --ks-pass "file:$sign/store-pass" --out "$d/Tianshu-Pocket-0.5.1.apk" "$d/aligned.apk"
+apksigner verify --verbose "$d/Tianshu-Pocket-0.5.1.apk"
+aapt dump badging "$d/Tianshu-Pocket-0.5.1.apk" | head -14 || true
+printf '%s\n' "$d/Tianshu-Pocket-0.5.1.apk" > builds/latest
 cat builds/latest

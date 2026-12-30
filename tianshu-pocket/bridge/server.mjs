@@ -116,7 +116,7 @@ const lan = createLan({
   },
 });
 const download = apkDownload({
-  apk: root + "builds/Tianshu-Pocket-0.5.0.apk",
+  apk: root + "builds/Tianshu-Pocket-0.5.1.apk",
   getIp: () => lan.ip,
   allow: (address) => lan.accepts(lan.host, address),
 });
@@ -151,7 +151,7 @@ function getState() {
     autoStart,
     lastSeen: session?.seen || 0,
     route: session?.via || "",
-    versionName: "0.5.0",
+    versionName: "0.5.1",
     managed: !!publicHost && publicHost === managed.host,
   };
 }

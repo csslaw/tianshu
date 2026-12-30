@@ -21,7 +21,7 @@ export function apkDownload({ apk, getIp, allow, lifetime = 600000 }) {
     if (!ip) throw Error("请先连接局域网。");
     close();
     const path =
-      "/android/" + NodeCrypto.randomBytes(18).toString("base64url") + "/Tianshu-0.5.0.apk";
+      "/android/" + NodeCrypto.randomBytes(18).toString("base64url") + "/Tianshu-0.5.1.apk";
     const until = Date.now() + lifetime,
       sha = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
     const server = NodeHttp.createServer(
@@ -43,7 +43,7 @@ export function apkDownload({ apk, getIp, allow, lifetime = 600000 }) {
         }
         res.writeHead(200, {
           "Content-Type": "application/vnd.android.package-archive",
-          "Content-Disposition": 'attachment; filename="Tianshu-0.5.0.apk"',
+          "Content-Disposition": 'attachment; filename="Tianshu-0.5.1.apk"',
           "Content-Length": bytes.length,
         });
         res.end(req.method === "GET" ? bytes : undefined);

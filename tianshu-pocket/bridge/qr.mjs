@@ -280,7 +280,7 @@ function page(nonce) {
     '<main><header><div class="brand"><span class="logo">✦</span>天枢随行</div><span id="status">正在连接</span></header>' +
     '<nav><button id="pair" aria-pressed="true">连接手机</button><button id="download" aria-pressed="false">下载安卓客户端</button></nav>' +
     '<section id="getApp" hidden><div class="code"><img id="apk" alt="安卓安装包下载码" hidden><div id="apkHint">请刷新下载码</div></div>' +
-    '<aside><h1>安装天枢随行</h1><p>安卓 0.5.0 · 使用手机相机或浏览器扫码下载。升级时请直接覆盖安装。</p><div class="time"><span>下载码有效期</span><strong id="apkTime"></strong></div>' +
+    '<aside><h1>安装天枢随行</h1><p>安卓 0.5.1 · 使用手机相机或浏览器扫码下载。升级时请直接覆盖安装。</p><div class="time"><span>下载码有效期</span><strong id="apkTime"></strong></div>' +
     '<button id="installed">已安装，去配对</button><button id="refreshApk">刷新下载码</button><p class="fine">请在同一可信局域网下载。此码只提供安装包，不包含配对凭据。切回配对页时停止下载服务，请先等下载完成。</p>' +
     '<p class="fine">安装包校验值</p><code id="digest"></code></aside></section>' +
     '<section id="pairPhone"><div class="code"><img id="qr" alt="请用天枢随行扫码" hidden><div id="hint"><b id="symbol">…</b><span id="reason">正在准备二维码</span></div></div>' +

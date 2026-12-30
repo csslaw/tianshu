@@ -43,7 +43,7 @@ async function api(origin, cookie, route) {
   });
   if (!resp.ok || !resp.headers.get("content-type")?.includes("application/json")) {
     await resp.body?.cancel();
-    throw deny([401, 403, 404].includes(resp.status) ? resp.status : 502);
+    throw deny([401, 403, 404, 429].includes(resp.status) ? resp.status : 502);
   }
   let total = 0;
   const chunks = [];
@@ -467,6 +467,7 @@ td:first-child{left:0;top:auto;z-index:1}tr:first-child td:first-child{top:0;lef
 pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;background:var(--paper)}
 #tools{display:flex;align-items:center;gap:10px;overflow:auto;margin:8px 0}#tools>*{flex-shrink:0}
 button{padding:4px 12px;border-radius:16px;background:var(--paper)}button:disabled{opacity:.45}
+article button{display:flex;margin-top:12px;min-height:46px;background:var(--tint)}
 #tools select{max-width:100%;min-height:42px;border:1px solid var(--line);font:inherit;background:var(--paper);color:var(--ink);border-radius:14px;padding:6px 12px}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#e2ebef;--muted:#aab7c4;--paper:#1e262d;--line:#343e48;--accent:#8adec4;--tint:#233b36}body{background:#11181e}}
 `;
@@ -485,12 +486,34 @@ function viewerScript() {
     tools.append(item);
     return item;
   };
-  const fail = () => {
+  const fail = (status) => {
     tools.replaceChildren();
     note.textContent = "";
-    main.replaceChildren(
-      el("article", "当前文件无法预览。请返回成果列表刷新，或在电脑上查看原件。"),
-    );
+    const reason = {
+      401: "授权已失效，请重新连接天枢。",
+      403: "当前会话或目录不允许预览。",
+      404: "未找到此对话或文件。",
+      409: "文件已有变化，请从最新的列表中选择。",
+      413: "文件超出手机预览大小限制，建议在电脑查看。",
+      422: "文件格式异常、受密码保护或超出预览限制，请在电脑查看。",
+      429: "其他文档正在准备，请稍后重试。",
+    };
+    const retry = status === 429 || status >= 500;
+    const message =
+      reason[status] ??
+      (retry ? "暂时无法读取文件，请检查连接后重试。" : "当前文件无法预览，请在电脑上查看原件。");
+    const card = el("article", message);
+    if (retry || status === 409) {
+      const action = el("button", retry ? "重新加载" : "刷新成果列表");
+      action.onclick = () => {
+        action.disabled = true;
+        if (!retry) return document.getElementById("back").click();
+        main.textContent = "正在读取…";
+        return run().catch(() => fail());
+      };
+      card.append(action);
+    }
+    main.replaceChildren(card);
   };
   function image(src) {
     const img = el("img");
@@ -543,22 +566,18 @@ function viewerScript() {
   }
   async function run() {
     const route = location.pathname.replace("/view/", "/data/") + location.search;
-    const res = await fetch(route, {
-      credentials: "same-origin",
-      cache: "no-store",
-      redirect: "error",
-    });
-    if (!res.ok) {
-      const reason = {
-        409: "文件已有变化，请返回列表刷新。",
-        413: "文件超出手机预览大小限制，建议在电脑查看。",
-        422: "文件格式异常、受密码保护或超出预览限制，请在电脑查看。",
-        429: "其他文档正在准备，请稍后刷新。",
-      };
-      if (!reason[res.status]) return fail();
-      return main.replaceChildren(el("article", reason[res.status]));
+    let data;
+    try {
+      const res = await fetch(route, {
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+      });
+      if (!res.ok) return fail(res.status);
+      data = await res.json();
+    } catch {
+      return fail(502);
     }
-    const data = await res.json();
     note.textContent = data.note || "";
     if (data.tables) {
       if (!data.tables.length) throw Error();
@@ -669,7 +688,7 @@ function viewerScript() {
     }
     main.replaceChildren(el("pre", data.text));
   }
-  run().catch(fail);
+  run().catch(() => fail());
 }
 
 function listing(files, thread, project, scope, skipped) {
@@ -694,7 +713,8 @@ function listing(files, thread, project, scope, skipped) {
         "?threadId=" +
         encodeURIComponent(f.thread) +
         "&amp;scope=" +
-        scope;
+        scope +
+        (f.thread !== thread.id ? "&amp;fromThread=" + encodeURIComponent(thread.id) : "");
       return (
         '<a class="file" href="' +
         path +
@@ -743,18 +763,40 @@ function listing(files, thread, project, scope, skipped) {
   );
 }
 
-function documentPage(nonce, title, back, label, inner) {
+function pageActions() {
+  const back = document.getElementById("back");
+  // Never leave a stale preview behind the refreshed list in WebView history.
+  if (back.pathname === "/pocket/artifacts") {
+    back.onclick = (event) => {
+      event.preventDefault();
+      location.replace(back.href);
+    };
+  }
+  const action = document.getElementById("retry");
+  if (action) {
+    action.onclick = () => {
+      action.disabled = true;
+      if (action.hasAttribute("data-list")) back.click();
+      else location.reload();
+    };
+  }
+}
+
+function documentPage(nonce, title, back, label, inner, interactive = false) {
   return (
     '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>' +
     esc(title) +
     " · 天枢随行</title><style>" +
     style +
-    '</style></head><body><main><header><a href="' +
+    '</style></head><body><main><header><a id="back" href="' +
     back +
     '">‹ ' +
     label +
     '</a><a href="/pocket/">天枢随行</a></header>' +
     inner +
+    (interactive
+      ? '<script nonce="' + nonce + '">(' + pageActions.toString() + ")()</script>"
+      : "") +
     "</main></body></html>"
   );
 }
@@ -781,12 +823,15 @@ export async function preview(req, res, { url, origin, cookie }) {
     res.writeHead(status, { ...headers, ...csp, "Content-Type": type + "; charset=utf-8" });
     res.end(body);
   };
+  let isPage = false;
+  let back;
   try {
     if (req.method !== "GET") throw deny(405);
     const pathName = url.pathname;
     const item = /^\/pocket\/artifacts\/(view|data)\/([a-f0-9]{64})$/.exec(pathName);
     const asset = pathName.startsWith(base + "/") && jsAssets.get(pathName.slice(base.length + 1));
     if (!asset && !item && pathName !== base && pathName !== base + "/") throw deny(404);
+    isPage = !asset && item?.[1] !== "data";
     await checkSession(origin, cookie);
     if (asset)
       return send(
@@ -803,13 +848,22 @@ export async function preview(req, res, { url, origin, cookie }) {
     const thread = shell.threads.find((x) => active(x) && x.id === id);
     const project = thread && shell.projects.find((x) => active(x) && x.id === thread.projectId);
     if (!project) throw deny(404);
+    if (item?.[1] === "view") {
+      // A project list can contain a file from another thread. Only the return link uses this ID.
+      const from = url.searchParams.get("fromThread");
+      const sameProject =
+        scope === "project" &&
+        validId(from) &&
+        shell.threads.some((x) => active(x) && x.id === from && x.projectId === project.id);
+      back =
+        base + "?threadId=" + encodeURIComponent(sameProject ? from : id) + "&amp;scope=" + scope;
+    }
     const files = await inspect(origin, cookie, project, thread);
     if (item) {
       const file = files.find((x) => x.id === item[2]);
       if (!file) throw deny(409);
       if (item[1] === "data")
         return send(200, JSON.stringify(await content(file)), "application/json");
-      const back = base + "?threadId=" + encodeURIComponent(id) + "&amp;scope=" + scope;
       const viewer =
         "<h1>" +
         esc(file.filename) +
@@ -823,7 +877,7 @@ export async function preview(req, res, { url, origin, cookie }) {
         '">(' +
         viewerScript.toString() +
         ")()</script>";
-      return send(200, documentPage(nonce, file.filename, back, "成果列表", viewer));
+      return send(200, documentPage(nonce, file.filename, back, "成果列表", viewer, true));
     }
 
     let skipped = 0;
@@ -877,14 +931,27 @@ export async function preview(req, res, { url, origin, cookie }) {
         403: "当前会话或目录不允许预览。",
         404: "未找到此对话或文件。",
         405: "仅支持只读预览。",
-        409: "文件有变化，请返回列表刷新。",
+        409: "文件已有变化，请从最新的列表中选择。",
         413: "内容过大，建议在电脑上查看。",
         422: "文件无法预览，请在电脑上查看。",
-        429: "其他文档正在准备，请稍后刷新。",
-      }[status] ?? "暂时无法连接电脑，请稍后刷新。";
+        429: "其他文档正在准备，请稍后重试。",
+      }[status] ?? "暂时无法连接电脑，请检查连接后重试。";
+    const action =
+      status === 409 && back
+        ? '<button id="retry" data-list>刷新成果列表</button>'
+        : isPage && (status === 429 || status >= 500)
+          ? '<button id="retry">重新加载</button>'
+          : "";
     return send(
       status,
-      documentPage(nonce, "成果", "/pocket/", "返回任务", "<article>" + msg + "</article>"),
+      documentPage(
+        nonce,
+        "成果",
+        action && back ? back : "/pocket/",
+        action && back ? "成果列表" : "返回任务",
+        "<article>" + msg + action + "</article>",
+        Boolean(action),
+      ),
     );
   }
 }

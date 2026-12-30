@@ -327,10 +327,13 @@
         border-color: transparent;
       }
       .section {
+        flex-wrap: wrap;
+        row-gap: 0;
         min-height: 44px;
         margin-bottom: 4px;
       }
       .section h2 {
+        margin-right: auto;
         font-size: 17px;
       }
       .section small {
@@ -694,7 +697,7 @@
         </svg>
         <div class="between overhead">
           <h1>任务概览</h1>
-          <button class="flex" id="all">全部对话<span data-icon="next"></span></button>
+          <button class="flex" id="all" hidden>清除筛选<span data-icon="close"></span></button>
         </div>
         <div id="stats"></div>
       </section>
@@ -746,7 +749,7 @@
           <span data-icon="home"></span>工作台
         </button>
         <button id="projects"><span data-icon="folder"></span>项目</button>
-        <a id="newChat" href="/" class="add" aria-label="在天枢新建对话"
+        <a id="newChat" href="/" class="add" aria-label="在最近更新的项目中新建对话"
           ><span data-icon="plus"></span>新对话</a
         >
         <a href="/rooms/"><span data-icon="users"></span>协作室</a>
@@ -782,6 +785,7 @@
         tick: "m4 12 5 5L20 6",
         usage: "M4 20V8M12 20V4M20 20V12",
         clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
+        info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.25",
         inbox: "M3 12 6 4h12l3 8v8H3z M3 12h5l2 3h4l2-3h5",
         chat: "M3 4h18v13H9l-6 4z M7 9h10M7 13h6",
         alert: "m12 3 10 17H2z M12 9v4m0 3v.4",
@@ -839,12 +843,14 @@
       )
         filter = "all";
       let pendingId = params.get("threadId"),
+        pendingRecent = params.get("activity") === "recent",
         project = "",
         byAttention = true,
         limit = 28;
       let data = null,
         offline = false,
         authLost = false,
+        suspended,
         lastSuccess,
         working = false,
         note = "",
@@ -938,25 +944,31 @@
       function render(force = false) {
         const all = data?.threads || [],
           projectName = data?.names.get(project),
-          current = project ? all.filter((t) => t.projectId === project) : all;
+          current = project ? all.filter((t) => t.projectId === project) : all,
+          q = $("query").value.trim().toLowerCase(),
+          matches = q ? current.filter((t) => t.search.includes(q)) : current,
+          filtered = Boolean(q) || filter !== "all";
+        $("all").hidden = !filtered || !data;
+        $("query").disabled = authLost;
+        $("choose").disabled = $("projects").disabled = !data;
+        $("sort").disabled = !data;
         $("selected").textContent = projectName || "全部项目";
         $("choose").classList.toggle("selected", Boolean(project));
         const key = current[0]?.artifactThreadId || current[0]?.id;
         $("projectFiles").hidden = !project || !key;
-        $("sort").hidden = !$("projectFiles").hidden;
         $("projectFiles").onclick = () => {
           if (key) location.assign(files(key, "project"));
         };
         $("category").textContent = filter === "completed" ? "最近完成" : phaseName(filter);
         const metrics = buckets
           .map(([id, title, color, phases]) => {
-            const count = data ? current.filter((t) => phases.includes(t.phase)).length : "–";
+            const count = data ? matches.filter((t) => phases.includes(t.phase)).length : "–";
             return (
               '<button class="metric" data-filter="' +
               id +
               '" aria-pressed="' +
               (filter === id || phases.includes(filter)) +
-              '"><strong>' +
+              (data ? '"><strong>' : '" disabled><strong>') +
               count +
               '</strong><span><i class="dot" style="background:' +
               color +
@@ -976,10 +988,10 @@
             '<div class="empty card">' +
             icon(authLost ? "alert" : "inbox") +
             "<b>" +
-            (authLost ? "需要重新连接" : offline ? "暂时无法读取任务" : "正在同步任务") +
+            (authLost ? "正在恢复连接" : offline ? "暂时无法读取任务" : "正在同步任务") +
             "</b><p>" +
             (authLost
-              ? "请重新连接电脑，验证此设备。"
+              ? "授权确认后会自动更新任务。"
               : offline
                 ? "检查电脑是否唤醒，稍后重试。"
                 : "正在向电脑获取最新进度。") +
@@ -988,8 +1000,7 @@
           lastRender = "";
           return;
         }
-        const q = $("query").value.trim().toLowerCase();
-        const selected = current.filter((t) => inPhase(t, filter) && (!q || t.search.includes(q)));
+        const selected = matches.filter((t) => inPhase(t, filter));
         const priority = (t) =>
           t.phase === "approval" || t.phase === "input"
             ? 0
@@ -998,7 +1009,6 @@
               : 2;
         if (byAttention) selected.sort((a, b) => priority(a) - priority(b) || b.time - a.time);
         $("total").textContent = selected.length + " 条";
-        const restricted = q || project || filter !== "all";
         let html = selected.slice(0, limit).map(row).join("");
         if (!html)
           html =
@@ -1009,11 +1019,17 @@
               ? "没有匹配的对话"
               : filter === "attention"
                 ? "没有待处理的请求"
-                : "这里还没有对话") +
+                : filter !== "all"
+                  ? "没有符合当前状态的对话"
+                  : project
+                    ? "这个项目还没有对话"
+                    : "这里还没有对话") +
             "</b>" +
-            (restricted
-              ? '<button class="link" id="reset">查看全部对话</button>'
-              : "<p>从下方新建对话，开始第一项任务。</p>") +
+            (filtered
+              ? '<button class="link" id="reset">清除筛选</button>'
+              : project
+                ? '<button class="link" id="allProjects">查看全部项目</button>'
+                : "<p>从下方新建对话，开始第一项任务。</p>") +
             "</div>";
         if (force || lastRender !== html) {
           $("list").innerHTML = html;
@@ -1022,14 +1038,33 @@
         $("more").hidden = selected.length <= limit;
         $("sortLabel").textContent = byAttention ? "待处理优先" : "最近更新";
       }
-      function reset() {
-        filter = "all";
-        project = "";
-        $("query").value = "";
+      function updateList() {
         limit = 28;
         render();
         window.scrollTo(0, 0);
       }
+      function clearFilters() {
+        filter = "all";
+        $("query").value = "";
+        updateList();
+      }
+      function reset() {
+        suspended = null;
+        project = "";
+        clearFilters();
+      }
+      window.__pocketBack = () => {
+        if ($("sheet").open) {
+          $("sheet").close();
+          return true;
+        }
+        if ($("query").value) $("query").value = "";
+        else if (filter !== "all") filter = "all";
+        else if (project) project = "";
+        else return false;
+        updateList();
+        return true;
+      };
       function openSheet(title, content) {
         $("sheetTitle").textContent = title;
         $("sheetBody").innerHTML = content;
@@ -1073,12 +1108,8 @@
           .forEach((el) => {
             el.onclick = () => {
               project = options[Number(el.dataset.index)][0];
-              filter = "all";
-              limit = 28;
-              $("query").value = "";
               $("sheet").close();
-              render();
-              window.scrollTo(0, 0);
+              updateList();
             };
           });
       }
@@ -1096,9 +1127,11 @@
               '">' +
               icon("clock") +
               "<span>" +
-              esc(row.title) +
+              (esc(row.title) || "未命名对话") +
               "<br><small>" +
-              clock(new Date(item.at)) +
+              esc(row.project) +
+              " · " +
+              ago(item.at) +
               " · " +
               esc(labels[item.phase] || "状态更新") +
               "</small></span>" +
@@ -1108,7 +1141,7 @@
           })
           .join("");
         openSheet(
-          "近期动态",
+          "近期动态 · 全部项目",
           (list || '<p class="hint">配对之后，电脑观察到的任务更新会显示在这里。</p>') +
             '<p class="hint">本次连接保留最近一天的 80 条动态。这里是记录时的状态，处理前请在对话里确认。</p>',
         );
@@ -1124,11 +1157,14 @@
           ["/settings/providers", "chat", "智能体提供方"],
           ["/settings/scheduled-tasks", "clock", "定时任务"],
         ];
+        if (window.__pocketCanShowAbout === true)
+          links.push(["/pocket/about", "info", "关于天枢随行"]);
         openSheet(
           "更多",
-          '<button class="sheetItem" id="history">' +
+          '<button class="sheetItem" id="history"' +
+            (data ? ">" : " disabled>") +
             icon("clock") +
-            "<span>近期动态</span>" +
+            (data ? "<span>近期动态</span>" : "<span>等待同步近期动态</span>") +
             icon("next") +
             "</button>" +
             links
@@ -1145,7 +1181,7 @@
                   "</a>",
               )
               .join("") +
-            '<p class="hint">新对话默认打开最近使用的项目，请在发送前确认项目、智能体和权限。协作室中的单个成员完成，不代表整个团队已结束。</p>',
+            '<p class="hint">新对话默认打开最近更新的项目，请在发送前确认项目、智能体和权限。协作室中的单个成员完成，不代表整个团队已结束。</p>',
         );
         $("history").onclick = historyPanel;
       }
@@ -1154,7 +1190,7 @@
         $("notice").hidden = !note;
         $("retry").hidden = !offline && !authLost;
         $("live").textContent = authLost
-          ? "连接已失效"
+          ? "正在恢复连接"
           : offline
             ? "同步中断"
             : lastSuccess
@@ -1177,14 +1213,21 @@
             redirect: "manual",
           });
           if ([401, 403].includes(res.status) || res.type === "opaqueredirect") {
+            // Only the native pairing check can confirm revocation. Hide private content
+            // while waiting and restore the view only for the same desktop.
+            if (data && safeId(data.environmentId)) {
+              suspended = { environmentId: data.environmentId, project, query: $("query").value };
+            }
             authLost = true;
             data = null;
+            $("events").hidden = true;
             $("events").style.display = "none";
+            $("events").textContent = "";
             $("sheet").close();
             $("sheetBody").textContent = "";
             project = "";
             $("query").value = "";
-            note = "正在尝试恢复授权。";
+            note = "正在向电脑确认授权，请稍候。";
             return;
           }
           if (!res.ok) throw Error();
@@ -1229,21 +1272,46 @@
           $("events").hidden = !updates.length;
           $("events").style.display = updates.length ? "block" : "none";
           $("events").textContent = updates.length
-            ? "近期动态 · " +
+            ? "全部项目动态 · " +
               updates.length +
               " 条　" +
-              clock(new Date(updates[0].at)) +
+              ago(updates[0].at) +
               " " +
               labels[updates[0].phase] +
               "　›"
             : "";
+          if (suspended) {
+            if (suspended.environmentId === data.environmentId) {
+              project = suspended.project;
+              $("query").value = suspended.query;
+            }
+            suspended = null;
+          }
           authLost = false;
           offline = false;
           lastSuccess = new Date();
           note = safeId(data.environmentId) ? "" : "没有收到主机标识，请在完整版中选择对话。";
-          if (pendingId) {
-            const target = threads.find((t) => t.id === pendingId);
+          if (project && !names.has(project)) project = "";
+          if (pendingId != null || pendingRecent) {
+            const id = pendingId;
+            const recent = pendingRecent;
             pendingId = null;
+            pendingRecent = false;
+            if (params.has("threadId") || params.get("activity") === "recent") {
+              params.delete("threadId");
+              params.delete("activity");
+              const query = params.toString();
+              history.replaceState(
+                history.state,
+                "",
+                location.pathname + (query ? "?" + query : "") + location.hash,
+              );
+            }
+            if (recent) {
+              historyPanel();
+              return;
+            }
+            const target = threads.find((t) => t.id === id);
             if (target && route(target)) {
               const a = document.createElement("a");
               a.href = route(target);
@@ -1254,7 +1322,6 @@
             }
             note = "通知对应的对话暂不可用，可在完整版中查看。";
           }
-          if (project && !names.has(project)) project = "";
         } catch {
           if (offline && navigator.userAgent.includes("; wv)")) location.assign("/pocket/route");
           offline = true;
@@ -1272,18 +1339,10 @@
       $("stats").onclick = (e) => {
         const metric = e.target.closest("button");
         if (!metric) return;
-        const id = metric.dataset.filter;
-        filter = filter === id ? "all" : id;
-        limit = 28;
-        render();
-        window.scrollTo(0, 0);
+        filter = metric.getAttribute("aria-pressed") === "true" ? "all" : metric.dataset.filter;
+        updateList();
       };
-      $("all").onclick = () => {
-        filter = "all";
-        limit = 28;
-        $("query").value = "";
-        render();
-      };
+      $("all").onclick = clearFilters;
       $("sort").onclick = () => {
         byAttention = !byAttention;
         render();
@@ -1301,12 +1360,12 @@
         e.preventDefault();
         const name = esc(data?.names.get(project));
         openSheet(
-          "确认新对话的项目",
+          "新对话会在哪个项目打开？",
           '<p class="hint">你正在查看「' +
             name +
-            '」。天枢会打开最近使用的项目，请在发送前确认项目、智能体和权限。</p><a class="sheetItem selected" href="/">' +
+            '」。天枢默认使用最近更新的项目，可能与当前项目不同。发送前请核对项目、智能体和权限。</p><a class="sheetItem selected" href="/">' +
             icon("plus") +
-            "<span>前往天枢新建对话</span>" +
+            "<span>在最近更新的项目中新建对话</span>" +
             icon("next") +
             "</a>",
         );
@@ -1315,7 +1374,8 @@
       $("projects").onclick = $("choose").onclick = projects;
       $("menu").onclick = menu;
       $("list").onclick = (e) => {
-        if (e.target.closest("#reset")) reset();
+        if (e.target.closest("#reset")) clearFilters();
+        else if (e.target.closest("#allProjects")) reset();
       };
       $("more").onclick = () => {
         limit += 28;
@@ -1323,7 +1383,8 @@
       };
       $("close").onclick = () => $("sheet").close();
       $("sheet").onclick = (e) => {
-        if (e.target === $("sheet") && e.clientY < $("sheet").getBoundingClientRect().top)
+        if (e.target.closest("a[href]")) $("sheet").close();
+        else if (e.target === $("sheet") && e.clientY < $("sheet").getBoundingClientRect().top)
           $("sheet").close();
       };
       document.addEventListener("visibilitychange", () => {
@@ -1338,10 +1399,11 @@
         note = "设备离线，任务状态可能已变化。";
         banner();
       });
-      window.__pocketResume = (id) => {
+      window.__pocketResume = (id, recent = false) => {
         if (id != null && !safeId(id)) return false;
-        if (id != null) {
+        if (id != null || recent === true) {
           pendingId = id;
+          pendingRecent = id == null && recent === true;
           $("sheet").close();
         }
         poll();
