@@ -11,8 +11,44 @@ import { msg } from "gt-react";
 import { m } from "../i18n/messages";
 
 type DesktopUpdateBridge = Pick<DesktopBridge, "getUpdateState" | "onUpdateState">;
+type DesktopUpdateAvailableHandler = (
+  state: DesktopUpdateState,
+  bridge: DesktopUpdateBridge,
+) => void;
 
 const INITIAL_STATE_READ_ATTEMPT_COUNT = 3;
+const notifiedAvailableVersions = new Set<string>();
+
+export function resetNotifiedAvailableUpdatesForTest(): void {
+  notifiedAvailableVersions.clear();
+}
+
+function isFullDesktopBridge(bridge: DesktopUpdateBridge): bridge is DesktopBridge {
+  return "openExternal" in bridge && "downloadUpdate" in bridge && "installUpdate" in bridge;
+}
+
+const defaultOnUpdateAvailable: DesktopUpdateAvailableHandler = (state, bridge) => {
+  if (typeof window === "undefined" || !isFullDesktopBridge(bridge)) return;
+  void Promise.all([
+    import("../components/desktopUpdate.toast"),
+    import("../components/sidebar/SidebarUpdatePill"),
+    import("../localApi"),
+  ]).then(
+    ([
+      { showDesktopUpdateAvailableToast },
+      { readLocalActiveRunCount, updateAndRestartLocal },
+      { ensureLocalApi },
+    ]) => {
+      showDesktopUpdateAvailableToast(bridge, state, () => {
+        void updateAndRestartLocal(bridge, state, {
+          activeRunCount: readLocalActiveRunCount(),
+          confirm: (message) =>
+            ensureLocalApi().dialogs.confirm(message, { initialFocus: "confirm" }),
+        });
+      });
+    },
+  );
+};
 
 export class DesktopUpdateStateReadError extends Schema.TaggedError<DesktopUpdateStateReadError>()(
   "DesktopUpdateStateReadError",
@@ -34,7 +70,10 @@ function getDesktopUpdateBridge(): DesktopUpdateBridge | undefined {
   return typeof window === "undefined" ? undefined : window.desktopBridge;
 }
 
-export function createDesktopUpdateStateAtom(getBridge: () => DesktopUpdateBridge | undefined) {
+export function createDesktopUpdateStateAtom(
+  getBridge: () => DesktopUpdateBridge | undefined,
+  onUpdateAvailable: DesktopUpdateAvailableHandler = defaultOnUpdateAvailable,
+) {
   const updates = Stream.callback<DesktopUpdateState | null>((queue) =>
     Effect.gen(function* () {
       const bridge = getBridge();
@@ -43,12 +82,26 @@ export function createDesktopUpdateStateAtom(getBridge: () => DesktopUpdateBridg
         return yield* Effect.never;
       }
 
+      const emitState = (state: DesktopUpdateState) => {
+        const availableVersion = state.availableVersion;
+        const shouldNotifyAvailable =
+          state.status === "available" &&
+          typeof availableVersion === "string" &&
+          availableVersion.length > 0 &&
+          !notifiedAvailableVersions.has(availableVersion);
+        Queue.offerUnsafe(queue, state);
+        if (shouldNotifyAvailable && availableVersion !== null) {
+          notifiedAvailableVersions.add(availableVersion);
+          onUpdateAvailable(state, bridge);
+        }
+      };
+
       let receivedUpdate = false;
       yield* Effect.acquireRelease(
         Effect.sync(() =>
           bridge.onUpdateState((state) => {
             receivedUpdate = true;
-            Queue.offerUnsafe(queue, state);
+            emitState(state);
           }),
         ),
         (unsubscribe) => Effect.sync(unsubscribe),
@@ -73,7 +126,7 @@ export function createDesktopUpdateStateAtom(getBridge: () => DesktopUpdateBridg
         }),
       );
       if (!receivedUpdate && initialState !== null) {
-        Queue.offerUnsafe(queue, initialState);
+        emitState(initialState);
       }
 
       return yield* Effect.never;

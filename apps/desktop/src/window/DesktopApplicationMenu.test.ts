@@ -5,7 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import type { DesktopUpdateCheckResult, DesktopUpdateState } from "@t3tools/contracts";
+import type {
+  DesktopUpdateActionResult,
+  DesktopUpdateCheckResult,
+  DesktopUpdateState,
+} from "@t3tools/contracts";
 import * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
@@ -62,20 +66,26 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
+  readonly messageBoxResponse?: number;
+  readonly download?: Effect.Effect<DesktopUpdateActionResult>;
+  readonly install?: Effect.Effect<DesktopUpdateActionResult>;
 }
 
-const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
+const layerElectronDialog = ({ shownMessageBox, messageBoxResponse }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
     pickFiles: () => Effect.succeed([]),
     showMessageBox: (options) =>
       (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
-        Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
+        Effect.as({
+          response: messageBoxResponse ?? options.cancelId ?? 0,
+          checkboxChecked: false,
+        }),
       ),
     showErrorBox: () => Effect.void,
   } satisfies ElectronDialog.ElectronDialog["Service"]);
 
-const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
+const layerDesktopUpdates = ({ checkResult, download, install }: MenuServices) =>
   Layer.succeed(DesktopUpdates.DesktopUpdates, {
     getState: Effect.die("unexpected getState"),
     isActionActive: Effect.succeed(false),
@@ -86,8 +96,8 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     configure: Effect.void,
     setChannel: () => Effect.die("unexpected setChannel"),
     check: () => (checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check")),
-    download: Effect.die("unexpected download"),
-    install: Effect.die("unexpected install"),
+    download: download ?? Effect.die("unexpected download"),
+    install: install ?? Effect.die("unexpected install"),
     installPrepared: () => Effect.die("unexpected installPrepared"),
   } satisfies DesktopUpdates.DesktopUpdates["Service"]);
 
@@ -149,7 +159,10 @@ const configureMenu = (
     ),
   );
 
-const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
+const checkForUpdatesFromMacMenu = (
+  state: Partial<DesktopUpdateState>,
+  overrides: Omit<MenuServices, "checkResult" | "shownMessageBox"> = {},
+) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
@@ -172,6 +185,7 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
           },
         },
         shownMessageBox,
+        ...overrides,
       },
     );
 
@@ -355,6 +369,73 @@ describe("DesktopApplicationMenu", () => {
         availableVersion: "0.1.7",
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
+      assert.include(`${dialog.message} ${dialog.detail ?? ""}`, "Tianshu");
+      assert.equal(dialog.buttons?.[0], "Update & Restart");
+    }),
+  );
+
+  it.effect("chains download into install when user chooses Update & Restart", () =>
+    Effect.gen(function* () {
+      const downloadedState: DesktopUpdateState = {
+        ...createInitialDesktopUpdateState(
+          "0.1.5",
+          { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false },
+          "latest",
+        ),
+        enabled: true,
+        status: "downloaded",
+        availableVersion: "0.1.11+42",
+        downloadedVersion: "0.1.11+42",
+      };
+      const calls: string[] = [];
+      yield* checkForUpdatesFromMacMenu(
+        { status: "available", availableVersion: "0.1.11+42" },
+        {
+          messageBoxResponse: 0,
+          download: Effect.sync(() => {
+            calls.push("download");
+            return { accepted: true, completed: true, state: downloadedState };
+          }),
+          install: Effect.sync(() => {
+            calls.push("install");
+            return { accepted: true, completed: true, state: downloadedState };
+          }),
+        },
+      );
+      assert.deepStrictEqual(calls, ["download", "install"]);
+    }),
+  );
+
+  it.effect("does not install when menu download does not complete", () =>
+    Effect.gen(function* () {
+      const failedState: DesktopUpdateState = {
+        ...createInitialDesktopUpdateState(
+          "0.1.5",
+          { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false },
+          "latest",
+        ),
+        enabled: true,
+        status: "error",
+        availableVersion: "0.1.11+42",
+        errorContext: "download",
+        message: "network error",
+      };
+      const calls: string[] = [];
+      yield* checkForUpdatesFromMacMenu(
+        { status: "available", availableVersion: "0.1.11+42" },
+        {
+          messageBoxResponse: 0,
+          download: Effect.sync(() => {
+            calls.push("download");
+            return { accepted: true, completed: false, state: failedState };
+          }),
+          install: Effect.sync(() => {
+            calls.push("install");
+            return { accepted: true, completed: true, state: failedState };
+          }),
+        },
+      );
+      assert.deepStrictEqual(calls, ["download"]);
     }),
   );
 

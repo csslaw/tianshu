@@ -8,8 +8,9 @@ import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
-const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "pingdotgg/t3code";
+const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "doctorllll/tianshu";
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
+const TIANSHU_BUILD_VERSION_PATTERN = /^\d+\.\d+\.\d+\+(\d+)$/u;
 
 function isValidRepositorySegment(value: string | undefined): value is string {
   return (
@@ -38,6 +39,10 @@ export function getDesktopUpdateReleaseUrl(
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
+  const buildMatch = TIANSHU_BUILD_VERSION_PATTERN.exec(normalizedVersion);
+  if (buildMatch) {
+    return `${desktopReleaseRepositoryUrl(repository)}/tag/build-${buildMatch[1]}`;
+  }
   return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
 }
 
@@ -89,20 +94,20 @@ export function getArm64IntelBuildWarningDescription(
   if (action === "download") {
     return resolve(
       msg(
-        "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+        "This Mac has Apple Silicon, but Tianshu is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
       ),
     );
   }
   if (action === "install") {
     return resolve(
       msg(
-        "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+        "This Mac has Apple Silicon, but Tianshu is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
       ),
     );
   }
   return resolve(
     msg(
-      "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+      "This Mac has Apple Silicon, but Tianshu is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
     ),
   );
 }
@@ -186,23 +191,67 @@ export function getDesktopUpdateButtonTooltip(
   return resolve(msg("Up to date"));
 }
 
+export interface DesktopUpdateInstallConfirmationOptions {
+  readonly activeRunCount?: number;
+  readonly needsDownload?: boolean;
+}
+
 export function getDesktopUpdateInstallConfirmationMessage(
   state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
   resolve: MessageResolver = m,
+  options?: DesktopUpdateInstallConfirmationOptions,
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
-  return version
-    ? resolve(
+  const activeRunCount = Math.max(0, Math.floor(options?.activeRunCount ?? 0));
+  const needsDownload = options?.needsDownload === true;
+
+  if (!needsDownload && activeRunCount === 0) {
+    return version
+      ? resolve(
+          msg(
+            "Install update {version} and restart Tianshu?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+            { version },
+          ),
+        )
+      : resolve(
+          msg(
+            "Install update and restart Tianshu?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+          ),
+        );
+  }
+
+  const header = needsDownload
+    ? version
+      ? resolve(msg("Download, install update {version}, and restart Tianshu?", { version }))
+      : resolve(msg("Download, install update, and restart Tianshu?"))
+    : version
+      ? resolve(msg("Install update {version} and restart Tianshu?", { version }))
+      : resolve(msg("Install update and restart Tianshu?"));
+
+  const details: string[] = [];
+  if (needsDownload) {
+    details.push(
+      resolve(msg("Tianshu will download the update, install it, and restart automatically.")),
+    );
+  }
+  if (activeRunCount > 0) {
+    details.push(
+      resolve(
         msg(
-          "Install update {version} and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-          { version },
+          "{count, plural, one {{count} running task will be interrupted. Make sure you're ready before continuing.} other {{count} running tasks will be interrupted. Make sure you're ready before continuing.}}",
+          { count: activeRunCount },
         ),
-      )
-    : resolve(
-        msg(
-          "Install update and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-        ),
-      );
+      ),
+    );
+  } else {
+    details.push(
+      resolve(
+        msg("Any running tasks will be interrupted. Make sure you're ready before continuing."),
+      ),
+    );
+  }
+
+  return `${header}\n\n${details.join("\n")}`;
 }
 
 export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): string | null {

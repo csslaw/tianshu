@@ -11,8 +11,11 @@ import { m } from "../../i18n/messages";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { environmentThreadShells } from "../../state/threads";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   canCheckForUpdate,
@@ -196,6 +199,100 @@ export async function installLocalUpdate(
   }
 }
 
+export function readLocalActiveRunCount(): number {
+  try {
+    const environmentId =
+      appAtomRegistry.get(localEnvironmentIdAtom) ?? appAtomRegistry.get(primaryEnvironmentIdAtom);
+    if (!environmentId) return 0;
+    const threads = appAtomRegistry.get(
+      environmentThreadShells.environmentThreadsAtom(environmentId),
+    );
+    return threads.filter(
+      (thread) =>
+        thread.status === "preparing" ||
+        thread.status === "starting" ||
+        thread.status === "running",
+    ).length;
+  } catch {
+    return 0;
+  }
+}
+
+export async function updateAndRestartLocal(
+  bridge: DesktopBridge,
+  state: DesktopUpdateState,
+  {
+    confirm,
+    reportError = toastUpdateError,
+    notifyDownloaded = false,
+    activeRunCount,
+  }: {
+    readonly confirm: (message: string) => Promise<boolean>;
+    readonly reportError?: ReportLocalUpdateError;
+    readonly notifyDownloaded?: boolean;
+    readonly activeRunCount?: number;
+  },
+): Promise<boolean> {
+  const action = resolveDesktopUpdateButtonAction(state);
+  if (action !== "download" && action !== "install") return false;
+
+  const needsDownload = action === "download";
+  const resolvedActiveRunCount = activeRunCount ?? readLocalActiveRunCount();
+  let confirmed = false;
+  try {
+    confirmed = await confirm(
+      getDesktopUpdateInstallConfirmationMessage(state, m, {
+        activeRunCount: resolvedActiveRunCount,
+        needsDownload,
+      }),
+    );
+  } catch (error) {
+    reportError(
+      m(msg("Could not confirm update")),
+      thrownErrorMessage(error, m) ?? m(msg("Update confirmation failed.")),
+    );
+    return false;
+  }
+  if (!confirmed) return false;
+
+  if (needsDownload) {
+    try {
+      const result = await bridge.downloadUpdate();
+      if (!result.completed) {
+        const actionError = shouldToastDesktopUpdateActionResult(result)
+          ? getDesktopUpdateActionError(result)
+          : null;
+        if (actionError) {
+          reportError(m(msg("Could not download update")), actionError);
+        } else {
+          reportError(
+            m(msg("Could not download update")),
+            result.state.message?.trim() || m(msg("An unexpected error occurred.")),
+          );
+        }
+        return false;
+      }
+      if (notifyDownloaded) {
+        showDesktopUpdateDownloadedToast(bridge, result.state);
+      }
+      const downloadedVersion = getDesktopUpdateDownloadedVersion(result.state) ?? undefined;
+      return await installLocalUpdate(bridge, reportError, downloadedVersion);
+    } catch (error) {
+      reportError(
+        m(msg("Could not start update download")),
+        thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
+      );
+      return false;
+    }
+  }
+
+  return await installLocalUpdate(
+    bridge,
+    reportError,
+    getDesktopUpdateDownloadedVersion(state) ?? undefined,
+  );
+}
+
 export function SidebarUpdatePill() {
   return <SidebarUpdateControl />;
 }
@@ -304,36 +401,11 @@ function SidebarUpdateControl() {
     if (!bridge || !state) return;
     setIsActionPending(true);
 
-    if (action === "download") {
-      void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
-        setIsActionPending(false),
-      );
-      return;
-    }
-
-    if (action === "install") {
-      let confirmed = false;
-      try {
-        confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(state),
-          { initialFocus: "confirm" },
-        );
-      } catch (error) {
-        setIsActionPending(false);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt("Could not confirm update"),
-            description: thrownErrorMessage(error, m) ?? gt("Update confirmation failed."),
-          }),
-        );
-        return;
-      }
-      if (!confirmed) {
-        setIsActionPending(false);
-        return;
-      }
-      void installLocalUpdate(bridge).finally(() => setIsActionPending(false));
+    if (action === "download" || action === "install") {
+      void updateAndRestartLocal(bridge, state, {
+        confirm: (message) =>
+          ensureLocalApi().dialogs.confirm(message, { initialFocus: "confirm" }),
+      }).finally(() => setIsActionPending(false));
       return;
     }
 
@@ -468,6 +540,19 @@ function SidebarUpdateControl() {
     );
   }
 
+  const showCompactActionLabel =
+    !runsEverything && !isRunningEverything && (action === "download" || action === "install");
+  const showCompactDownloadingLabel = !runsEverything && !isRunningEverything && isDownloading;
+  const compactLabel = showCompactActionLabel
+    ? gt("Update now")
+    : showCompactDownloadingLabel
+      ? typeof state?.downloadPercent === "number" && Number.isFinite(state.downloadPercent)
+        ? gt("Updating {percent}%", {
+            percent: Math.min(100, Math.max(0, Math.floor(state.downloadPercent))),
+          })
+        : gt("Updating…")
+      : null;
+
   const updateButton = (
     <button
       type="button"
@@ -478,7 +563,10 @@ function SidebarUpdateControl() {
       }
       aria-disabled={isInteractionDisabled || undefined}
       className={cn(
-        "inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
+        "inline-flex items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
+        compactLabel !== null
+          ? "h-8 gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap"
+          : "size-8",
         isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
         showUpdateIconState
           ? cn(
@@ -516,6 +604,7 @@ function SidebarUpdateControl() {
       }}
     >
       {statusIcon}
+      {compactLabel !== null ? <span>{compactLabel}</span> : null}
     </button>
   );
 

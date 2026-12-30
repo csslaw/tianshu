@@ -4,6 +4,7 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateInstallConfirmationMessage,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
   resolveDesktopUpdateButtonAction,
@@ -100,13 +101,53 @@ describe("desktop update UI helpers", () => {
     "falls back to the default repository for an invalid configured repository: %s",
     (repository) => {
       expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/pingdotgg/t3code/releases",
+        "https://github.com/doctorllll/tianshu/releases",
       );
       expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/pingdotgg/t3code/releases/tag/v1.2.3",
+        "https://github.com/doctorllll/tianshu/releases/tag/v1.2.3",
+      );
+      expect(getDesktopUpdateReleaseUrl("0.1.11+42", repository)).toBe(
+        "https://github.com/doctorllll/tianshu/releases/tag/build-42",
       );
     },
   );
+
+  it("maps X.Y.Z+buildSeq versions to build-<seq> release tags", () => {
+    expect(getDesktopUpdateReleaseUrl("0.1.11+42", "doctorllll/tianshu")).toBe(
+      "https://github.com/doctorllll/tianshu/releases/tag/build-42",
+    );
+    expect(getDesktopUpdateReleaseUrl("0.1.11", "doctorllll/tianshu")).toBe(
+      "https://github.com/doctorllll/tianshu/releases/tag/v0.1.11",
+    );
+  });
+
+  it("includes brand name, download notice, and active task count in confirmation copy", () => {
+    const baseMsg = getDesktopUpdateInstallConfirmationMessage({
+      availableVersion: "0.1.11+42",
+      downloadedVersion: "0.1.11+42",
+    });
+    expect(baseMsg).toContain("Tianshu");
+    expect(baseMsg).not.toContain("T3 Code");
+    expect(baseMsg).toContain("0.1.11+42");
+
+    const downloadWithRuns = getDesktopUpdateInstallConfirmationMessage(
+      { availableVersion: "0.1.11+42", downloadedVersion: null },
+      undefined,
+      { activeRunCount: 3, needsDownload: true },
+    );
+    expect(downloadWithRuns).toContain(
+      "download the update, install it, and restart automatically",
+    );
+    expect(downloadWithRuns).toContain("3 running tasks will be interrupted");
+
+    const singleRun = getDesktopUpdateInstallConfirmationMessage(
+      { availableVersion: "0.1.11+42", downloadedVersion: "0.1.11+42" },
+      undefined,
+      { activeRunCount: 1 },
+    );
+    expect(singleRun).toContain("1 running task will be interrupted");
+    expect(singleRun).not.toContain("download the update");
+  });
 });
 
 describe("canCheckForUpdate", () => {

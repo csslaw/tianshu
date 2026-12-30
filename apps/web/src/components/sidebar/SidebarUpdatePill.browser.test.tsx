@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
+    confirm: vi.fn<(message: string) => Promise<boolean>>(async () => true),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -22,6 +23,13 @@ const mocks = vi.hoisted(() => {
     },
   };
 });
+vi.mock("../../localApi", () => ({
+  ensureLocalApi: () => ({
+    dialogs: {
+      confirm: mocks.confirm,
+    },
+  }),
+}));
 vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/desktopUpdate")>()),
   useDesktopUpdateState: (await import("react")).useSyncExternalStore.bind(
@@ -81,6 +89,8 @@ function setup(
   mocks.update = update;
   mocks.hasUpdates = hasUpdates;
   mocks.rows = rows;
+  mocks.confirm.mockReset();
+  mocks.confirm.mockResolvedValue(true);
 }
 
 function publish(update: DesktopUpdateState | null) {
@@ -166,5 +176,121 @@ describe("SidebarUpdatePill update everything", () => {
     const row = table.getByRole("row", { name: new RegExp(label) });
     await expect.element(row.getByRole("cell", { name: label, exact: true })).toBeVisible();
     await expect.element(row.getByRole("cell", { name: "Claude", exact: true })).toBeVisible();
+  });
+});
+
+describe("SidebarUpdatePill one-click update", () => {
+  function availableUpdate(version = "0.1.11+42"): DesktopUpdateState {
+    return {
+      ...nightlyUpdate([]),
+      channel: "latest",
+      currentVersion: "0.1.11+41",
+      availableVersion: version,
+      downloadedVersion: null,
+    };
+  }
+
+  function installBridge(overrides: Partial<DesktopBridge>) {
+    const previous = window.desktopBridge;
+    const bridge = {
+      downloadUpdate: vi.fn(),
+      installUpdate: vi.fn(),
+      checkForUpdate: vi.fn(),
+      openExternal: vi.fn(async () => true),
+      ...overrides,
+    } as unknown as DesktopBridge;
+    window.desktopBridge = bridge;
+    return {
+      bridge,
+      [Symbol.dispose]: () => {
+        if (previous === undefined) {
+          delete window.desktopBridge;
+        } else {
+          window.desktopBridge = previous;
+        }
+      },
+    };
+  }
+
+  it("confirms once, downloads, and automatically calls installUpdate", async () => {
+    const update = availableUpdate("0.1.11+42");
+    setup(update);
+    const downloadedState: DesktopUpdateState = {
+      ...update,
+      status: "downloaded",
+      downloadedVersion: "0.1.11+42",
+      downloadPercent: 100,
+    };
+    const downloadUpdate = vi.fn(async () => ({
+      accepted: true,
+      completed: true,
+      state: downloadedState,
+    }));
+    const installUpdate = vi.fn(async () => ({
+      accepted: true,
+      completed: true,
+      state: downloadedState,
+    }));
+    using _bridge = installBridge({ downloadUpdate, installUpdate });
+    await using screen = await render(<SidebarUpdatePill />);
+
+    const button = screen.getByRole("button", { name: /ready to download/i });
+    await expect.element(button).toHaveTextContent("Update now");
+    await userEvent.click(button);
+
+    await vi.waitFor(() => {
+      expect(mocks.confirm).toHaveBeenCalledTimes(1);
+      expect(downloadUpdate).toHaveBeenCalledTimes(1);
+      expect(installUpdate).toHaveBeenCalledTimes(1);
+      expect(installUpdate).toHaveBeenCalledWith("0.1.11+42");
+    });
+  });
+
+  it("calls neither downloadUpdate nor installUpdate when canceled", async () => {
+    setup(availableUpdate("0.1.11+42"));
+    mocks.confirm.mockResolvedValueOnce(false);
+    const downloadUpdate = vi.fn();
+    const installUpdate = vi.fn();
+    using _bridge = installBridge({ downloadUpdate, installUpdate });
+    await using screen = await render(<SidebarUpdatePill />);
+
+    await userEvent.click(screen.getByRole("button", { name: /ready to download/i }));
+
+    await vi.waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1));
+    expect(downloadUpdate).not.toHaveBeenCalled();
+    expect(installUpdate).not.toHaveBeenCalled();
+  });
+
+  it("does not call installUpdate when download fails", async () => {
+    const update = availableUpdate("0.1.11+42");
+    setup(update);
+    const downloadUpdate = vi.fn(async () => ({
+      accepted: true,
+      completed: false,
+      state: {
+        ...update,
+        status: "error" as const,
+        errorContext: "download" as const,
+        message: "network error",
+      },
+    }));
+    const installUpdate = vi.fn();
+    using _bridge = installBridge({ downloadUpdate, installUpdate });
+    await using screen = await render(<SidebarUpdatePill />);
+
+    await userEvent.click(screen.getByRole("button", { name: /ready to download/i }));
+
+    await vi.waitFor(() => expect(downloadUpdate).toHaveBeenCalledTimes(1));
+    expect(installUpdate).not.toHaveBeenCalled();
+  });
+
+  it("shows compact progress text while downloading", async () => {
+    setup({
+      ...availableUpdate("0.1.11+42"),
+      status: "downloading",
+      downloadPercent: 42.8,
+    });
+    await using screen = await render(<SidebarUpdatePill />);
+    await expect.element(screen.getByRole("button")).toHaveTextContent("Updating 42%");
   });
 });

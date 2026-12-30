@@ -46,6 +46,36 @@ function ReleaseNotesLink({
   );
 }
 
+export function showDesktopUpdateAvailableToast(
+  shell: DesktopUpdateShell,
+  state: DesktopUpdateState,
+  onUpdateNow: () => void,
+): void {
+  const version = state.availableVersion;
+  const releaseUrl = getDesktopUpdateReleaseUrl(version);
+  let toastId: ReturnType<typeof toastManager.add> | undefined;
+  toastId = toastManager.add({
+    type: "info",
+    timeout: 12_000,
+    title: m(msg("Update available")),
+    description: (
+      <>
+        {version
+          ? m(msg("Tianshu {version} is ready to download and install."), { version })
+          : m(msg("A new version of Tianshu is ready to download and install."))}
+        {releaseUrl ? <ReleaseNotesLink releaseUrl={releaseUrl} shell={shell} /> : null}
+      </>
+    ),
+    actionProps: {
+      children: m(msg("Update now")),
+      onClick: () => {
+        if (toastId !== undefined) toastManager.close(toastId);
+        onUpdateNow();
+      },
+    },
+  });
+}
+
 export function showDesktopUpdateDownloadedToast(
   shell: DesktopUpdateShell,
   state: DesktopUpdateState,
