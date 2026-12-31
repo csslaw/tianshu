@@ -1,8 +1,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
-export const DAY = 86400000,
-  IDLE = 90 * DAY;
+export const DAY = 86400000;
 const digest = (value) => NodeCrypto.createHash("sha256").update(value).digest();
 export const secret = () => NodeCrypto.randomBytes(32).toString("base64url");
 export function matches(record, key) {
@@ -15,13 +14,13 @@ export function matches(record, key) {
 }
 const aad = (r) =>
   Buffer.from(JSON.stringify([r.id, r.env, r.desktop.label, r.desktop.expires, r.expires]));
-export function seal(key, env, desktop, now = Date.now()) {
+export function seal(key, env, desktop) {
   const iv = NodeCrypto.randomBytes(12);
   const r = {
     id: digest(key).toString("hex"),
     env,
     desktop: { label: desktop.label, expires: desktop.expires },
-    expires: now + IDLE,
+    expires: null,
   };
   const cipher = NodeCrypto.createCipheriv("aes-256-gcm", Buffer.from(key, "base64url"), iv);
   cipher.setAAD(aad(r));
@@ -34,8 +33,10 @@ export function seal(key, env, desktop, now = Date.now()) {
   return r;
 }
 export function open(r, key, env, now = Date.now()) {
-  if (!matches(r, key) || env !== r.env || !(r.expires > now)) throw Error("无有效配对");
+  if (!matches(r, key) || env !== r.env || (r.expires !== null && !(r.expires > now)))
+    throw Error("无有效配对");
   const b = Buffer.from(r.box, "base64");
+  if (b.length < 28) throw Error("无有效配对");
   const decipher = NodeCrypto.createDecipheriv(
     "aes-256-gcm",
     Buffer.from(key, "base64url"),
@@ -56,17 +57,40 @@ export function load(file) {
   if (r === null) return;
   if (
     !/^[a-f0-9]{64}$/.test(r.id) ||
-    !Number.isSafeInteger(r.expires) ||
+    typeof r.env !== "string" ||
+    !r.env ||
+    typeof r.box !== "string" ||
+    !r.box ||
+    (r.expires !== null && !Number.isSafeInteger(r.expires)) ||
     !r.desktop?.label ||
     !Number.isSafeInteger(r.desktop.expires)
   )
     throw Error("设备记录损坏");
   return r;
 }
-// A missing, revoked or ambiguous row is never permission to issue a new desktop session.
+export function restore(file, environment) {
+  try {
+    const record = load(file);
+    if (!record) return { record: undefined, reason: "none" };
+    if (record.env !== environment) {
+      save(file, null);
+      return { record: undefined, reason: "env_mismatch" };
+    }
+    return { record, reason: "ok" };
+  } catch {
+    try {
+      save(file, null);
+    } catch {}
+    return { record: undefined, reason: "corrupt" };
+  }
+}
+// Legacy 0.4.0/0.5.0 upgrade only: verify an expired browser-session-cookie was never revoked.
 export function naturalExpiry(base, desktop, now = Date.now()) {
   if (now < desktop.expires) return false;
-  const db = new NodeSqlite.DatabaseSync(base + "/userdata/statev2.sqlite", { readOnly: true });
+  const db = new NodeSqlite.DatabaseSync(base + "/userdata/statev2.sqlite", {
+    readOnly: true,
+    timeout: 2000,
+  });
   try {
     const rows = db
       .prepare(
@@ -94,7 +118,7 @@ export function issue(s, now = Date.now()) {
 export function permits(s, value, now = Date.now()) {
   if (
     !s?.cookie ||
-    now >= s.expires ||
+    (s.expires != null && now >= s.expires) ||
     now >= s.desktop.expires ||
     !value ||
     !/^[\w-]{43}$/.test(value)

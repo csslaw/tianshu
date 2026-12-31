@@ -127,7 +127,7 @@ public final class MainActivity extends Activity {
         Link.prefs(this).registerOnSharedPreferenceChangeListener(watchChange);
         watchNetworks();
         if (Link.isPaired(this)) {
-            pending=notification(getIntent());
+            consumeNotification(getIntent());
             connect(null,null,null,null);
         } else {
             if(Link.prefs(this).contains("sealed")){
@@ -138,20 +138,22 @@ public final class MainActivity extends Activity {
             pairPage(null);
         }
     }
-    private String notification(Intent intent) {
-        pendingActivity=intent.getBooleanExtra("recentActivity",false);
+    private boolean consumeNotification(Intent intent) {
+        boolean recent=intent.getBooleanExtra("recentActivity",false);
         intent.removeExtra("recentActivity");
         String id=intent.getStringExtra("threadId");
         intent.removeExtra("threadId");
-        return id!=null && id.length()>0 && id.length()<=512 ? id : null;
+        String validId=id!=null && id.length()>0 && id.length()<=512 ? id : null;
+        if (validId==null && !recent) return false;
+        pending=validId;
+        pendingActivity=recent && validId==null;
+        return true;
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        String id=notification(intent);
         if(!Link.isPaired(this)){pendingActivity=false;return;}
-        if(id==null&&!pendingActivity)return;
-        pending=id;
+        if(!consumeNotification(intent))return;
         if (web!=null) openDesk();
         else if (!busy) connect(null,null,null,null);
     }
@@ -263,7 +265,7 @@ public final class MainActivity extends Activity {
         add(guide,label("01    打开电脑天枢的「手机连接」",16,INK,true),0);
         add(guide,label("选择配对二维码，下载安装用的二维码不能用于配对。",14,MUTED,false),7);
         add(guide,label("02    扫码进入工作台",16,INK,true),20);
-        add(guide,label("手机会先直连电脑。直连失败时，会自动尝试通过指定的服务器中转。",14,MUTED,false),7);
+        add(guide,label("无官方云服务。手机优先局域网直连电脑；如需外出使用，请在电脑端配置自建中转服务器。",14,MUTED,false),7);
         if(error!=null)add(page,label(error,14,0xffa82e39,false),14);
         add(page,mainButton("扫描电脑二维码",v->startActivityForResult(new Intent(this,ScannerActivity.class),81)),22);
         add(page,label("只扫描自己电脑的配对码。配对后可查看项目、发起任务和审批。所有对话及协作室默认提醒，首次使用请允许通知。",13,MUTED,false),13);
@@ -664,12 +666,14 @@ public final class MainActivity extends Activity {
         lastProbe=now;
         root.removeCallbacks(repeatProbe);
         Pipe checking=pipe;
+        long beforeAccess=Link.accessVersion();
         worker.execute(()->{
             String result=null;
             String issue=null;
             try{result=Link.connect(getApplicationContext());}catch(Exception problem){issue=problem.getMessage();}
             final String reason=issue!=null && (issue.startsWith("直连")||issue.startsWith("已连到随行"))?issue:"连接中断，正在重试";
             final String chosen=result;
+            final boolean accessChanged=Link.accessVersion()!=beforeAccess;
             runOnUiThread(()->{
                 choosing=false;
                 if(closed||web==null||busy||checking!=pipe)return;
@@ -694,7 +698,7 @@ public final class MainActivity extends Activity {
                 if(failed!=null&&failed.equals(web.getUrl())){
                     retriedView=web;retriedUrl=failed;retriedNavigation=navigation;
                     web.reload();
-                }else if(changed&&web==desk){
+                }else if((changed||accessChanged)&&web==desk){
                     desk.evaluateJavascript("typeof window.__pocketResume==='function'&&window.__pocketResume(null)",null);
                 }
             });

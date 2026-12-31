@@ -111,3 +111,32 @@ NodeTest.test("reconnect only reuses an existing grant on its original environme
   authenticated = false;
   await NodeAssert.rejects(resumeDesktop(origin, desktop), { statusCode: 401 });
 });
+
+NodeTest.test(
+  "permanent bearer grants revalidate without cookie lookup and reject revocation",
+  async (t) => {
+    const origin = "http://127.0.0.1:49214";
+    const desktop = { environmentId: "home-b", cookie: "Bearer permanent-token" };
+    let authenticated = true;
+    let seenAuth;
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      if (url === origin + "/.well-known/t3/environment") {
+        NodeAssert.equal(options.headers?.authorization, undefined);
+        return Response.json({ environmentId: "home-b", orchestrationProtocolVersion: 2 });
+      }
+      NodeAssert.equal(url, origin + "/api/auth/session");
+      seenAuth = options.headers?.authorization;
+      NodeAssert.equal(options.headers?.cookie, undefined);
+      return Response.json({
+        authenticated: authenticated && seenAuth === desktop.cookie,
+        sessionMethod: "bearer-access-token",
+        permissions: ["orchestration:read", "filesystem:read", "orchestration:operate"],
+        expiresAt: "2126-01-01T00:00:00.000Z",
+      });
+    });
+    NodeAssert.equal(await resumeDesktop(origin, desktop), desktop.cookie);
+    NodeAssert.equal(seenAuth, desktop.cookie);
+    authenticated = false;
+    await NodeAssert.rejects(resumeDesktop(origin, desktop), { statusCode: 401 });
+  },
+);

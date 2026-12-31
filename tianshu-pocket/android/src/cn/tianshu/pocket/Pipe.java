@@ -120,7 +120,7 @@ final class Pipe implements Closeable {
                 int status=c.getResponseCode();
                 if(status>=300&&status<400)status=403;
                 if(status<100||status>599)throw new IOException();
-                if(status>=500)reportFailure();
+                if(status==401||status>=500)reportFailure();
                 if(status!=200){
                     write(out,"HTTP/1.1 "+status+" Response\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n");
                     return;
@@ -224,7 +224,7 @@ final class Pipe implements Closeable {
             BufferedInputStream answer=new BufferedInputStream(tls.getInputStream());
             String status=line(answer);
             upstreamPending=false;
-            if(status.startsWith("HTTP/1.1 5"))reportFailure();
+            if(status.startsWith("HTTP/1.1 401 ")||status.startsWith("HTTP/1.1 5"))reportFailure();
             StringBuilder hdr=new StringBuilder(status+"\r\n");
             for(;;){
                 String h=line(answer);

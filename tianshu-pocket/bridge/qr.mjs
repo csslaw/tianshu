@@ -94,15 +94,21 @@ function interact() {
       }
       return;
     }
-    $("timer").textContent = current.paired ? "未连接失效日" : "二维码有效期";
+    $("timer").textContent = current.paired
+      ? until
+        ? "未连接失效日"
+        : "授权期限"
+      : "二维码有效期";
     $("count").textContent = current.paired
-      ? new Date(until).toLocaleString("zh-CN", {
-          month: "numeric",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: false,
-        })
+      ? until
+        ? new Date(until).toLocaleString("zh-CN", {
+            month: "numeric",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+          })
+        : "长期有效"
       : Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
   }
   function draw(state) {
@@ -116,8 +122,8 @@ function interact() {
     const { paired, busy: waiting } = state;
     $("title").textContent = paired ? "手机已配对" : waiting ? "正在验证手机" : "用手机扫码连接";
     $("subtitle").textContent = paired
-      ? "连续 90 天未连接才失效。后台监看也会续期。"
-      : "让手机与电脑连接同一局域网，在天枢随行里选择扫码配对。";
+      ? "解除授权前保持配对。可在天枢「设置 → 连接」或本页管理已配对设备。"
+      : "让手机与电脑连接同一局域网扫码配对。无官方云服务，外出使用需自建中转。";
     $("status").textContent = paired ? "已配对" : waiting ? "验证中" : "等待扫码";
     $("status").className = paired ? "ok" : "";
     $("symbol").textContent = paired ? "✓" : "…";
@@ -291,7 +297,7 @@ function page(nonce) {
     '<label class="auto"><input id="startup" type="checkbox">打开天枢时自动启动手机连接服务</label>' +
     '<details><summary>备用中转设置</summary><form id="form"><fieldset id="edit" disabled>' +
     '<label for="address">直连失败时使用的中转地址</label><div class="row"><input id="address" placeholder="留空只使用局域网" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="350"><button>保存设置</button></div></fieldset>' +
-    '<p>仅在当前电脑账号保存。留空只使用局域网。使用中转需自行部署加密透明转发，地址须与证书匹配。请勿向他人展示配对码。</p><p id="lock" hidden>修改中转地址前，请先解除手机授权。</p></form></details>' +
+    '<p>无官方云服务。仅在当前电脑账号保存，留空只使用局域网。外出使用需自行在自有服务器部署加密透明中转，地址须与证书匹配。请勿向他人展示配对码。</p><p id="lock" hidden>修改中转地址前，请先解除手机授权。</p></form></details>' +
     '<p id="feedback" role="alert"></p><footer><span>可关闭本窗口。外出时请保持电脑唤醒，天枢运行。</span><button id="stop">停止服务</button></footer></main>' +
     '<script nonce="' +
     nonce +

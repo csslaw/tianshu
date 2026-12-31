@@ -198,6 +198,33 @@ NodeTest.test(
     NodeAssert.ok(!seen.includes("/never-follow"));
   },
 );
+NodeTest.test(
+  "local fixture forwards Bearer credentials without cookie or descriptor leakage",
+  async (t) => {
+    const server = NodeHttp.createServer((req, res) => {
+      if (req.url === "/.well-known/t3/environment") {
+        NodeAssert.equal(req.headers.authorization, undefined);
+        NodeAssert.equal(req.headers.cookie, undefined);
+        res
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ environmentId: "env" }));
+      } else if (req.url === "/api/orchestration/shell?omitIdleSubagents=1") {
+        NodeAssert.equal(req.headers.authorization, "Bearer permanent-fixture");
+        NodeAssert.equal(req.headers.cookie, undefined);
+        res
+          .writeHead(200, { "Content-Type": "application/json; charset=utf-8" })
+          .end(JSON.stringify(shell(row("real"))));
+      } else res.writeHead(404).end();
+    });
+    server.listen(0, "127.0.0.1");
+    await NodeEvents.once(server, "listening");
+    t.after(() => server.close());
+    const origin = "http://127.0.0.1:" + server.address().port;
+    const result = await readStatus(origin, "Bearer permanent-fixture");
+    NodeAssert.equal(result.environmentId, "env");
+    NodeAssert.equal(result.threads[0].id, "real");
+  },
+);
 
 const room = (changes = {}) => ({
   id: "room-alpha",

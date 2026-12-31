@@ -1,12 +1,11 @@
 import {
   DAY,
-  IDLE,
   secret,
   matches,
   seal,
   open,
   save,
-  load,
+  restore,
   naturalExpiry,
   issue,
   permits,
@@ -98,7 +97,7 @@ let session,
   quitting = false;
 const sockets = new Set();
 const tunnel = createTunnel({
-  file: priv + (NodeFS.existsSync(priv + "tunnel040.sh") ? "tunnel040.sh" : "tunnel.sh"),
+  file: priv + "tunnel.sh",
   caPem: NodeFS.readFileSync(priv + "ca.pem"),
   onChange: (ready) => {
     tunnelReady = ready;
@@ -313,8 +312,8 @@ async function pair(req, res) {
     save(recordPath, record);
     session = { ...record, history: createHistory(), target, cookie };
     pending = undefined;
-    note("已信任此手机。连续 90 天未连接将自动解除授权。");
-    json(res, 200, { token: key, expires: session.expires, protocol: 4 });
+    note("已信任此手机，解除授权前保持配对。可在天枢「设置 → 连接」或本页管理已配对设备。");
+    json(res, 200, { token: key, expires: null, protocol: 4 });
     startTunnel();
     observe(session).catch(() => {});
   } catch {
@@ -351,7 +350,7 @@ async function resume(current, key) {
         backend() !== target ||
         session !== current ||
         quitting ||
-        current.expires <= Date.now() ||
+        (current.expires != null && current.expires <= Date.now()) ||
         !naturalExpiry(base, previous)
       )
         throw Error();
@@ -375,11 +374,12 @@ async function resume(current, key) {
   if (
     session !== current ||
     quitting ||
-    current.expires <= Date.now() ||
+    (current.expires != null && current.expires <= Date.now()) ||
     backend() !== current.target
   )
     throw Error();
-  if (Date.now() + IDLE - current.expires >= 60000) {
+  // Upgrade any legacy 0.4.0/0.5.0 finite-expiry trust record to permanent once.
+  if (current.expires !== null) {
     const updated = seal(key, environment, { ...current.desktop, cookie: current.cookie });
     save(recordPath, updated);
     Object.assign(current, updated);
@@ -449,7 +449,12 @@ async function serve(req, res, relay) {
   if (p === "/pocket/resume" && req.method === "GET") {
     const active = session,
       key = /^Bearer ([a-zA-Z0-9_-]{43})$/.exec(req.headers.authorization || "")?.[1];
-    if (!active || active.expires <= Date.now() || !matches(active, key)) return json(res, 401);
+    if (
+      !active ||
+      (active.expires != null && active.expires <= Date.now()) ||
+      !matches(active, key)
+    )
+      return json(res, 401);
     try {
       active.pending ??= resume(active, key).finally(() => {
         active.pending = null;
@@ -546,11 +551,14 @@ function listen(relay, ip) {
 }
 try {
   environment = await desktopEnvironment(backend().origin);
-  const record = load(recordPath);
-  if (record) {
-    if (record.env !== environment) throw Error("天枢环境不匹配");
-    session = { ...record, history: createHistory() };
-    note("已保留配对。连续 90 天未连接将失效。");
+  const restored = restore(recordPath, environment);
+  if (restored.record) {
+    session = { ...restored.record, history: createHistory() };
+    note("已保留配对，解除授权前保持有效。可在天枢「设置 → 连接」或本页管理。");
+  } else if (restored.reason === "env_mismatch") {
+    note("检测到本机天枢环境已重建，已清除旧配对记录，请重新扫码配对。");
+  } else if (restored.reason === "corrupt") {
+    note("旧配对记录已损坏并已清除，请重新扫码配对。");
   }
   await lan.start();
   if (allowRelay) servers.push(await listen(true));
@@ -597,7 +605,7 @@ management = await openPanel({
   port: test ? 43918 : 43775,
 });
 if (session) {
-  if (session.expires <= Date.now()) {
+  if (session.expires != null && session.expires <= Date.now()) {
     expire();
     reset();
   } else startTunnel();
@@ -614,7 +622,7 @@ if (process.stdin.isTTY) {
   });
 }
 setInterval(() => {
-  if (session && Date.now() >= session.expires) expire();
+  if (session && session.expires != null && Date.now() >= session.expires) expire();
   else if (code && Date.now() >= until) {
     code = null;
     note("二维码已过期。请在配对页重新生成二维码。");

@@ -44,7 +44,9 @@ final class Link {
     private static final String PROVIDER = "AndroidKeyStore";
     private static final String KEY = "cn.tianshu.pocket.link.v1";
     private static String access;
+    private static long accessVersion;
     static synchronized long revision(){ return generation; }
+    static synchronized long accessVersion(){ return accessVersion; }
     static synchronized String access(long revision) throws IOException {
         if(revision!=generation || access==null)throw new IOException("请等待手机恢复连接");
         return access;
@@ -180,12 +182,12 @@ final class Link {
     }
 
     static synchronized void forget(Context ctx) {
-        generation++; access=null;
+        generation++; access=null; accessVersion++;
         probeAt = 0;
         preferredDirect=null;
         cachedFactory = null;
         cachedCert = null;
-        prefs(ctx).edit().remove("sealed").remove("iv").remove("expires").remove("cert")
+        prefs(ctx).edit().remove("trustedV4").remove("sealed").remove("iv").remove("expires").remove("cert")
                 .remove("direct").remove("relay").remove("eventCursor").putBoolean("watch",false).apply();
     }
 
@@ -210,10 +212,10 @@ final class Link {
         JSONObject data = request(tls,d,null,new JSONObject().put("code",code).put("protocol",4).toString(),false);
         String token = data.optString("token","");
         if(data.optInt("protocol")!=4)throw new Exception("请更新电脑端随行服务，解除旧配对后再扫码。");
-        // Server enforces sliding inactivity. This marker is authenticated with the sealed secret.
+        // Pairing stays valid until explicitly revoked. Marker is authenticated with the sealed secret.
         long expires = Long.MAX_VALUE;
-        if (!token.matches("[A-Za-z0-9_-]{43}") || expires <= System.currentTimeMillis())
-            throw new Exception("配对凭证无效或已过期，请核对手机时间并重新配对。");
+        if (!token.matches("[A-Za-z0-9_-]{43}"))
+            throw new Exception("配对凭证无效，请重新配对。");
         String sealed, iv;
         try {
             cipher.updateAAD(binding(d,r,expires,cert));
@@ -309,6 +311,7 @@ final class Link {
                         String freshAccess=result.data.optString("access","");
                         if(!freshAccess.matches("[A-Za-z0-9_-]{43}"))throw new IOException("电脑未签发访问凭证");
                         result.data.remove("access");
+                        if(!freshAccess.equals(access))accessVersion++;
                         access=freshAccess;
                         if(networkVersion==version) {
                             if(result.origin.equals(d))probeAt=0;

@@ -34,4 +34,3 @@ tunnel.sh
 lib/*.jar
 
 trusted-*.json*
-tunnel040.sh

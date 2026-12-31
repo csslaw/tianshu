@@ -7,6 +7,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeURL from "node:url";
+import { authHeaders } from "./session.mjs";
 
 const base = "/pocket/artifacts";
 const appLib = NodeURL.fileURLToPath(new URL("../node_modules/", import.meta.url));
@@ -36,7 +37,11 @@ const fileExt = (f) => NodePath.extname(f).slice(1).toLowerCase();
 
 async function api(origin, cookie, route) {
   const resp = await fetch(new URL(route, origin), {
-    headers: { cookie, accept: "application/json", "x-t3-orchestration-protocol": "2" },
+    headers: {
+      ...authHeaders(cookie),
+      accept: "application/json",
+      "x-t3-orchestration-protocol": "2",
+    },
     signal: AbortSignal.timeout(12000),
     redirect: "error",
     cache: "no-store",

@@ -173,9 +173,8 @@ export function createTunnel({
       }
       item.started = true;
       clearTimeout(item.deadline);
-      // Older relays treat any byte on stdin as EOF. Opt in only on a
-      // capability announcement or the v4 lease-aware local launcher.
-      if (/(?:^|\n)LEASE_READY\r?\n/.test(buffer) || file.endsWith("/tunnel040.sh")) {
+      // Older relays treat any byte on stdin as EOF. Opt in only on an explicit capability announcement.
+      if (/(?:^|\n)LEASE_READY\r?\n/.test(buffer)) {
         const pulse = () => {
           if (current !== item || item.stopping) return;
           if (!child.stdin?.writable || !child.stdin.write(".")) return retire(item);

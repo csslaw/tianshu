@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { authHeaders } from "./session.mjs";
 
 const active = new Set(["preparing", "starting", "running", "waiting"]);
 const stopped = new Set(["cancelled", "rolled_back", "interrupted"]);
@@ -274,7 +275,7 @@ export async function readStatus(origin, cookie, baseDir) {
   if (!text(cookie).trim() || /[\r\n]/.test(cookie)) throw invalid(401);
   const [shell, meta] = await Promise.all([
     fetchJson(new URL("/api/orchestration/shell?omitIdleSubagents=1", base), {
-      cookie,
+      ...authHeaders(cookie),
       "x-t3-orchestration-protocol": "2",
       accept: "application/json",
     }),

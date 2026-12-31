@@ -8,7 +8,7 @@ import os
 import signal
 import sys
 
-BIND_ADDRESS = "0.0.0.0"
+BIND_ADDRESS = os.environ.get("TIANSHU_BIND_ADDRESS", "0.0.0.0")
 PORT = int(os.environ["TIANSHU_PUBLIC_PORT"])
 UPSTREAM = ("127.0.0.1", int(os.environ["TIANSHU_UPSTREAM_PORT"]))
 if not (1 <= PORT <= 65535 and 1 <= UPSTREAM[1] <= 65535 and PORT != UPSTREAM[1]):
