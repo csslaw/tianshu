@@ -648,4 +648,113 @@ describe("step: a reply that names no one goes back to whoever asked for it", ()
     expect(end.room.status).toBe("idle");
     expect(end.room.messages.at(-1)).toMatchObject({ member: "Writer", to: [] });
   });
+
+  it("prevents multi-hop asker cycles and clears completed delegation edges on hand-back", () => {
+    let current = room({ maxHops: 10 });
+    current = step(current, { type: "user_posted", text: "@Planner go", at: AT }).room;
+    current = settle(current, "@Writer draft").room;
+    current = settle(current, "@Checker verify").room;
+    const backToPlanner = settle(current, "@Planner review done");
+    expect(backToPlanner.room.active?.member).toBe("Planner");
+    expect(backToPlanner.room.askers?.["Planner"]).toBeUndefined();
+    expect(backToPlanner.room.askers?.["Checker"]).toBeUndefined();
+    const [toPlanner] = sent(backToPlanner.actions);
+    expect(toPlanner?.text).toContain("The user handed you the floor");
+    const finished = settle(backToPlanner.room, "All done.");
+    expect(finished.room.status).toBe("idle");
+    expect(finished.room.messages.at(-1)).toMatchObject({ member: "Planner", to: [] });
+    expect(finished.actions).toEqual([]);
+
+    // Follow-up chain unwinds cleanly with plain replies and leaves askers empty.
+    let followup = step(finished.room, {
+      type: "user_posted",
+      text: "@Planner again",
+      at: AT,
+    }).room;
+    followup = settle(followup, "@Checker inspect").room;
+    followup = settle(followup, "@Writer patch").room;
+    followup = settle(followup, "Patched.").room;
+    expect(followup.active?.member).toBe("Checker");
+    expect(followup.askers?.["Writer"]).toBeUndefined();
+    followup = settle(followup, "Checked.").room;
+    expect(followup.active?.member).toBe("Planner");
+    expect(followup.askers?.["Checker"]).toBeUndefined();
+    const end = settle(followup, "Wrapped.");
+    expect(end.room.status).toBe("idle");
+    expect(end.room.askers).toEqual({});
+  });
+
+  it("returns directly to the user on line-start @user or @用户 without bypassing real members named User", () => {
+    let current = room({ maxHops: 10 });
+    current = step(current, { type: "user_posted", text: "@Planner go", at: AT }).room;
+    current = settle(current, "@Writer finish").room;
+    const handed = step(current, {
+      type: "turn_settled",
+      messageId: current.active!.messageId,
+      ok: true,
+      reply: "@user All done, please review.",
+      detail: null,
+      at: AT,
+    });
+    expect(handed.room.status).toBe("idle");
+    expect(handed.room.messages.at(-1)).toMatchObject({ member: "Writer", to: [] });
+    expect(handed.room.askers?.["Writer"]).toBeUndefined();
+    expect(handed.actions).toEqual([]);
+
+    // Delegated member prompt explains @user escape.
+    let zh = room({ maxHops: 10 });
+    zh = step(zh, { type: "user_posted", text: "@Planner go", at: AT }).room;
+    const delegated = settle(zh, "@Writer finish");
+    expect(sent(delegated.actions)[0]?.text).toContain("@user");
+
+    // Quoted bold @用户 also returns to user.
+    const zhBack = settle(delegated.room, "> **@用户**: 请确认");
+    expect(zhBack.room.status).toBe("idle");
+    expect(zhBack.room.messages.at(-1)).toMatchObject({ member: "Writer", to: [] });
+
+    // Mid-sentence @user or @username prefix does not skip the asker.
+    let nonEscape = room({ maxHops: 10 });
+    nonEscape = step(nonEscape, { type: "user_posted", text: "@Planner go", at: AT }).room;
+    nonEscape = settle(nonEscape, "@Writer check").room;
+    const midSentence = settle(nonEscape, "Wait for @user to decide.");
+    expect(midSentence.room.active?.member).toBe("Planner");
+
+    let prefix = room({ maxHops: 10 });
+    prefix = step(prefix, { type: "user_posted", text: "@Planner go", at: AT }).room;
+    prefix = settle(prefix, "@Writer check").room;
+    const usernamePrefix = settle(prefix, "@username check this.");
+    expect(usernamePrefix.room.active?.member).toBe("Planner");
+
+    // A member literally named User wins over the return-to-user escape.
+    const withUserMember = room({
+      maxHops: 10,
+      members: [member("Planner"), member("Writer"), member("User")],
+    });
+    let namedRun = step(withUserMember, { type: "user_posted", text: "@Planner go", at: AT }).room;
+    namedRun = settle(namedRun, "@Writer hand off").room;
+    const toUserMember = settle(namedRun, "@User check this.");
+    expect(toUserMember.room.status).toBe("running");
+    expect(toUserMember.room.active?.member).toBe("User");
+    expect(toUserMember.room.messages.at(-1)).toMatchObject({ member: "Writer", to: ["User"] });
+  });
+
+  it("unwinds a pre-existing cyclic askers map instead of looping forever", () => {
+    const cyclic = room({
+      maxHops: 20,
+      status: "running",
+      active: { member: "Checker", messageId: "m-checker" as never },
+      activeTurns: [{ member: "Checker", messageId: "m-checker" as never }],
+      askers: { Writer: "Planner", Checker: "Writer", Planner: "Checker" },
+    });
+    const r1 = settle(cyclic, "Checker done.");
+    expect(r1.room.active?.member).toBe("Writer");
+    expect(r1.room.askers?.["Checker"]).toBeUndefined();
+    const r2 = settle(r1.room, "Writer done.");
+    expect(r2.room.active?.member).toBe("Planner");
+    expect(r2.room.askers?.["Writer"]).toBeUndefined();
+    const r3 = settle(r2.room, "Planner done.");
+    expect(r3.room.status).toBe("idle");
+    expect(r3.room.askers).toEqual({});
+    expect(r3.actions).toEqual([]);
+  });
 });

@@ -133,6 +133,37 @@ export function mentionsIn(text: string, members: ReadonlyArray<CollabRoomMember
 
 const LINE_DECORATION = /^[\s>*_\-→]+/;
 const NAME_TRAILER = /^[\s*_:,，：、]+/;
+const USER_HANDOFF_PREFIX = /^(?:user(?![a-z0-9_])|用户)/i;
+
+function parseHandoffs(
+  reply: string,
+  members: ReadonlyArray<CollabRoomMember>,
+  self: string,
+): { readonly members: string[]; readonly toUser: boolean } {
+  const names = namesLongestFirst(members);
+  const found: string[] = [];
+  let toUser = false;
+  for (const line of reply.split("\n")) {
+    let rest = line.replace(LINE_DECORATION, "");
+    while (rest.startsWith("@")) {
+      const lowerRest = rest.slice(1).toLowerCase();
+      const hit = names.find((name) => lowerRest.startsWith(name.toLowerCase()));
+      if (hit !== undefined) {
+        if (hit !== self && !found.includes(hit)) found.push(hit);
+        rest = rest.slice(1 + hit.length).replace(NAME_TRAILER, "");
+        continue;
+      }
+      const userMatch = USER_HANDOFF_PREFIX.exec(rest.slice(1));
+      if (userMatch !== null) {
+        toUser = true;
+        rest = rest.slice(1 + userMatch[0].length).replace(NAME_TRAILER, "");
+        continue;
+      }
+      break;
+    }
+  }
+  return { members: found, toUser };
+}
 
 /**
  * The members a reply hands the floor to: those named at the start of a line. A name inside a
@@ -143,19 +174,7 @@ export function handoffsIn(
   members: ReadonlyArray<CollabRoomMember>,
   self: string,
 ): string[] {
-  const names = namesLongestFirst(members);
-  const found: string[] = [];
-  for (const line of reply.split("\n")) {
-    let rest = line.replace(LINE_DECORATION, "");
-    while (rest.startsWith("@")) {
-      const lowerRest = rest.slice(1).toLowerCase();
-      const hit = names.find((name) => lowerRest.startsWith(name.toLowerCase()));
-      if (hit === undefined) break;
-      if (hit !== self && !found.includes(hit)) found.push(hit);
-      rest = rest.slice(1 + hit.length).replace(NAME_TRAILER, "");
-    }
-  }
-  return found;
+  return parseHandoffs(reply, members, self).members;
 }
 
 const withMessage = (room: CollabRoom, message: Omit<CollabRoomMessage, "seq">): CollabRoom => {
@@ -187,13 +206,13 @@ const intro = (room: CollabRoom, me: CollabRoomMember) =>
         `- ${member.name}${member.name === me.name ? " (you)" : ""}: ${member.strength.trim() === "" ? "no note" : member.strength.trim()}`,
     ),
     "You all work in the same project folder, one member at a time.",
-    "What you reply is posted to the room for the others to read. To hand the floor to another member, start a line with @name followed by what you need from them. A reply without such a line goes back to whoever handed you the floor: the user, or the member who asked you.",
+    "What you reply is posted to the room for the others to read. To hand the floor to another member, start a line with @name followed by what you need from them. To return the floor directly to the user, start a line with @user. A reply without such a line goes back to whoever handed you the floor: the user, or the member who asked you.",
     "Your turn ends when you reply, and nothing wakes you afterwards. Do not end it with a promise to wait and carry on later: if something must finish first, wait for it within this turn (sleep, then check) and report the result; if it cannot finish now, say what is still pending and hand back.",
     "Reply in the language the user writes in.",
   ].join("\n");
 
 const reminder = (room: CollabRoom) =>
-  `(Room "${room.title}", members: ${room.members.map((member) => member.name).join(", ")}. To hand the floor on, start a line with @name; a reply without such a line goes back to whoever handed you the floor. Nothing wakes you after you reply, so finish any waiting within your turn.)`;
+  `(Room "${room.title}", members: ${room.members.map((member) => member.name).join(", ")}. To hand the floor on, start a line with @name, or @user to return directly to the user; a reply without such a line goes back to whoever handed you the floor. Nothing wakes you after you reply, so finish any waiting within your turn.)`;
 
 /** The member `name` works for, while it is still in the room; none means the user. */
 const askerOf = (room: CollabRoom, name: string): string | undefined => {
@@ -201,6 +220,35 @@ const askerOf = (room: CollabRoom, name: string): string | undefined => {
   return asker !== undefined && asker !== name && memberNamed(room, asker) !== undefined
     ? asker
     : undefined;
+};
+
+const isAskerAncestor = (room: CollabRoom, member: string, ancestor: string): boolean => {
+  const visited = new Set<string>([member]);
+  let current = askerOf(room, member);
+  while (current !== undefined && !visited.has(current)) {
+    if (current === ancestor) return true;
+    visited.add(current);
+    current = askerOf(room, current);
+  }
+  return false;
+};
+
+/** If a pre-existing corrupted map holds a cycle through `member`, returns the node pointing to it. */
+const cycleClosingMember = (
+  askers: Readonly<Record<string, string>>,
+  members: ReadonlyArray<CollabRoomMember>,
+  member: string,
+): string | undefined => {
+  const visited = new Set<string>([member]);
+  let current = askers[member];
+  while (current !== undefined && current !== member && !visited.has(current)) {
+    if (members.find((candidate) => candidate.name === current) === undefined) return undefined;
+    const next = askers[current];
+    if (next === member) return current;
+    visited.add(current);
+    current = next;
+  }
+  return undefined;
 };
 
 /** Unseen non-note messages from others that this member has not seen yet. */
@@ -254,6 +302,7 @@ export function relayText(
           : `${message.text}\n${attachmentNames}`;
     return `--- ${who}\n${body}`;
   });
+  const currentAsker = askerOf(room, me.name);
   return [
     me.introduced ? reminder(room) : intro(room, me),
     "",
@@ -268,9 +317,9 @@ export function relayText(
     options?.steer
       ? `(Mid-turn interjection from the user in room "${room.title}": incorporate this immediately into your current turn before finishing your reply.)`
       : `It is your turn, ${me.name}. ${
-          askerOf(room, me.name) === undefined
+          currentAsker === undefined
             ? "The user handed you the floor; a reply that names no one goes back to the user."
-            : `${askerOf(room, me.name)} handed you the floor; a reply that names no one goes back to ${askerOf(room, me.name)}.`
+            : `${currentAsker} handed you the floor; a reply that names no one goes back to ${currentAsker} (start a line with @user to return directly to the user).`
         }`,
   ].join("\n");
 }
@@ -474,14 +523,31 @@ export function step(room: CollabRoom, event: RoomEvent): RoomStep {
         };
       }
       const runningNames = new Set(remaining.map((candidate) => candidate.member));
-      const named = handoffsIn(reply, room.members, turn.member);
+      const { members: named, toUser } = parseHandoffs(reply, room.members, turn.member);
       const asker = askerOf(room, turn.member);
-      // A reply that names no one goes back to the member that asked for it, not the user.
-      const to = named.length > 0 ? named : asker === undefined ? [] : [asker];
+      // A reply that names no member goes back to the member that asked for it,
+      // unless it explicitly returns the floor to the user with @user / @用户.
+      const to = named.length > 0 ? named : toUser || asker === undefined ? [] : [asker];
       const askers = { ...room.askers };
-      for (const name of named) {
-        // Answering the one you work for hands back; it does not make you its asker.
-        if (name !== asker) askers[name] = turn.member;
+      const cycleEdge = cycleClosingMember(askers, room.members, turn.member);
+      if (cycleEdge !== undefined) {
+        delete askers[cycleEdge];
+      }
+      if (named.length > 0) {
+        let allHandBack = true;
+        for (const name of named) {
+          // Handing back to your asker or any earlier ancestor returns control up the chain
+          // instead of closing an asker cycle.
+          if (!isAskerAncestor(room, turn.member, name)) {
+            askers[name] = turn.member;
+            allHandBack = false;
+          }
+        }
+        if (allHandBack) {
+          delete askers[turn.member];
+        }
+      } else {
+        delete askers[turn.member];
       }
       const spoke = withMessage(room, {
         at: event.at,
