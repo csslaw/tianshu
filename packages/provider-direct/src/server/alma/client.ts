@@ -128,6 +128,7 @@ export function parseAlmaCatalog(
 export function createAlmaEventMapper(threadId: string, emit: (event: DirectEvent) => void) {
   let ended = false;
   let streamedAssistant = false;
+  const partCounts = new Map<string, number>();
   const partMeta = new Map<
     string,
     {
@@ -139,6 +140,60 @@ export function createAlmaEventMapper(threadId: string, emit: (event: DirectEven
       output: string;
     }
   >();
+
+  const registerPart = (messageId: string, index: number, part: Record<string, unknown>) => {
+    partCounts.set(messageId, Math.max(partCounts.get(messageId) ?? 0, index + 1));
+    const key = `${messageId}:${index}`;
+    if (partMeta.has(key)) return;
+    const partType = string(part.type) ?? "";
+    const toolCallId = string(part.toolCallId);
+    const toolName = partType.startsWith("tool-")
+      ? partType.slice("tool-".length)
+      : string(part.toolName);
+    const initialText = rawString(part.text) ?? "";
+    partMeta.set(key, {
+      type: partType,
+      toolCallId,
+      name: toolName,
+      ...(part.input !== undefined ? { input: part.input } : {}),
+      text: initialText,
+      output: "",
+    });
+    const isSubagentPart = Boolean(string(part.parentToolCallId));
+    if (partType === "reasoning") {
+      if (initialText && !isSubagentPart) {
+        emit({
+          kind: "reasoning",
+          id: key,
+          text: initialText,
+          partial: part.state === "streaming",
+        });
+      }
+    } else if (partType === "text" || partType === "output_text") {
+      if (initialText && !isSubagentPart) {
+        streamedAssistant = true;
+        emit({
+          kind: "assistant",
+          id: key,
+          text: initialText,
+          partial: part.state === "streaming",
+        });
+      }
+    } else if (partType.startsWith("tool-")) {
+      emit({
+        kind: "tool",
+        id: toolCallId ?? key,
+        name: toolName ?? "tool",
+        ...(part.input !== undefined ? { input: part.input } : {}),
+        status:
+          part.state === "output-error"
+            ? "failed"
+            : part.state === "output-available"
+              ? "completed"
+              : "running",
+      });
+    }
+  };
 
   return {
     get ended() {
@@ -153,6 +208,19 @@ export function createAlmaEventMapper(threadId: string, emit: (event: DirectEven
       const data = fields(msg.data);
       if (!type || ended) return "continue";
 
+      if (type === "message_added") {
+        if (string(data.threadId) !== threadId) return "continue";
+        if (string(data.parentToolCallId) || string(data.parent_tool_call_id)) return "continue";
+        const inner = fields(data.message ?? data);
+        if (string(inner.role) !== "assistant") return "continue";
+        const messageId = string(data.id) ?? string(inner.id) ?? "msg";
+        const parts = rows(inner.parts);
+        for (let index = 0; index < parts.length; index += 1) {
+          registerPart(messageId, index, parts[index]!);
+        }
+        return "continue";
+      }
+
       if (type === "message_delta") {
         if (string(data.threadId) !== threadId) return "continue";
         const messageId = string(data.messageId) ?? "msg";
@@ -160,63 +228,20 @@ export function createAlmaEventMapper(threadId: string, emit: (event: DirectEven
           const deltaType = string(rawDelta.type);
           const partIndex = typeof rawDelta.partIndex === "number" ? rawDelta.partIndex : undefined;
           if (deltaType === "part_add") {
-            const part = fields(rawDelta.part);
-            const partType = string(part.type) ?? "";
-            const nextIndex = partIndex ?? partMeta.size;
-            const key = `${messageId}:${nextIndex}`;
-            const toolCallId = string(part.toolCallId);
-            const toolName = partType.startsWith("tool-")
-              ? partType.slice("tool-".length)
-              : string(part.toolName);
-            const initialText = rawString(part.text) ?? "";
-            partMeta.set(key, {
-              type: partType,
-              toolCallId,
-              name: toolName,
-              ...(part.input !== undefined ? { input: part.input } : {}),
-              text: initialText,
-              output: "",
-            });
-            if (partType === "reasoning") {
-              if (initialText)
-                emit({
-                  kind: "reasoning",
-                  id: key,
-                  text: initialText,
-                  partial: part.state === "streaming",
-                });
-            } else if (partType === "text") {
-              if (initialText) {
-                streamedAssistant = true;
-                emit({
-                  kind: "assistant",
-                  id: key,
-                  text: initialText,
-                  partial: part.state === "streaming",
-                });
-              }
-            } else if (partType.startsWith("tool-")) {
-              emit({
-                kind: "tool",
-                id: toolCallId ?? key,
-                name: toolName ?? "tool",
-                ...(part.input !== undefined ? { input: part.input } : {}),
-                status:
-                  part.state === "output-error"
-                    ? "failed"
-                    : part.state === "output-available"
-                      ? "completed"
-                      : "running",
-              });
-            }
+            const nextIndex = partIndex ?? partCounts.get(messageId) ?? 0;
+            registerPart(messageId, nextIndex, fields(rawDelta.part));
             continue;
           }
           if (deltaType === "text_append" && partIndex !== undefined) {
             const deltaText = rawString(rawDelta.text);
             if (!deltaText) continue;
             const key = `${messageId}:${partIndex}`;
-            const kind = string(rawDelta.partType) === "reasoning" ? "reasoning" : "assistant";
-            const meta = partMeta.get(key) ?? {
+            const existing = partMeta.get(key);
+            const kind =
+              string(rawDelta.partType) === "reasoning" || existing?.type === "reasoning"
+                ? "reasoning"
+                : "assistant";
+            const meta = existing ?? {
               type: kind === "reasoning" ? "reasoning" : "text",
               text: "",
               output: "",
@@ -231,8 +256,33 @@ export function createAlmaEventMapper(threadId: string, emit: (event: DirectEven
             const key = `${messageId}:${partIndex}`;
             const meta = partMeta.get(key);
             if (!meta?.text) continue;
-            const kind = string(rawDelta.partType) === "reasoning" ? "reasoning" : "assistant";
+            const kind =
+              string(rawDelta.partType) === "reasoning" || meta.type === "reasoning"
+                ? "reasoning"
+                : "assistant";
             emit({ kind, id: key, text: meta.text, partial: false });
+            continue;
+          }
+          if (deltaType === "tool_input_append" && partIndex !== undefined) {
+            const inputKey = string(rawDelta.inputKey);
+            const deltaText = rawString(rawDelta.text);
+            if (!inputKey || !deltaText) continue;
+            const key = `${messageId}:${partIndex}`;
+            const meta = partMeta.get(key) ?? { type: "tool", text: "", output: "" };
+            const toolCallId = string(rawDelta.toolCallId) ?? meta.toolCallId ?? key;
+            meta.toolCallId = toolCallId;
+            const currentInput = fields(meta.input);
+            const previousValue =
+              typeof currentInput[inputKey] === "string" ? currentInput[inputKey] : "";
+            meta.input = { ...currentInput, [inputKey]: previousValue + deltaText };
+            partMeta.set(key, meta);
+            emit({
+              kind: "tool",
+              id: toolCallId,
+              name: meta.name ?? "tool",
+              input: meta.input,
+              status: "running",
+            });
             continue;
           }
           if (deltaType === "part_update" && partIndex !== undefined) {
@@ -259,13 +309,15 @@ export function createAlmaEventMapper(threadId: string, emit: (event: DirectEven
             const meta = partMeta.get(key);
             const toolCallId = meta?.toolCallId ?? key;
             const state = string(rawDelta.state);
+            const input = rawDelta.input !== undefined ? rawDelta.input : meta?.input;
+            if (meta && rawDelta.input !== undefined) meta.input = rawDelta.input;
             const output = serializeOutput(rawDelta.output ?? rawDelta.errorText);
             if (meta && output !== undefined) meta.output = output;
             emit({
               kind: "tool",
               id: toolCallId,
               name: meta?.name ?? "tool",
-              ...(meta?.input !== undefined ? { input: meta.input } : {}),
+              ...(input !== undefined ? { input } : {}),
               ...(output !== undefined ? { output } : {}),
               status:
                 state === "output-error"

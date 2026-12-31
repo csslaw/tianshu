@@ -183,6 +183,192 @@ describe("alma direct client", () => {
     expect(errEvents).toEqual([{ kind: "end", status: "failed", reason: "boom" }]);
   });
 
+  it("seeds initial assistant text from message_added and tracks per-message part indices", () => {
+    const events: DirectEvent[] = [];
+    const mapper = createAlmaEventMapper("t1", (event) => events.push(event));
+
+    // Ignore user messages and subagent broadcasts.
+    mapper.handle({
+      type: "message_added",
+      data: {
+        id: "u1",
+        threadId: "t1",
+        message: { id: "u1", role: "user", parts: [{ type: "text", text: "ignore user" }] },
+      },
+    });
+    mapper.handle({
+      type: "message_added",
+      data: {
+        id: "sub1",
+        threadId: "t1",
+        parentToolCallId: "tc-parent",
+        message: { id: "sub1", role: "assistant", parts: [{ type: "text", text: "ignore sub" }] },
+      },
+    });
+
+    // Assistant snapshot with first token already present.
+    mapper.handle({
+      type: "message_added",
+      data: {
+        id: "m1",
+        threadId: "t1",
+        message: {
+          id: "m1",
+          role: "assistant",
+          parts: [{ type: "step-start" }, { type: "text", text: "方", state: "streaming" }],
+        },
+      },
+    });
+    // Duplicate part_add for already-seeded partIndex must not wipe or duplicate text.
+    mapper.handle({
+      type: "message_delta",
+      data: {
+        threadId: "t1",
+        messageId: "m1",
+        deltas: [
+          {
+            type: "part_add",
+            partIndex: 1,
+            part: { type: "text", text: "", state: "streaming" },
+          },
+          { type: "text_append", partIndex: 1, partType: "text", text: "律，复核完成" },
+          { type: "text_done", partIndex: 1, partType: "text" },
+        ],
+      },
+    });
+    // Single-shot completed message_added with no message_delta.
+    mapper.handle({
+      type: "message_added",
+      data: {
+        id: "m2",
+        threadId: "t1",
+        message: {
+          id: "m2",
+          role: "assistant",
+          parts: [{ type: "step-start" }, { type: "text", text: "好的", state: "done" }],
+        },
+      },
+    });
+    // Missing partIndex on a new message starts at 0, not global partMeta.size.
+    mapper.handle({
+      type: "message_delta",
+      data: {
+        threadId: "t1",
+        messageId: "m3",
+        deltas: [
+          {
+            type: "part_add",
+            part: { type: "text", text: "第三段", state: "done" },
+          },
+        ],
+      },
+    });
+
+    expect(mapper.streamedAssistant).toBe(true);
+    expect(events).toEqual([
+      { kind: "assistant", id: "m1:1", text: "方", partial: true },
+      { kind: "assistant", id: "m1:1", text: "方律，复核完成", partial: true },
+      { kind: "assistant", id: "m1:1", text: "方律，复核完成", partial: false },
+      { kind: "assistant", id: "m2:1", text: "好的", partial: false },
+      { kind: "assistant", id: "m3:0", text: "第三段", partial: false },
+    ]);
+  });
+
+  it("accumulates streamed tool_input_append deltas and keeps finalized tool_output_set input", () => {
+    const events: DirectEvent[] = [];
+    const mapper = createAlmaEventMapper("t1", (event) => events.push(event));
+
+    mapper.handle({
+      type: "message_delta",
+      data: {
+        threadId: "t1",
+        messageId: "m1",
+        deltas: [
+          {
+            type: "part_add",
+            partIndex: 0,
+            part: {
+              type: "tool-Skill",
+              toolCallId: "tc-skill",
+              input: {},
+              state: "input-streaming",
+            },
+          },
+          {
+            type: "tool_input_append",
+            partIndex: 0,
+            inputKey: "skill",
+            text: "litigation-",
+          },
+          {
+            type: "tool_input_append",
+            partIndex: 0,
+            inputKey: "skill",
+            text: "application",
+          },
+          {
+            type: "tool_output_set",
+            partIndex: 0,
+            output: "loaded",
+            state: "output-available",
+          },
+          {
+            type: "part_add",
+            partIndex: 1,
+            part: {
+              type: "tool-Read",
+              toolCallId: "tc-read",
+              input: {},
+              state: "input-streaming",
+            },
+          },
+          {
+            type: "tool_output_set",
+            partIndex: 1,
+            input: { file_path: "/tmp/a.txt" },
+            output: "ok",
+            state: "output-available",
+          },
+        ],
+      },
+    });
+
+    expect(events).toEqual([
+      { kind: "tool", id: "tc-skill", name: "Skill", input: {}, status: "running" },
+      {
+        kind: "tool",
+        id: "tc-skill",
+        name: "Skill",
+        input: { skill: "litigation-" },
+        status: "running",
+      },
+      {
+        kind: "tool",
+        id: "tc-skill",
+        name: "Skill",
+        input: { skill: "litigation-application" },
+        status: "running",
+      },
+      {
+        kind: "tool",
+        id: "tc-skill",
+        name: "Skill",
+        input: { skill: "litigation-application" },
+        output: "loaded",
+        status: "completed",
+      },
+      { kind: "tool", id: "tc-read", name: "Read", input: {}, status: "running" },
+      {
+        kind: "tool",
+        id: "tc-read",
+        name: "Read",
+        input: { file_path: "/tmp/a.txt" },
+        output: "ok",
+        status: "completed",
+      },
+    ]);
+  });
+
   it("reuses an already running Alma HTTP server for catalog, list, and history", async () => {
     const server = NodeHttp.createServer((req, res) => {
       res.setHeader("Content-Type", "application/json");
