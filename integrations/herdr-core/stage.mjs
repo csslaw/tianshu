@@ -72,7 +72,11 @@ export async function stage(target, platform, arch, hostPlatform) {
       if (platform === "win" && hostPlatform === "linux") {
         await execute("unzip", ["-q", NodePath.resolve(file), "-d", out]);
       } else {
-        await execute("tar", ["-xf", NodePath.resolve(file), "-C", out], { windowsHide: true });
+        const tarBin =
+          hostPlatform === "win32"
+            ? `${process.env.SystemRoot || "C:\\Windows"}\\System32\\tar.exe`
+            : "tar";
+        await execute(tarBin, ["-xf", NodePath.resolve(file), "-C", out], { windowsHide: true });
       }
       if (!firstOut) firstOut = out;
       bins.push(NodePath.join(out, binary));

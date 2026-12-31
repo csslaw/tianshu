@@ -377,18 +377,16 @@ jobs:
           path: apps
 
       - name: Package Windows x64 installer
-        shell: bash
+        shell: pwsh
         env:
           TIANSHU_BUILD_SEQ: ${{ github.run_number }}
           TIANSHU_BUILD_COMMIT: ${{ github.sha }}
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
         run: |
-          set -euo pipefail
-          env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY \
-            TIANSHU_BUILD_SEQ="${{ github.run_number }}" \
-            TIANSHU_BUILD_COMMIT="${{ github.sha }}" \
-            T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}" \
-            vp run dist:desktop:artifact --platform win --target nsis --arch x64 --skip-build --verbose
+          $ErrorActionPreference = "Stop"
+          Remove-Item Env:GITHUB_REPOSITORY -ErrorAction SilentlyContinue
+          Remove-Item Env:T3CODE_DESKTOP_UPDATE_REPOSITORY -ErrorAction SilentlyContinue
+          vp run dist:desktop:artifact --platform win --target nsis --arch x64 --skip-build --verbose
 
       - name: Generate Windows update manifest
         shell: bash

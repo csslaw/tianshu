@@ -79,10 +79,15 @@ export async function stage(target, platform, arch, hostPlatform) {
       await NodeFSP.mkdir(out);
       if (platform === "win" && hostPlatform === "linux")
         await execute("unzip", ["-q", NodePath.resolve(file), binary, ...notices, "-d", out]);
-      else
-        await execute("tar", ["-xf", NodePath.resolve(file), "-C", out, binary, ...notices], {
+      else {
+        const tarBin =
+          hostPlatform === "win32"
+            ? `${process.env.SystemRoot || "C:\\Windows"}\\System32\\tar.exe`
+            : "tar";
+        await execute(tarBin, ["-xf", NodePath.resolve(file), "-C", out, binary, ...notices], {
           windowsHide: true,
         });
+      }
       bins.push(NodePath.join(out, binary));
     }
     await NodeFSP.mkdir(target, { recursive: true });
