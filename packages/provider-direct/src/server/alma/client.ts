@@ -99,13 +99,20 @@ export function parseAlmaCatalog(
   }
   const skills: Array<ServerProvider["skills"][number]> = [];
   for (const item of rows(fields(skillsPayload).skills ?? skillsPayload)) {
-    const name = string(item.name);
+    const name = string(item.name)?.replace(/^\$+/u, "").trim();
     if (!name) continue;
-    const description = string(item.description);
+    const description = string(item.description)?.trim();
+    const path =
+      string(item.path)?.trim() ??
+      string(item.filePath)?.trim() ??
+      `alma://skills/${encodeURIComponent(name)}`;
+    const enabled = typeof item.enabled === "boolean" ? item.enabled : true;
     skills.push({
-      name: name.startsWith("$") ? name : `$${name}`,
+      name,
+      path,
+      enabled,
       ...(description ? { description } : {}),
-    } as ServerProvider["skills"][number]);
+    });
   }
   return {
     ...(version ? { version } : {}),

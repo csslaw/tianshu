@@ -3,10 +3,15 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, ServerProviderSkill } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { upgradeDirectInstance } from "../../settings.ts";
 import { buildMcodeArgs, createMcodeEventMapper, mcodeClient } from "./client.ts";
 import { parseMcodeConfig, readMcodeSkills } from "./profile.ts";
+
+const ServerProviderSkills = Schema.Array(ServerProviderSkill);
+const decodeSkills = Schema.decodeUnknownSync(ServerProviderSkills);
+const encodeSkills = Schema.encodeSync(ServerProviderSkills);
 import type { DirectEvent } from "../client.ts";
 
 describe("mcode direct client", () => {
@@ -177,12 +182,15 @@ console.log(JSON.stringify({ schemaVersion: 1, type: "exec.completed", result: {
         { mode: 0o755 },
       );
       const skillDir = NodePath.join(tmp, "skills", "demo");
+      const skillFile = NodePath.join(skillDir, "SKILL.md");
       NodeFS.mkdirSync(skillDir, { recursive: true });
-      NodeFS.writeFileSync(
-        NodePath.join(skillDir, "SKILL.md"),
-        "---\ndescription: Demo skill\n---\n",
-      );
-      expect(await readMcodeSkills(tmp)).toEqual([{ name: "$demo", description: "Demo skill" }]);
+      NodeFS.writeFileSync(skillFile, "---\ndescription: Demo skill\n---\n");
+      const skills = await readMcodeSkills(tmp);
+      expect(skills).toEqual([
+        { name: "demo", path: skillFile, enabled: true, description: "Demo skill" },
+      ]);
+      expect(decodeSkills(skills)).toEqual(skills);
+      expect(encodeSkills(skills)).toEqual(skills);
 
       const client = mcodeClient({
         home: tmp,

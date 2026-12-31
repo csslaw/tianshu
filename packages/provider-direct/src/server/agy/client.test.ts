@@ -3,11 +3,22 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, ServerProviderSkill } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { upgradeDirectInstance } from "../../settings.ts";
 import { type DirectEvent } from "../client.ts";
 import { agyClient, buildAgyArgs, createAgyEventMapper, extractAgyWarningError } from "./client.ts";
-import { parseAgyConversations, parseAgyModels, parseAgyUsage, runAgyCommand } from "./profile.ts";
+import {
+  parseAgyConversations,
+  parseAgyModels,
+  parseAgyUsage,
+  readAgySkills,
+  runAgyCommand,
+} from "./profile.ts";
+
+const ServerProviderSkills = Schema.Array(ServerProviderSkill);
+const decodeSkills = Schema.decodeUnknownSync(ServerProviderSkills);
+const encodeSkills = Schema.encodeSync(ServerProviderSkills);
 
 describe("agy direct client", () => {
   it("parses agy models, usage buckets, and saved conversations", () => {
@@ -232,6 +243,22 @@ console.log(JSON.stringify({ event: "result", result: { conversation_id: "conv-l
 `,
         { mode: 0o755 },
       );
+      const skillDir = NodePath.join(tmp, ".gemini", "config", "skills", "demo");
+      const skillFile = NodePath.join(skillDir, "SKILL.md");
+      NodeFS.mkdirSync(skillDir, { recursive: true });
+      NodeFS.writeFileSync(skillFile, "---\ndescription: >\n  Demo agy skill\n---\n");
+      const blankDescDir = NodePath.join(tmp, ".agents", "skills", "blank");
+      const blankDescFile = NodePath.join(blankDescDir, "SKILL.md");
+      NodeFS.mkdirSync(blankDescDir, { recursive: true });
+      NodeFS.writeFileSync(blankDescFile, '---\ndescription: ""\n---\n');
+      const skills = await readAgySkills(tmp);
+      expect(skills).toEqual([
+        { name: "blank", path: blankDescFile, enabled: true },
+        { name: "demo", path: skillFile, enabled: true, description: "Demo agy skill" },
+      ]);
+      expect(decodeSkills(skills)).toEqual(skills);
+      expect(encodeSkills(skills)).toEqual(skills);
+
       const client = agyClient({
         home: tmp,
         platform: NodePath.sep === "\\" ? "win32" : "darwin",

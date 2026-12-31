@@ -1,9 +1,15 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Spins up a local loopback HTTP server to verify AlmaHost reuse and catalog parsing.
 import * as NodeHttp from "node:http";
 import { describe, expect, it } from "@effect/vitest";
+import { ServerProviderSkill } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import type { DirectEvent } from "../client.ts";
 import { almaClient, createAlmaEventMapper, parseAlmaCatalog } from "./client.ts";
 import { AlmaHost } from "./host.ts";
+
+const ServerProviderSkills = Schema.Array(ServerProviderSkill);
+const decodeSkills = Schema.decodeUnknownSync(ServerProviderSkills);
+const encodeSkills = Schema.encodeSync(ServerProviderSkills);
 
 describe("alma direct client", () => {
   it("parses Alma models, default model, and skills into a DirectCatalog", () => {
@@ -27,7 +33,17 @@ describe("alma direct client", () => {
         ],
       },
       { chat: { defaultModel: "p2:gpt-6.3" } },
-      { skills: [{ name: "brainstorming", description: "Plan before coding" }] },
+      {
+        skills: [
+          { name: "$brainstorming", description: "Plan before coding" },
+          {
+            name: "review",
+            path: "/skills/review/SKILL.md",
+            enabled: false,
+            description: "  Review code  ",
+          },
+        ],
+      },
       "0.4.3188",
     );
     expect(catalog.version).toBe("0.4.3188");
@@ -48,7 +64,22 @@ describe("alma direct client", () => {
         defaultEffort: "medium",
       },
     ]);
-    expect(catalog.skills).toEqual([{ name: "$brainstorming", description: "Plan before coding" }]);
+    expect(catalog.skills).toEqual([
+      {
+        name: "brainstorming",
+        path: "alma://skills/brainstorming",
+        enabled: true,
+        description: "Plan before coding",
+      },
+      {
+        name: "review",
+        path: "/skills/review/SKILL.md",
+        enabled: false,
+        description: "Review code",
+      },
+    ]);
+    expect(decodeSkills(catalog.skills)).toEqual(catalog.skills);
+    expect(encodeSkills(catalog.skills ?? [])).toEqual(catalog.skills);
   });
 
   it("maps Alma message_delta, tool outputs, context updates, and terminal events", () => {

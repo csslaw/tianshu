@@ -3,10 +3,20 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, ServerProviderSkill } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import type { DirectEvent } from "../client.ts";
 import { buildWorkbuddyArgs, createWorkbuddyEventMapper } from "./client.ts";
-import { listWorkbuddySessions, parseWorkbuddyModels, readWorkbuddyHistory } from "./profile.ts";
+import {
+  listWorkbuddySessions,
+  parseWorkbuddyModels,
+  readWorkbuddyHistory,
+  readWorkbuddySkills,
+} from "./profile.ts";
+
+const ServerProviderSkills = Schema.Array(ServerProviderSkill);
+const decodeSkills = Schema.decodeUnknownSync(ServerProviderSkills);
+const encodeSkills = Schema.encodeSync(ServerProviderSkills);
 
 describe("workbuddy direct client", () => {
   it("merges custom-local models first and keeps official models deduplicated", () => {
@@ -261,6 +271,17 @@ describe("workbuddy direct client", () => {
         { id: "2", role: "reasoning", text: "Inspecting file", at: "2026-12-30T01:00:01Z" },
         { id: "3", role: "assistant", text: "Looks good", at: "2026-12-30T01:00:02Z" },
       ]);
+
+      const skillDir = NodePath.join(root, "skills", "brief");
+      const skillFile = NodePath.join(skillDir, "SKILL.md");
+      NodeFS.mkdirSync(skillDir, { recursive: true });
+      NodeFS.writeFileSync(skillFile, '---\ndescription: "Draft brief"\n---\n');
+      const skills = await readWorkbuddySkills(root);
+      expect(skills).toEqual([
+        { name: "brief", path: skillFile, enabled: true, description: "Draft brief" },
+      ]);
+      expect(decodeSkills(skills)).toEqual(skills);
+      expect(encodeSkills(skills)).toEqual(skills);
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }

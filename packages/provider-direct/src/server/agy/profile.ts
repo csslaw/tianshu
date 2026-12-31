@@ -1,7 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Read local agy models, usage, skills, and saved conversations.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import type { ServerProvider, ServerProviderUsageLimits } from "@t3tools/contracts";
@@ -11,6 +10,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 import * as DateTime from "effect/DateTime";
 import type { DirectEntry, DirectModel } from "../client.ts";
+import { readLocalSkillDirectories } from "../skills.ts";
 import { DirectError, fields, isDirectError, rows, string } from "../value.ts";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -128,29 +128,11 @@ export function parseAgyConversations(output: string, cwd: string): DirectEntry[
 }
 
 export async function readAgySkills(home: string): Promise<ServerProvider["skills"]> {
-  const roots = [
+  return readLocalSkillDirectories([
     NodePath.join(home, ".gemini", "config", "skills"),
     NodePath.join(home, ".gemini", "antigravity-cli", "skills"),
     NodePath.join(home, ".agents", "skills"),
-  ];
-  const seen = new Set<string>();
-  const skills: Array<ServerProvider["skills"][number]> = [];
-  for (const root of roots) {
-    const entries = await NodeFSP.readdir(root, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (seen.has(entry.name) || (!entry.isDirectory() && !entry.isSymbolicLink())) continue;
-      const skillFile = NodePath.join(root, entry.name, "SKILL.md");
-      const text = await NodeFSP.readFile(skillFile, "utf8").catch(() => "");
-      if (!text) continue;
-      seen.add(entry.name);
-      const descMatch = /^description:\s*["']?(.+?)["']?\s*$/mu.exec(text.slice(0, 2048));
-      skills.push({
-        name: `$${entry.name}`,
-        ...(descMatch?.[1] ? { description: descMatch[1].trim() } : {}),
-      } as ServerProvider["skills"][number]);
-    }
-  }
-  return skills.toSorted((a, b) => a.name.localeCompare(b.name));
+  ]);
 }
 
 export async function runAgyCommand(

@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import type { ServerProvider } from "@t3tools/contracts";
 import type { DirectModel } from "../client.ts";
+import { readLocalSkillDirectories } from "../skills.ts";
 import { string } from "../value.ts";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -213,21 +214,7 @@ export function parseMcodeConfig(yamlText: string): {
 }
 
 export async function readMcodeSkills(configDir: string): Promise<ServerProvider["skills"]> {
-  const root = NodePath.join(configDir, "skills");
-  const entries = await NodeFSP.readdir(root, { withFileTypes: true }).catch(() => []);
-  const skills: Array<ServerProvider["skills"][number]> = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-    const skillFile = NodePath.join(root, entry.name, "SKILL.md");
-    const text = await NodeFSP.readFile(skillFile, "utf8").catch(() => "");
-    if (!text) continue;
-    const descMatch = /^description:\s*["']?(.+?)["']?\s*$/mu.exec(text.slice(0, 2048));
-    skills.push({
-      name: `$${entry.name}`,
-      ...(descMatch?.[1] ? { description: descMatch[1].trim() } : {}),
-    } as ServerProvider["skills"][number]);
-  }
-  return skills.toSorted((a, b) => a.name.localeCompare(b.name));
+  return readLocalSkillDirectories([NodePath.join(configDir, "skills")]);
 }
 
 export async function readMcodeVersion(

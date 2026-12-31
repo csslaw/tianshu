@@ -665,6 +665,58 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect("publishes usage limits fetched by enrichSnapshot without dropping them", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const releaseCheck = yield* Deferred.make<void>();
+        const releaseEnrichment = yield* Deferred.make<void>();
+        const enrichmentDone = yield* Deferred.make<void>();
+        const enrichedLimits = {
+          checkedAt: "2026-04-10T00:00:05.000Z",
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session" as const,
+              label: "Gemini · 5h",
+              usedPercent: 30,
+            },
+          ],
+        };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Deferred.await(releaseCheck).pipe(Effect.as(refreshedSnapshot)),
+          enrichSnapshot: ({ getSnapshot, publishSnapshot }) =>
+            Deferred.await(releaseEnrichment).pipe(
+              Effect.flatMap(() => getSnapshot),
+              Effect.flatMap((current) =>
+                publishSnapshot({ ...current, usageLimits: enrichedLimits }),
+              ),
+              Effect.andThen(Deferred.succeed(enrichmentDone, undefined)),
+            ),
+          refreshInterval: "1 hour",
+        });
+
+        const updatesFiber = yield* Stream.take(provider.streamChanges, 2).pipe(
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+
+        yield* Deferred.succeed(releaseCheck, undefined);
+        yield* Deferred.succeed(releaseEnrichment, undefined);
+        yield* Deferred.await(enrichmentDone);
+
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, enrichedLimits);
+        const updates = Array.from(yield* Fiber.join(updatesFiber));
+        assert.deepStrictEqual(updates[1]?.usageLimits, enrichedLimits);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("ignores stale enrichment callbacks after a newer refresh advances generation", () =>
     Effect.scoped(
       Effect.gen(function* () {
