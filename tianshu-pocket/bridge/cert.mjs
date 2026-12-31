@@ -2,7 +2,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeCrypto from "node:crypto";
-import { priv } from "./profile.mjs";
+import { opensslPath, priv } from "./profile.mjs";
 export { priv };
 export function makeTLS(hosts) {
   const names = [...new Set(hosts)].map((x) => {
@@ -11,7 +11,7 @@ export function makeTLS(hosts) {
     return "DNS:" + x;
   });
   const run = (args) =>
-    NodeChildProcess.execFileSync("/opt/homebrew/bin/openssl", args, { cwd: priv, stdio: "pipe" });
+    NodeChildProcess.execFileSync(opensslPath(), args, { cwd: priv, stdio: "pipe" });
   const id = NodeCrypto.randomBytes(12).toString("hex");
   const out = "tls-" + id + "/";
   NodeFS.mkdirSync(priv + out, { mode: 0o700 });

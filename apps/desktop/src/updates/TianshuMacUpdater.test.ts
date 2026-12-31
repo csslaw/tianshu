@@ -315,7 +315,18 @@ describe("TianshuMacUpdater pure helpers", () => {
     assert.throws(() => decodeManifest(makeManifest({ size: 0 })));
     assert.throws(() => decodeManifest(makeManifest({ buildSeq: 0 })));
     assert.throws(() => decodeManifest(makeManifest({ bundleId: "com.evil.app" as never })));
-    assert.throws(() => decodeManifest(makeManifest({ arch: "x64" as never })));
+    assert.throws(() => decodeManifest(makeManifest({ platform: "linux" as never })));
+    assert.throws(() => decodeManifest(makeManifest({ arch: "ia32" as never })));
+    assert.equal(
+      decodeManifest(
+        makeManifest({
+          platform: "win32",
+          arch: "x64",
+          zipFileName: "Tianshu-0.1.12-x64.exe",
+        }),
+      ).platform,
+      "win32",
+    );
   });
 
   it("resolves .app bundle paths and rejects DMG or AppTranslocation mounts", () => {
@@ -697,7 +708,7 @@ describe("TianshuMacUpdater live operations", () => {
             if (req.url === "/slow-ok.zip") {
               res.writeHead(200, { "Content-Type": "application/zip" });
               res.write(part1);
-              NodeChildProcess.execFile("/bin/sleep", ["0.25"], () => {
+              NodeChildProcess.execFile("/bin/sleep", ["0.45"], () => {
                 if (!res.destroyed) {
                   res.end(part2);
                 }
@@ -720,7 +731,7 @@ describe("TianshuMacUpdater live operations", () => {
             destroyAllWindows: Effect.void,
             exitApp: () => Effect.void,
             downloadTimeouts: {
-              connectMs: 120,
+              connectMs: 250,
               idleMs: 1_500,
               totalMs: 5_000,
             },
@@ -771,5 +782,67 @@ describe("TianshuMacUpdater live operations", () => {
           yield* Effect.promise(() => NodeFSP.rm(tempDir, { recursive: true, force: true }));
         }
       }),
+  );
+
+  it.live("verifies Windows PE header and prepares detached NSIS swap script", () =>
+    Effect.gen(function* () {
+      const tempDir = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tianshu-win-update-")),
+      );
+      try {
+        const service = TianshuMacUpdater.makeTianshuMacUpdaterService({
+          destroyAllWindows: Effect.void,
+          exitApp: () => Effect.void,
+        });
+        const goodExe = Buffer.concat([Buffer.from("MZ"), Buffer.from("fake-nsis-installer")]);
+        const goodPath = NodePath.join(tempDir, "update-installer.exe");
+        yield* Effect.promise(() => NodeFSP.writeFile(goodPath, goodExe));
+        const winManifest = makeManifest({
+          platform: "win32",
+          arch: "x64",
+          zipFileName: "Tianshu-0.1.12-x64.exe",
+          zipUrl:
+            "https://github.com/doctorllll/tianshu/releases/download/build-43/Tianshu-0.1.12-x64.exe",
+          sha256: sha256Hex(goodExe),
+          size: goodExe.byteLength,
+        });
+        const prepared = yield* service.prepareInstall({
+          staged: {
+            manifest: winManifest,
+            displayVersion: "0.1.12+43",
+            zipPath: goodPath,
+            stagingDir: tempDir,
+          },
+          appPath: "C:\\Users\\test\\AppData\\Local\\Programs\\Tianshu\\Tianshu.exe",
+          baseDir: tempDir,
+        });
+        assert.isTrue(prepared.scriptPath.endsWith("apply-update.cmd"));
+        assert.equal(prepared.stagedAppPath, goodPath);
+        assert.include(TianshuMacUpdater.buildWindowsSwapScript(), "/S --force-run");
+
+        const badExe = Buffer.from("not-a-pe-file");
+        const badPath = NodePath.join(tempDir, "bad-installer.exe");
+        yield* Effect.promise(() => NodeFSP.writeFile(badPath, badExe));
+        const badExit = yield* service
+          .prepareInstall({
+            staged: {
+              manifest: {
+                ...winManifest,
+                sha256: sha256Hex(badExe),
+                size: badExe.byteLength,
+              },
+              displayVersion: "0.1.12+43",
+              zipPath: badPath,
+              stagingDir: tempDir,
+            },
+            appPath: "C:\\Users\\test\\AppData\\Local\\Programs\\Tianshu\\Tianshu.exe",
+            baseDir: tempDir,
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(badExit));
+      } finally {
+        yield* Effect.promise(() => NodeFSP.rm(tempDir, { recursive: true, force: true }));
+      }
+    }),
   );
 });

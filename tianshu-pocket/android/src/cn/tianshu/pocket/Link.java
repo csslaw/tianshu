@@ -2,11 +2,15 @@ package cn.tianshu.pocket;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.os.SystemClock;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,10 +19,13 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
@@ -43,8 +50,54 @@ import org.json.JSONObject;
 final class Link {
     private static final String PROVIDER = "AndroidKeyStore";
     private static final String KEY = "cn.tianshu.pocket.link.v1";
+    private static final long MAX_APK_BYTES = 100L * 1024L * 1024L;
     private static String access;
     private static long accessVersion;
+    private static ApkUpdate latestApk;
+
+    static final class ApkUpdate {
+        final long versionCode;
+        final String versionName;
+        final String sha256;
+        final long size;
+        ApkUpdate(long versionCode, String versionName, String sha256, long size) {
+            this.versionCode = versionCode;
+            this.versionName = versionName;
+            this.sha256 = sha256;
+            this.size = size;
+        }
+    }
+
+    interface Progress {
+        void onProgress(int percent);
+    }
+
+    private static ApkUpdate parseApk(JSONObject obj) {
+        if (obj == null) return null;
+        long code = obj.optLong("versionCode", 0);
+        String name = obj.optString("versionName", "").trim();
+        String sha = obj.optString("sha256", "").trim().toLowerCase(Locale.ROOT);
+        long size = obj.optLong("size", 0);
+        if (code <= 0 || !name.matches("[0-9A-Za-z._+-]{1,40}") || !sha.matches("[0-9a-f]{64}")
+                || size <= 4 || size > MAX_APK_BYTES) {
+            return null;
+        }
+        return new ApkUpdate(code, name, sha, size);
+    }
+
+    static long installedVersionCode(Context ctx) {
+        try {
+            PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    static synchronized ApkUpdate availableUpdate(Context ctx) {
+        if (latestApk == null || !isPaired(ctx)) return null;
+        return latestApk.versionCode > installedVersionCode(ctx) ? latestApk : null;
+    }
     static synchronized long revision(){ return generation; }
     static synchronized long accessVersion(){ return accessVersion; }
     static synchronized String access(long revision) throws IOException {
@@ -183,6 +236,7 @@ final class Link {
 
     static synchronized void forget(Context ctx) {
         generation++; access=null; accessVersion++;
+        latestApk = null;
         probeAt = 0;
         preferredDirect=null;
         cachedFactory = null;
@@ -311,6 +365,8 @@ final class Link {
                         String freshAccess=result.data.optString("access","");
                         if(!freshAccess.matches("[A-Za-z0-9_-]{43}"))throw new IOException("电脑未签发访问凭证");
                         result.data.remove("access");
+                        latestApk = parseApk(result.data.optJSONObject("apk"));
+                        result.data.remove("apk");
                         if(!freshAccess.equals(access))accessVersion++;
                         access=freshAccess;
                         if(networkVersion==version) {
@@ -406,5 +462,108 @@ final class Link {
         } finally {
             conn.disconnect();
         }
+    }
+
+    static File downloadApk(Context ctx, ApkUpdate update, String preferredOrigin, Progress progress) throws Exception {
+        final String token;
+        final SSLSocketFactory tls;
+        final List<String> candidates = new ArrayList<>();
+        final long revision;
+        synchronized (Link.class) {
+            revision = generation;
+            if (!isPaired(ctx)) throw new Expired();
+            token = token(ctx);
+            tls = factory(ctx);
+            if (preferredOrigin != null && !preferredOrigin.isEmpty()) candidates.add(preferredOrigin);
+            String d = preferredDirect == null ? origin(direct(ctx), false) : preferredDirect;
+            if (!d.isEmpty() && !candidates.contains(d)) candidates.add(d);
+            String r = origin(relay(ctx), true);
+            if (!r.isEmpty() && !candidates.contains(r)) candidates.add(r);
+        }
+        Exception lastError = null;
+        for (String host : candidates) {
+            ensureCurrent(revision);
+            File part = new File(ctx.getCacheDir(), "update.apk.part");
+            File dest = ApkProvider.updateFile(ctx);
+            HttpsURLConnection conn = (HttpsURLConnection) new URL(host + "/pocket/apk").openConnection(Proxy.NO_PROXY);
+            try {
+                conn.setSSLSocketFactory(tls);
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(isDirect(ctx, host) ? 3500 : 8000);
+                conn.setReadTimeout(30000);
+                conn.setUseCaches(false);
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+                conn.setRequestProperty("Cache-Control", "no-store");
+                int status = conn.getResponseCode();
+                if (status == 401) {
+                    synchronized (Link.class) { if (revision == generation) forget(ctx); }
+                    throw new Expired();
+                }
+                if (status == 404) throw new Exception("电脑端暂未提供随行安装包。");
+                if (status < 200 || status >= 300) throw new IOException("下载更新失败，请稍后重试。");
+
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                long written = 0;
+                int lastPercent = -1;
+                byte[] header = new byte[4];
+                int headerRead = 0;
+                try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
+                    byte[] buffer = new byte[16384];
+                    int n;
+                    while ((n = in.read(buffer)) != -1) {
+                        ensureCurrent(revision);
+                        if (headerRead < 4) {
+                            int copy = Math.min(4 - headerRead, n);
+                            System.arraycopy(buffer, 0, header, headerRead, copy);
+                            headerRead += copy;
+                        }
+                        written += n;
+                        if (written > update.size) throw new Exception("安装包大小校验未通过，请稍后重试。");
+                        out.write(buffer, 0, n);
+                        digest.update(buffer, 0, n);
+                        if (progress != null && update.size > 0) {
+                            int pct = (int) Math.min(100L, (written * 100L) / update.size);
+                            if (pct != lastPercent) {
+                                lastPercent = pct;
+                                progress.onProgress(pct);
+                            }
+                        }
+                    }
+                    out.getFD().sync();
+                }
+                if (written != update.size || headerRead < 4
+                        || (header[0] & 0xff) != 0x50 || (header[1] & 0xff) != 0x4b
+                        || (header[2] & 0xff) != 0x03 || (header[3] & 0xff) != 0x04) {
+                    throw new Exception("安装包完整性校验未通过，请稍后重试。");
+                }
+                byte[] rawHash = digest.digest();
+                StringBuilder hex = new StringBuilder(64);
+                for (byte b : rawHash) hex.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+                if (!hex.toString().equals(update.sha256)) {
+                    throw new Exception("安装包签名摘要校验未通过，已取消安装。");
+                }
+                if (dest.exists() && !dest.delete()) {
+                    // Replace in place on filesystems where rename overwrites.
+                }
+                if (!part.renameTo(dest)) {
+                    throw new IOException("无法保存更新安装包，请检查手机存储空间。");
+                }
+                return dest;
+            } catch (Expired expired) {
+                part.delete();
+                throw expired;
+            } catch (IOException io) {
+                part.delete();
+                lastError = io;
+            } catch (Exception fatal) {
+                part.delete();
+                throw fatal;
+            } finally {
+                conn.disconnect();
+            }
+        }
+        if (lastError != null) throw lastError;
+        throw new IOException("下载更新失败，请检查网络连接。");
     }
 }

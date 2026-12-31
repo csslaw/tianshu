@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Electron menu callbacks launch a fixed macOS helper outside the backend lifetime.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -13,11 +14,50 @@ export function configurePocketBackend(baseDir: string, port: number) {
   backend = { baseDir, port };
 }
 
+async function resolvePocketRoot(): Promise<string> {
+  const override = process.env.TIANSHU_POCKET_ROOT?.trim();
+  if (override) return override;
+  const candidates = [
+    ...(Electron.app.isPackaged ? [NodePath.join(process.resourcesPath, "tianshu-pocket")] : []),
+    NodePath.join(NodeOS.homedir(), "dev", "tianshu-pocket"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      await NodeFSP.access(
+        NodePath.join(candidate, "bridge", "launch-panel.mjs"),
+        NodeFS.constants.R_OK,
+      );
+      return candidate;
+    } catch {
+      // Try next installation location.
+    }
+  }
+  return candidates[0] ?? NodePath.join(NodeOS.homedir(), "dev", "tianshu-pocket");
+}
+
+async function resolvePocketRuntime(): Promise<{
+  command: string;
+  env: NodeJS.ProcessEnv;
+}> {
+  for (const candidate of ["/opt/homebrew/bin/node", "/usr/local/bin/node"]) {
+    try {
+      await NodeFSP.access(candidate, NodeFS.constants.X_OK);
+      return { command: candidate, env: { ...process.env } };
+    } catch {
+      // Fall through to bundled Electron Node runtime.
+    }
+  }
+  return {
+    command: process.execPath,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+  };
+}
+
 let panel: Electron.BrowserWindow | undefined;
 let opening: Promise<boolean> | undefined;
 const launch = async (auto: boolean) => {
   if (!backend) throw new Error("Desktop backend unavailable");
-  const root = NodePath.join(NodeOS.homedir(), "dev", "tianshu-pocket");
+  const root = await resolvePocketRoot();
   if (auto) {
     const preference = NodePath.join(
       NodeOS.homedir(),
@@ -36,13 +76,14 @@ const launch = async (auto: boolean) => {
     )
       return "";
   }
+  const runtime = await resolvePocketRuntime();
   const { stdout } = await NodeUtil.promisify(NodeChildProcess.execFile)(
-    "/opt/homebrew/bin/node",
+    runtime.command,
     [NodePath.join(root, "bridge", "launch-panel.mjs"), ...(auto ? ["--auto"] : [])],
     {
       cwd: root,
       env: {
-        ...process.env,
+        ...runtime.env,
         T3CODE_HOME: backend.baseDir,
         TIANSHU_POCKET_PORT: String(backend.port),
       },

@@ -36,11 +36,16 @@ const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gu;
 const TOKEN_PATTERN =
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b/gu;
 
+export const TianshuReleasePlatformSchema = Schema.Literals(["darwin", "win32"]);
+export type TianshuReleasePlatform = typeof TianshuReleasePlatformSchema.Type;
+export const TianshuReleaseArchSchema = Schema.Literals(["arm64", "x64"]);
+export type TianshuReleaseArch = typeof TianshuReleaseArchSchema.Type;
+
 export const TianshuReleaseManifestSchema = Schema.Struct({
   schemaVersion: Schema.Literal(TIANSHU_MANIFEST_SCHEMA_VERSION),
   app: Schema.Literal("tianshu"),
-  platform: Schema.Literal("darwin"),
-  arch: Schema.Literal("arm64"),
+  platform: TianshuReleasePlatformSchema,
+  arch: TianshuReleaseArchSchema,
   version: Schema.String.check(Schema.isPattern(SEMVER_PATTERN)),
   commit: Schema.String.check(Schema.isPattern(FULL_GIT_SHA_PATTERN)),
   buildSeq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
@@ -63,6 +68,8 @@ export interface BuildTianshuReleaseManifestInput {
   readonly commit: string;
   readonly buildSeq: number;
   readonly releaseTag: string;
+  readonly platform?: TianshuReleasePlatform;
+  readonly arch?: TianshuReleaseArch;
   readonly repo?: string;
   readonly notes?: ReadonlyArray<string>;
   readonly publishedAt?: string;
@@ -188,22 +195,22 @@ function validatePublishedAt(rawPublishedAt: string | undefined): string {
   return trimmed;
 }
 
-function validateZipFileName(zipPath: string): string {
-  const zipFileName = NodePath.basename(zipPath);
-  if (
-    !zipFileName ||
-    zipFileName === "." ||
-    zipFileName === ".." ||
-    !zipFileName.endsWith(".zip")
-  ) {
-    throw new Error(`Expected a .zip artifact path, got "${zipPath}".`);
+function validateArtifactFileName(artifactPath: string, platform: TianshuReleasePlatform): string {
+  const fileName = NodePath.basename(artifactPath);
+  const expectedExt = platform === "win32" ? ".exe" : ".zip";
+  if (!fileName || fileName === "." || fileName === ".." || !fileName.endsWith(expectedExt)) {
+    throw new Error(
+      `Expected a ${expectedExt} artifact path for ${platform}, got "${artifactPath}".`,
+    );
   }
-  return zipFileName;
+  return fileName;
 }
 
 export async function buildTianshuReleaseManifest(
   input: BuildTianshuReleaseManifestInput,
 ): Promise<TianshuReleaseManifest> {
+  const platform: TianshuReleasePlatform = input.platform ?? "darwin";
+  const arch: TianshuReleaseArch = input.arch ?? (platform === "win32" ? "x64" : "arm64");
   const version = input.version.trim();
   if (!SEMVER_PATTERN.test(version)) {
     throw new Error(`Invalid version "${input.version}".`);
@@ -221,7 +228,7 @@ export async function buildTianshuReleaseManifest(
   const repo = validateRepo(input.repo ?? DEFAULT_TIANSHU_RELEASE_REPO);
   const releaseTag = validateReleaseTag(input.releaseTag);
   const publishedAt = validatePublishedAt(input.publishedAt);
-  const zipFileName = validateZipFileName(input.zipPath);
+  const zipFileName = validateArtifactFileName(input.zipPath, platform);
   const { sha256, size } = await computeFileSha256AndSize(input.zipPath);
 
   const encodedTag = encodeURIComponent(releaseTag);
@@ -233,8 +240,8 @@ export async function buildTianshuReleaseManifest(
   const manifest: TianshuReleaseManifest = {
     schemaVersion: TIANSHU_MANIFEST_SCHEMA_VERSION,
     app: "tianshu",
-    platform: "darwin",
-    arch: "arm64",
+    platform,
+    arch,
     version,
     commit,
     buildSeq: input.buildSeq,
@@ -262,8 +269,20 @@ function splitNoteLines(content: string): string[] {
 export const generateTianshuUpdateManifestCommand = Command.make(
   "generate-tianshu-update-manifest",
   {
-    zip: Flag.String("zip").pipe(Flag.withDescription("Path to the macOS arm64 .zip artifact.")),
-    out: Flag.String("out").pipe(Flag.withDescription("Output path for latest-mac-arm64.json.")),
+    zip: Flag.String("zip").pipe(
+      Flag.withDescription("Path to the platform artifact (.zip for macOS, .exe for Windows)."),
+    ),
+    out: Flag.String("out").pipe(
+      Flag.withDescription("Output path for latest-mac-arm64.json or latest-win-x64.json."),
+    ),
+    platform: Flag.Literals("platform", ["darwin", "win32"] as const).pipe(
+      Flag.withDescription("Target platform (darwin or win32)."),
+      Flag.withDefault("darwin" as const),
+    ),
+    arch: Flag.Literals("arch", ["arm64", "x64"] as const).pipe(
+      Flag.withDescription("Target CPU architecture (arm64 or x64)."),
+      Flag.optional,
+    ),
     version: Flag.String("version").pipe(Flag.withDescription("Semantic version string.")),
     commit: Flag.String("commit").pipe(Flag.withDescription("40-character git commit SHA.")),
     buildSeq: Flag.Int("build-seq").pipe(
@@ -308,6 +327,8 @@ export const generateTianshuUpdateManifestCommand = Command.make(
         try: () =>
           buildTianshuReleaseManifest({
             zipPath: path.resolve(flags.zip),
+            platform: flags.platform,
+            ...(Option.isSome(flags.arch) ? { arch: flags.arch.value } : {}),
             version: flags.version,
             commit: flags.commit,
             buildSeq: flags.buildSeq,

@@ -1797,4 +1797,75 @@ describe("DesktopUpdates tianshu-direct mode", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect(
+    "broadcasts real 1% download progress updates and supports win32 tianshu-direct",
+    () => {
+      const winManifest = makeManifest({
+        platform: "win32",
+        arch: "x64",
+        zipFileName: "Tianshu-0.1.11-x64.exe",
+        zipUrl:
+          "https://github.com/doctorllll/tianshu/releases/download/build-42/Tianshu-0.1.11-x64.exe",
+      });
+      const observedPercents: number[] = [];
+      const harness = makeHarness({
+        platform: "win32",
+        appPath: "C:\\Users\\test\\AppData\\Local\\Programs\\Tianshu\\Tianshu.exe",
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        tianshuMacUpdater: {
+          readBuildMarker: () =>
+            Effect.succeedSome({
+              app: "tianshu",
+              version: "0.1.11",
+              commit: COMMIT_A,
+              buildSeq: 41,
+              channel: "main",
+              updateFeedUrl:
+                "https://github.com/doctorllll/tianshu/releases/latest/download/latest-win-x64.json",
+              releaseRepo: TianshuMacUpdater.TIANSHU_RELEASE_REPO,
+            }),
+          check: () =>
+            Effect.succeed({
+              _tag: "update-available" as const,
+              manifest: winManifest,
+              displayVersion: "0.1.11+42",
+            }),
+          download: ({ onProgress }) =>
+            Effect.sync(() => {
+              onProgress?.(1);
+              onProgress?.(2);
+              onProgress?.(3);
+              onProgress?.(17);
+              onProgress?.(100);
+              return makeStaged(winManifest);
+            }),
+        },
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const { changes } = yield* updates.subscribe;
+          yield* Stream.runForEach(changes, (next) =>
+            Effect.sync(() => {
+              if (next.status === "downloading" && next.downloadPercent !== null) {
+                observedPercents.push(next.downloadPercent);
+              }
+            }),
+          ).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("15 seconds");
+          const initial = yield* updates.getState;
+          assert.isTrue(initial.enabled);
+          assert.equal(initial.status, "available");
+
+          const result = yield* updates.download;
+          assert.isTrue(result.completed);
+          yield* flushCallbacks;
+          assert.includeMembers(observedPercents, [1, 2, 3, 17, 100]);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 });

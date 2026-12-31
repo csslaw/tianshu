@@ -3,8 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import QRCode from "qrcode";
 
-// Never mount the APK on the paired API or its public tunnel. No directory serving.
-export function apkDownload({ apk, getIp, allow, lifetime = 600000 }) {
+// Never mount the unauthenticated QR APK server on the paired API or public tunnel.
+export function apkDownload({ apk, resolveApk, getIp, allow, lifetime = 600000 }) {
   let current, opening;
   function close() {
     const old = current;
@@ -15,13 +15,20 @@ export function apkDownload({ apk, getIp, allow, lifetime = 600000 }) {
     old.server.closeAllConnections();
   }
   async function open() {
-    const bytes = await NodeFSP.readFile(apk);
+    const target = typeof resolveApk === "function" ? resolveApk() : null;
+    const apkPath = target?.path || apk;
+    if (!apkPath) throw Error("安装包尚未就绪。");
+    const downloadName =
+      typeof target?.fileName === "string" && /^[A-Za-z0-9._-]+\.apk$/.test(target.fileName)
+        ? target.fileName
+        : "Tianshu-Pocket.apk";
+    const bytes = await NodeFSP.readFile(apkPath);
     if (bytes.length < 4 || bytes.readUInt32LE(0) !== 0x04034b50) throw Error("安装包尚未就绪。");
     const ip = getIp();
     if (!ip) throw Error("请先连接局域网。");
     close();
     const path =
-      "/android/" + NodeCrypto.randomBytes(18).toString("base64url") + "/Tianshu-0.5.1.apk";
+      "/android/" + NodeCrypto.randomBytes(18).toString("base64url") + "/" + downloadName;
     const until = Date.now() + lifetime,
       sha = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
     const server = NodeHttp.createServer(
@@ -43,7 +50,7 @@ export function apkDownload({ apk, getIp, allow, lifetime = 600000 }) {
         }
         res.writeHead(200, {
           "Content-Type": "application/vnd.android.package-archive",
-          "Content-Disposition": 'attachment; filename="Tianshu-0.5.1.apk"',
+          "Content-Disposition": `attachment; filename="${downloadName}"`,
           "Content-Length": bytes.length,
         });
         res.end(req.method === "GET" ? bytes : undefined);

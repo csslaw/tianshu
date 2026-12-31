@@ -34,6 +34,7 @@ import { createHistory } from "./catchup.mjs";
 import { createTunnel } from "./tunnel.mjs";
 import { createLan } from "./lan.mjs";
 import { apkDownload } from "./download.mjs";
+import { apkSummary, bridgeFingerprint, createApkStore, readPocketPackageVersion } from "./apk.mjs";
 import { openPanel } from "./qr.mjs";
 process.umask(0o077);
 prepareConnection();
@@ -114,8 +115,11 @@ const lan = createLan({
     if (!session && !busy && !quitting) reset();
   },
 });
+const apkStore = createApkStore(root);
+const packageVersion = readPocketPackageVersion(root);
+const currentBridgeFingerprint = bridgeFingerprint(root);
 const download = apkDownload({
-  apk: root + "builds/Tianshu-Pocket-0.5.1.apk",
+  resolveApk: () => apkStore.current(),
   getIp: () => lan.ip,
   allow: (address) => lan.accepts(lan.host, address),
 });
@@ -136,6 +140,7 @@ function getState() {
     !direct || !code || session || busy || until <= Date.now()
       ? ""
       : "ts1:" + JSON.stringify({ direct, relay, code, cert: ca, until });
+  const bundledApk = apkStore.current();
   return {
     direct,
     relay: relay && new URL(relay).port === "" ? relay + ":443" : relay,
@@ -150,7 +155,9 @@ function getState() {
     autoStart,
     lastSeen: session?.seen || 0,
     route: session?.via || "",
-    versionName: "0.5.1",
+    versionName: bundledApk?.versionName || packageVersion,
+    versionCode: bundledApk?.versionCode || 0,
+    bridgeFingerprint: currentBridgeFingerprint,
     managed: !!publicHost && publicHost === managed.host,
   };
 }
@@ -384,7 +391,8 @@ async function resume(current, key) {
     save(recordPath, updated);
     Object.assign(current, updated);
   }
-  return { ...data, access: issue(current), direct: lan.direct };
+  const apk = apkSummary(apkStore.current());
+  return { ...data, access: issue(current), direct: lan.direct, ...(apk ? { apk } : {}) };
 }
 async function destination(current) {
   if (current !== session || !current.cookie || current.desktop.expires <= Date.now())
@@ -468,6 +476,34 @@ async function serve(req, res, relay) {
     } catch {
       return json(res, session === active ? 503 : 401);
     }
+  }
+  if (p === "/pocket/apk" && req.method === "GET") {
+    const active = session,
+      key = /^Bearer ([a-zA-Z0-9_-]{43})$/.exec(req.headers.authorization || "")?.[1];
+    if (
+      !active ||
+      (active.expires != null && active.expires <= Date.now()) ||
+      !matches(active, key)
+    )
+      return json(res, 401);
+    const info = apkStore.current();
+    if (!info || info.versionCode <= 0) return json(res, 404, { error: "安装包暂不可用" });
+    active.seen = Date.now();
+    if (relay) tunnel.observed();
+    res.writeHead(200, {
+      "Content-Type": "application/vnd.android.package-archive",
+      "Content-Disposition": `attachment; filename="${info.fileName}"`,
+      "Content-Length": info.size,
+      "X-Pocket-Sha256": info.sha256,
+      "X-Pocket-Version-Code": String(info.versionCode),
+      "X-Pocket-Version-Name": info.versionName,
+    });
+    const stream = NodeFS.createReadStream(info.path);
+    stream.on("error", () => {
+      if (!res.destroyed) res.destroy();
+    });
+    stream.pipe(res);
+    return;
   }
   if (!authorized(req)) return json(res, 401);
   if (relay) tunnel.observed();

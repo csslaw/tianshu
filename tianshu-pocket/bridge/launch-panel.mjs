@@ -1,6 +1,7 @@
 // Called only by the Mac app. Return the private local panel location over stdout, never a shell argument.
 import * as NodeFS from "node:fs";
-import { availablePanel, priv, prepareConnection } from "./profile.mjs";
+import { availablePanel, inspectPanel, priv, prepareConnection, stopPanel } from "./profile.mjs";
+import { bridgeFingerprint, createApkStore } from "./apk.mjs";
 import { desktopHome, liveBackend } from "./backend.mjs";
 import * as NodeURL from "node:url";
 import * as NodeChildProcess from "node:child_process";
@@ -18,14 +19,32 @@ async function main() {
   if (auto) await NodeTimersPromises.setTimeout(5500);
   const port = Number(process.env.TIANSHU_POCKET_PORT);
   liveBackend(desktopHome, port)();
-  const initial = await availablePanel();
+  const expectedFingerprint = bridgeFingerprint(root);
+  const expectedVersionCode = createApkStore(root).current()?.versionCode || 0;
+  const initial = await inspectPanel();
   if (initial) {
-    if (!auto) process.stdout.write(initial);
-    return;
+    const runningFingerprint =
+      typeof initial.state.bridgeFingerprint === "string" ? initial.state.bridgeFingerprint : "";
+    const runningVersionCode = Number.isInteger(initial.state.versionCode)
+      ? initial.state.versionCode
+      : 0;
+    const stale =
+      runningFingerprint !== expectedFingerprint ||
+      (expectedVersionCode > 0 && runningVersionCode < expectedVersionCode);
+    if (!stale) {
+      if (!auto) process.stdout.write(initial.url);
+      return;
+    }
+    await stopPanel(initial.url);
+    for (let i = 0; i < 25; i++) {
+      await NodeTimersPromises.setTimeout(150);
+      if (!(await inspectPanel())) break;
+    }
   }
   prepareConnection();
   const child = NodeChildProcess.spawn(process.execPath, ["bridge/server.mjs"], {
     cwd: root,
+    env: { ...process.env },
     stdio: "ignore",
     detached: true,
   });

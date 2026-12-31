@@ -651,6 +651,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
     assert.notProperty(disabledMarker, "commit");
     assert.notProperty(disabledMarker, "updateFeedUrl");
+
+    const winMeta = resolveTianshuBuildMetadata(
+      { TIANSHU_BUILD_SEQ: "8" },
+      fallbackCommit,
+      "win",
+      "x64",
+    );
+    assert.deepStrictEqual(JSON.parse(renderTianshuBuildMarker("0.1.11", winMeta)), {
+      app: "tianshu",
+      version: "0.1.11",
+      commit: fallbackCommit,
+      buildSeq: 8,
+      channel: "main",
+      updateFeedUrl: `https://github.com/${DEFAULT_TIANSHU_RELEASE_REPO}/releases/latest/download/latest-win-x64.json`,
+      releaseRepo: DEFAULT_TIANSHU_RELEASE_REPO,
+    });
   });
 
   it.effect(

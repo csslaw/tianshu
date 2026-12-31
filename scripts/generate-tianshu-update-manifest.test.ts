@@ -223,6 +223,29 @@ it.layer(NodeServices.layer)("generate-tianshu-update-manifest", (it) => {
           "fix(notes): include inline note",
         ]);
 
+        const exePath = path.join(tempDir, "Tianshu-0.1.11-x64.exe");
+        const exeBytes = new TextEncoder().encode("MZ-windows-nsis-installer-fixture");
+        yield* fs.writeFile(exePath, exeBytes);
+        const winManifest = yield* Effect.promise(() =>
+          buildTianshuReleaseManifest({
+            zipPath: exePath,
+            platform: "win32",
+            arch: "x64",
+            version: "0.1.11",
+            commit: VALID_COMMIT_LOWER,
+            buildSeq: 9,
+            releaseTag: "build-9",
+            publishedAt: VALID_PUBLISHED_AT,
+          }),
+        );
+        assert.equal(winManifest.platform, "win32");
+        assert.equal(winManifest.arch, "x64");
+        assert.equal(winManifest.zipFileName, "Tianshu-0.1.11-x64.exe");
+        assert.equal(
+          winManifest.zipUrl,
+          `https://github.com/${DEFAULT_TIANSHU_RELEASE_REPO}/releases/download/build-9/Tianshu-0.1.11-x64.exe`,
+        );
+
         const badChild = yield* spawner.spawn(
           ChildProcess.make(process.execPath, [
             SCRIPT_PATH,

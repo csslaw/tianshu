@@ -43,6 +43,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -79,8 +82,8 @@ public final class MainActivity extends Activity {
             full=createView();full.loadUrl(origin+"/rooms/");
         }
     };
-    private TextView alerts,warning,route,up,home,brandTitle;
-    private boolean pendingActivity;
+    private TextView alerts,warning,updateBanner,route,up,home,brandTitle;
+    private boolean pendingActivity,downloadingUpdate,pendingInstallPermission;
     private ConnectivityManager.NetworkCallback networks;
     private final SharedPreferences.OnSharedPreferenceChangeListener watchChange=(prefs,key)->{
         if ("watch".equals(key)||"watchEnabled".equals(key)) updateWatch();
@@ -99,6 +102,7 @@ public final class MainActivity extends Activity {
         web.clearCache(true);dropWeb();pending=null;pendingActivity=false;origin=null;
         WatchService.stopWatching(this);
         Link.forget(this);
+        ApkProvider.updateFile(this).delete();
         getSystemService(NotificationManager.class).cancelAll();
         CookieManager.getInstance().removeAllCookies(null);
         WebStorage.getInstance().deleteAllData();
@@ -340,6 +344,7 @@ public final class MainActivity extends Activity {
                 if (web!=null) web.clearCache(true);
                 dropWeb();
                 Link.forget(this);
+                ApkProvider.updateFile(this).delete();
                 WebStorage.getInstance().deleteAllData();
                 CookieManager.getInstance().removeAllCookies(null);
                 pending=null;pendingActivity=false;
@@ -368,7 +373,9 @@ public final class MainActivity extends Activity {
         if(pipe!=null){pipe.close();pipe=null;}
         web=null;
         up=home=brandTitle=alerts=null;
-        warning=null;
+        warning=updateBanner=null;
+        downloadingUpdate=false;
+        pendingInstallPermission=false;
         disposeView(desk);disposeView(full);
         desk=null;full=null;
         failedDesk=failedFull=null;
@@ -472,21 +479,31 @@ public final class MainActivity extends Activity {
         bar.addView(route,grow());
         alerts=tap("任务提醒",v->watch());
         bar.addView(alerts,WRAP,FILL);
-        TextView menu=tap("•••",v->new AlertDialog.Builder(this).setTitle("天枢随行")
-            .setItems(new String[]{"重新检查线路","刷新当前页面","关于天枢随行","清除本机配对…"},(dialog,index)->{
-                if(index==0)reconnect();
-                else if(index==1)new AlertDialog.Builder(this).setTitle("刷新当前页面？")
-                    .setMessage("未发送的内容可能丢失。已发出的操作不会自动重发，请先核对任务进度。")
-                    .setNegativeButton("取消",null).setPositiveButton("刷新",(d,i)->{
-                        if(web!=null&&web.getUrl()!=null&&web.getUrl().startsWith(origin+"/")){
-                            navigation++;
-                            if(web==desk)failedDesk=null;else failedFull=null;
-                            web.reload();
-                        }
-                    }).show();
-                else if(index==2)About.show(this);
-                else confirmForget();
-            }).show());
+        TextView menu=tap("•••",v->{
+            Link.ApkUpdate upd=Link.availableUpdate(this);
+            List<String> items=new ArrayList<>();
+            items.add(upd!=null ? "立即更新随行（"+upd.versionName+"）" : "检查随行更新");
+            items.add("重新检查线路");
+            items.add("刷新当前页面");
+            items.add("关于天枢随行");
+            items.add("清除本机配对…");
+            new AlertDialog.Builder(this).setTitle("天枢随行")
+                .setItems(items.toArray(new String[0]),(dialog,index)->{
+                    if(index==0)checkOrStartApkUpdate();
+                    else if(index==1)reconnect();
+                    else if(index==2)new AlertDialog.Builder(this).setTitle("刷新当前页面？")
+                        .setMessage("未发送的内容可能丢失。已发出的操作不会自动重发，请先核对任务进度。")
+                        .setNegativeButton("取消",null).setPositiveButton("刷新",(d,i)->{
+                            if(web!=null&&web.getUrl()!=null&&web.getUrl().startsWith(origin+"/")){
+                                navigation++;
+                                if(web==desk)failedDesk=null;else failedFull=null;
+                                web.reload();
+                            }
+                        }).show();
+                    else if(index==3)About.show(this);
+                    else confirmForget();
+                }).show();
+        });
         menu.setContentDescription("更多设置与关于");
         bar.addView(menu,dp(48),FILL);
         root.addView(bar,FILL,dp(50));
@@ -499,6 +516,15 @@ public final class MainActivity extends Activity {
         warning.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         warning.setVisibility(View.GONE);
         root.addView(warning,FILL,WRAP);
+        updateBanner=tap("",v->startApkUpdate());
+        updateBanner.setSingleLine(false);
+        updateBanner.setTextSize(13);
+        updateBanner.setTextColor(GREEN);
+        updateBanner.setBackgroundColor(0xffe6f4ef);
+        updateBanner.setPadding(dp(12),dp(8),dp(12),dp(8));
+        updateBanner.setVisibility(View.GONE);
+        root.addView(updateBanner,FILL,WRAP);
+        refreshUpdateBanner();
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         root.addView(progress,FILL,dp(2));
         desk=createView();
@@ -693,6 +719,7 @@ public final class MainActivity extends Activity {
                 route.setTextColor(direct?GREEN:BLUE);
                 if(changed&&resumed)toast(direct?"已改用直连":"已切换至中转");
                 warning.setVisibility(View.GONE);
+                refreshUpdateBanner();
                 String failed=web==desk?failedDesk:failedFull;
                 if(web==desk)failedDesk=null;else failedFull=null;
                 if(failed!=null&&failed.equals(web.getUrl())){
@@ -737,6 +764,118 @@ public final class MainActivity extends Activity {
         warning.setVisibility(View.VISIBLE);
     }
     private void toast(String text) { Toast.makeText(this,text,Toast.LENGTH_SHORT).show(); }
+    private void refreshUpdateBanner() {
+        if (updateBanner==null || closed) return;
+        if (downloadingUpdate) {
+            updateBanner.setVisibility(View.VISIBLE);
+            return;
+        }
+        Link.ApkUpdate upd=Link.availableUpdate(this);
+        if (upd!=null) {
+            updateBanner.setText("发现随行新版 "+upd.versionName+" · 点此立即更新");
+            updateBanner.setVisibility(View.VISIBLE);
+        } else {
+            updateBanner.setVisibility(View.GONE);
+        }
+    }
+    private void checkOrStartApkUpdate() {
+        if (downloadingUpdate || closed) return;
+        if (Link.availableUpdate(this)!=null) {
+            startApkUpdate();
+            return;
+        }
+        toast("正在检查随行更新…");
+        worker.execute(()->{
+            try {
+                Link.connect(getApplicationContext());
+                runOnUiThread(()->{
+                    if (closed || isFinishing()) return;
+                    refreshUpdateBanner();
+                    if (Link.availableUpdate(this)!=null) startApkUpdate();
+                    else toast("当前已是最新版本");
+                });
+            } catch (Exception ex) {
+                runOnUiThread(()->{
+                    if (!closed && !isFinishing()) toast(issue(ex,"检查更新失败，请确认电脑已连接。"));
+                });
+            }
+        });
+    }
+    private void startApkUpdate() {
+        if (downloadingUpdate || closed || !Link.isPaired(this)) return;
+        Link.ApkUpdate upd=Link.availableUpdate(this);
+        if (upd==null) {
+            refreshUpdateBanner();
+            toast("当前已是最新版本");
+            return;
+        }
+        downloadingUpdate=true;
+        if (updateBanner!=null) {
+            updateBanner.setText("正在下载随行 "+upd.versionName+"（0%）…");
+            updateBanner.setVisibility(View.VISIBLE);
+        }
+        final String preferred=pipe!=null ? pipe.remote : null;
+        worker.execute(()->{
+            try {
+                Link.downloadApk(getApplicationContext(), upd, preferred, pct->runOnUiThread(()->{
+                    if (!closed && downloadingUpdate && updateBanner!=null) {
+                        updateBanner.setText("正在下载随行 "+upd.versionName+"（"+pct+"%）…");
+                    }
+                }));
+                runOnUiThread(()->{
+                    downloadingUpdate=false;
+                    if (closed || isFinishing()) return;
+                    refreshUpdateBanner();
+                    launchApkInstaller();
+                });
+            } catch (Exception ex) {
+                runOnUiThread(()->{
+                    downloadingUpdate=false;
+                    if (closed || isFinishing()) return;
+                    refreshUpdateBanner();
+                    if (!Link.isPaired(this)) {
+                        lostSession();
+                        return;
+                    }
+                    toast(issue(ex,"下载更新失败，请稍后重试。"));
+                });
+            }
+        });
+    }
+    private void launchApkInstaller() {
+        File apk=ApkProvider.updateFile(this);
+        if (!apk.isFile()) {
+            toast("更新安装包不存在，请重新下载。");
+            return;
+        }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallPermission=true;
+            new AlertDialog.Builder(this).setTitle("允许安装应用更新")
+                .setMessage("请在系统设置中开启「天枢随行」的安装未知应用权限，返回后将自动继续安装。")
+                .setNegativeButton("取消",(d,i)->pendingInstallPermission=false)
+                .setPositiveButton("前往设置",(d,i)->{
+                    try {
+                        startActivity(new Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:"+getPackageName())
+                        ));
+                    } catch (RuntimeException unavailable) {
+                        pendingInstallPermission=false;
+                        toast("请从系统设置中允许天枢随行安装应用。");
+                    }
+                }).show();
+            return;
+        }
+        pendingInstallPermission=false;
+        Intent intent=new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(ApkProvider.UPDATE_URI,"application/vnd.android.package-archive");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(intent);
+        } catch (RuntimeException unavailable) {
+            toast("无法打开系统安装器，请检查系统设置。");
+        }
+    }
     private boolean permissionPending;
     private boolean notificationsAvailable(){
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -855,6 +994,11 @@ public final class MainActivity extends Activity {
         }else if(reconnecting)root.post(retryConnect);
         autoWatch();
         updateWatch();
+        refreshUpdateBanner();
+        if (pendingInstallPermission && getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallPermission=false;
+            root.post(this::launchApkInstaller);
+        }
     }
     @Override protected void onPause() {
         resumed=false;

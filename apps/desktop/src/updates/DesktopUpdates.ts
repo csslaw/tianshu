@@ -354,8 +354,8 @@ function shouldBroadcastDownloadProgress(
     return true;
   }
 
-  const previousStep = Math.floor(currentPercent / 10);
-  const nextStep = Math.floor(nextPercent / 10);
+  const previousStep = Math.floor(currentPercent);
+  const nextStep = Math.floor(nextPercent);
   return nextStep !== previousStep || nextPercent === 100;
 }
 
@@ -428,8 +428,8 @@ function getTianshuDisabledReason(args: {
   if (args.disabledByEnv) {
     return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
   }
-  if (args.platform !== "darwin") {
-    return "天枢直连自动更新目前仅支持 macOS。";
+  if (args.platform !== "darwin" && args.platform !== "win32") {
+    return "天枢直连自动更新目前仅支持 macOS 和 Windows。";
   }
   if ((args.isDevelopment || !args.isPackaged) && !args.mockUpdates) {
     return "Automatic updates are only available in packaged production builds.";
@@ -560,7 +560,7 @@ export const make = Effect.gen(function* () {
     const tianshuMarker = yield* Ref.get(tianshuBuildMarkerRef);
     if (Option.isSome(tianshuMarker)) {
       const feedUrl = mockUpdates
-        ? `http://localhost:${config.mockUpdateServerPort}/${TianshuMacUpdater.TIANSHU_MANIFEST_FILE}`
+        ? `http://localhost:${config.mockUpdateServerPort}/${TianshuMacUpdater.resolveTianshuManifestFile(environment.platform, environment.runtimeInfo.appArch)}`
         : (policy.feedUrl ?? tianshuMarker.value.updateFeedUrl);
       return Option.fromNullishOr(
         getTianshuDisabledReason({
@@ -763,6 +763,7 @@ export const make = Effect.gen(function* () {
       marker: marker.value,
       feedUrl: feedUrl.value,
       allowLoopback: mockUpdates,
+      expectedPlatform: environment.platform,
     });
     yield* applyTianshuCheckResult(result);
   });
@@ -1667,7 +1668,7 @@ export const make = Effect.gen(function* () {
         }
 
         const feedUrl = mockUpdates
-          ? `http://localhost:${config.mockUpdateServerPort}/${TianshuMacUpdater.TIANSHU_MANIFEST_FILE}`
+          ? `http://localhost:${config.mockUpdateServerPort}/${TianshuMacUpdater.resolveTianshuManifestFile(environment.platform, environment.runtimeInfo.appArch)}`
           : (policy.feedUrl ?? tianshuMarker.value.updateFeedUrl);
         if (feedUrl === undefined) {
           yield* Ref.set(updaterModeRef, "disabled");
@@ -1677,7 +1678,8 @@ export const make = Effect.gen(function* () {
         yield* Ref.set(tianshuFeedUrlRef, Option.some(feedUrl));
         yield* Ref.set(updaterModeRef, "tianshu-direct");
         yield* Ref.set(updaterConfiguredRef, true);
-        yield* logUpdaterInfo("using tianshu direct macOS updater", {
+        yield* logUpdaterInfo("using tianshu direct updater", {
+          platform: environment.platform,
           currentVersion,
           feedUrl: redactMessage(feedUrl),
         });

@@ -1,4 +1,4 @@
-name: Release Tianshu (macOS arm64)
+name: Release Tianshu (macOS + Windows + Android)
 
 on:
   push:
@@ -65,9 +65,106 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build_pocket_apk:
+    name: Build Android Pocket APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      built: ${{ steps.build.outputs.built }}
+    steps:
+      - name: Checkout tianshu-pocket
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set tianshu-pocket
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Build and sign Pocket APK
+        id: build
+        shell: bash
+        env:
+          POCKET_KEYSTORE_B64: ${{ secrets.POCKET_KEYSTORE_B64 }}
+          POCKET_KEYSTORE_PASS: ${{ secrets.POCKET_KEYSTORE_PASS }}
+          BUILD_SEQ: ${{ github.run_number }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${POCKET_KEYSTORE_B64}" || -z "${POCKET_KEYSTORE_PASS}" ]]; then
+            echo "Android Pocket signing secrets not configured; skipping APK build."
+            echo "built=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$POCKET_KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/pocket.p12"
+          printf '%s' "$POCKET_KEYSTORE_PASS" > "${RUNNER_TEMP}/store-pass"
+          VERSION_CODE=$((100 + BUILD_SEQ))
+          OUT_DIR="${PWD}/pocket-release"
+          mkdir -p "$OUT_DIR"
+
+          POCKET_VERSION_CODE="$VERSION_CODE" \
+          POCKET_KEYSTORE="${RUNNER_TEMP}/pocket.p12" \
+          POCKET_KEYSTORE_PASS_FILE="${RUNNER_TEMP}/store-pass" \
+          POCKET_OUT_DIR="$OUT_DIR" \
+            bash tianshu-pocket/build.sh
+
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const outDir = process.argv[1];
+            const buildSeq = Number(process.argv[2]);
+            const commit = process.argv[3];
+            const repo = process.argv[4];
+            const manifest = JSON.parse(fs.readFileSync(path.join(outDir, "pocket-manifest.json"), "utf8"));
+            const releaseTag = `build-${buildSeq}`;
+            const releaseApkName = `Tianshu-Pocket-${manifest.versionName}-b${buildSeq}.apk`;
+            fs.copyFileSync(path.join(outDir, manifest.fileName), path.join(outDir, releaseApkName));
+            const androidFeed = {
+              schemaVersion: 1,
+              app: "tianshu-pocket",
+              versionCode: manifest.versionCode,
+              versionName: manifest.versionName,
+              buildSeq,
+              commit,
+              releaseTag,
+              publishedAt: new Date().toISOString(),
+              apkFileName: releaseApkName,
+              apkUrl: `https://github.com/${repo}/releases/download/${releaseTag}/${releaseApkName}`,
+              sha256: manifest.sha256,
+              size: manifest.size,
+            };
+            fs.writeFileSync(
+              path.join(outDir, "latest-android.json"),
+              JSON.stringify(androidFeed, null, 2) + "\n",
+            );
+          ' "$OUT_DIR" "$BUILD_SEQ" "$GITHUB_SHA" "$GITHUB_REPOSITORY"
+
+          ls -la "$OUT_DIR"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Scrub signing secrets
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/pocket.p12" "${RUNNER_TEMP}/store-pass"
+
+      - name: Upload Pocket APK
+        if: steps.build.outputs.built == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pocket-apk
+          path: pocket-release
+          if-no-files-found: error
+          retention-days: 1
+
   package_mac_arm64:
     name: Package macOS arm64
-    needs: build_bundle
+    needs: [build_bundle, build_pocket_apk]
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -114,6 +211,13 @@ jobs:
           name: js-bundle
           path: apps
 
+      - name: Download Pocket APK
+        if: needs.build_pocket_apk.outputs.built == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: pocket-apk
+          path: ${{ runner.temp }}/pocket-apk
+
       - name: Select Xcode 26
         shell: bash
         run: |
@@ -128,22 +232,27 @@ jobs:
           xcodebuild -version
 
       - name: Package macOS arm64 zip
+        shell: bash
         env:
           TIANSHU_BUILD_SEQ: ${{ github.run_number }}
           TIANSHU_BUILD_COMMIT: ${{ github.sha }}
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
+          POCKET_BUILT: ${{ needs.build_pocket_apk.outputs.built }}
         run: |
+          set -euo pipefail
           df -h /
+          if [[ "$POCKET_BUILT" == "true" ]]; then
+            export TIANSHU_POCKET_APK_DIR="${RUNNER_TEMP}/pocket-apk"
+          fi
           env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY \
             TIANSHU_BUILD_SEQ="${{ github.run_number }}" \
             TIANSHU_BUILD_COMMIT="${{ github.sha }}" \
             T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}" \
             vp run dist:desktop:artifact --platform mac --target zip --arch arm64 --skip-build --verbose
 
-      - name: Collect release notes and generate update manifest
+      - name: Generate macOS update manifest and release notes
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
           GITHUB_SHA: ${{ github.sha }}
           BUILD_SEQ: ${{ github.run_number }}
         run: |
@@ -168,6 +277,8 @@ jobs:
           fi
 
           node scripts/generate-tianshu-update-manifest.ts \
+            --platform darwin \
+            --arch arm64 \
             --zip "$ZIP_PATH" \
             --out release/latest-mac-arm64.json \
             --version "$VERSION" \
@@ -177,42 +288,224 @@ jobs:
             --repo "${{ github.repository }}" \
             --notes-file "$NOTES_FILE"
 
-          {
-            echo "version=$VERSION"
-            echo "release_tag=$RELEASE_TAG"
-            echo "zip_path=$ZIP_PATH"
-          } >> "$GITHUB_OUTPUT"
-
-          NOTES_MD="${RUNNER_TEMP}/tianshu-release-notes.md"
           node -e '
             const fs = require("node:fs");
             const manifest = JSON.parse(fs.readFileSync("release/latest-mac-arm64.json", "utf8"));
             const lines = manifest.releaseNotes.length > 0
               ? manifest.releaseNotes.map((line) => `- ${line}`)
               : ["- Maintenance build."];
-            fs.writeFileSync(process.argv[1], lines.join("\n") + "\n");
-          ' "$NOTES_MD"
-        id: manifest
+            fs.writeFileSync("release/release-notes.md", lines.join("\n") + "\n");
+            fs.writeFileSync("release/version.txt", manifest.version + "\n");
+          '
 
-      - name: Publish GitHub Release
+      - name: Upload macOS release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-release-assets
+          path: |
+            release/Tianshu-*-arm64.zip
+            release/latest-mac-arm64.json
+            release/release-notes.md
+            release/version.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  package_win_x64:
+    name: Package Windows x64
+    needs: build_bundle
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.manifest.outputs.version }}
-          RELEASE_TAG: ${{ steps.manifest.outputs.release_tag }}
-          ZIP_PATH: ${{ steps.manifest.outputs.zip_path }}
+          CHECKOUT_REF: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --tags --depth=50 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install desktop dependencies
+        run: vp install --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+
+      - name: Cache resource monitor
+        id: resource_monitor_cache
+        uses: actions/cache@v6
+        with:
+          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe
+          key: resource-monitor-x86_64-pc-windows-msvc-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Spectre-mitigated MSVC libs
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -products * -latest -property installationPath
+          $setupExe = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+          $proc = Start-Process -FilePath $setupExe `
+            -ArgumentList "modify", "--installPath", "`"$installPath`"", "--add", `
+            "Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre", "--quiet", "--norestart" `
+            -Wait -PassThru -NoNewWindow
+          if ($null -eq $proc -or $proc.ExitCode -ne 0) {
+            $code = if ($null -ne $proc) { $proc.ExitCode } else { 1 }
+            Write-Error "Visual Studio Installer failed with exit code $code"
+            exit $code
+          }
+
+      - name: Download JS bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: js-bundle
+          path: apps
+
+      - name: Package Windows x64 installer
+        shell: bash
+        env:
+          TIANSHU_BUILD_SEQ: ${{ github.run_number }}
+          TIANSHU_BUILD_COMMIT: ${{ github.sha }}
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
+        run: |
+          set -euo pipefail
+          env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY \
+            TIANSHU_BUILD_SEQ="${{ github.run_number }}" \
+            TIANSHU_BUILD_COMMIT="${{ github.sha }}" \
+            T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}" \
+            vp run dist:desktop:artifact --platform win --target nsis --arch x64 --skip-build --verbose
+
+      - name: Generate Windows update manifest
+        shell: bash
+        env:
+          GITHUB_SHA: ${{ github.sha }}
           BUILD_SEQ: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          NOTES_MD="${RUNNER_TEMP}/tianshu-release-notes.md"
+          VERSION="$(node -p "require('./apps/desktop/package.json').version")"
+          RELEASE_TAG="build-${BUILD_SEQ}"
+          EXE_PATH="release/Tianshu-${VERSION}-x64.exe"
+          if [[ ! -f "$EXE_PATH" ]]; then
+            echo "Expected artifact not found: $EXE_PATH" >&2
+            ls -la release || true
+            exit 1
+          fi
+
+          PREV_TAG="$(git tag --list 'build-*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
+          NOTES_FILE="${RUNNER_TEMP}/tianshu-release-notes.txt"
+          : > "$NOTES_FILE"
+          if [[ -n "$PREV_TAG" ]] && git merge-base --is-ancestor "$PREV_TAG" HEAD 2>/dev/null; then
+            git log --no-merges -n 15 --format=%s "${PREV_TAG}..HEAD" > "$NOTES_FILE"
+          fi
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            git log --no-merges -n 10 --format=%s HEAD > "$NOTES_FILE"
+          fi
+
+          node scripts/generate-tianshu-update-manifest.ts \
+            --platform win32 \
+            --arch x64 \
+            --zip "$EXE_PATH" \
+            --out release/latest-win-x64.json \
+            --version "$VERSION" \
+            --commit "$GITHUB_SHA" \
+            --build-seq "$BUILD_SEQ" \
+            --release-tag "$RELEASE_TAG" \
+            --repo "${{ github.repository }}" \
+            --notes-file "$NOTES_FILE"
+
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: win-release-assets
+          path: |
+            release/Tianshu-*-x64.exe
+            release/latest-win-x64.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish_release:
+    name: Publish GitHub Release
+    needs: [package_mac_arm64, package_win_x64, build_pocket_apk]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download macOS release assets
+        uses: actions/download-artifact@v8
+        with:
+          name: mac-release-assets
+          path: dist/mac
+
+      - name: Download Windows release assets
+        uses: actions/download-artifact@v8
+        with:
+          name: win-release-assets
+          path: dist/win
+
+      - name: Download Pocket APK assets
+        if: needs.build_pocket_apk.outputs.built == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: pocket-apk
+          path: dist/pocket
+
+      - name: Publish unified GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BUILD_SEQ: ${{ github.run_number }}
+          POCKET_BUILT: ${{ needs.build_pocket_apk.outputs.built }}
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '\r\n' < dist/mac/version.txt)"
+          RELEASE_TAG="build-${BUILD_SEQ}"
           TITLE="Tianshu ${VERSION} (build ${BUILD_SEQ})"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$ZIP_PATH" release/latest-mac-arm64.json --clobber
-            gh release edit "$RELEASE_TAG" --title "$TITLE" --notes-file "$NOTES_MD" --latest
+          NOTES_MD="dist/mac/release-notes.md"
+
+          ASSETS=(
+            "dist/mac/Tianshu-${VERSION}-arm64.zip"
+            "dist/mac/latest-mac-arm64.json"
+            "dist/win/Tianshu-${VERSION}-x64.exe"
+            "dist/win/latest-win-x64.json"
+          )
+
+          if [[ "$POCKET_BUILT" == "true" ]]; then
+            APK_FILE="$(node -p "JSON.parse(require('node:fs').readFileSync('dist/pocket/latest-android.json','utf8')).apkFileName")"
+            ASSETS+=(
+              "dist/pocket/${APK_FILE}"
+              "dist/pocket/latest-android.json"
+            )
+          fi
+
+          for asset in "${ASSETS[@]}"; do
+            if [[ ! -f "$asset" ]]; then
+              echo "Missing expected release asset: $asset" >&2
+              exit 1
+            fi
+          done
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "${ASSETS[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES_MD" --latest
           else
             gh release create "$RELEASE_TAG" \
-              "$ZIP_PATH" \
-              release/latest-mac-arm64.json \
+              --repo "$GITHUB_REPOSITORY" \
+              "${ASSETS[@]}" \
               --target "${{ github.sha }}" \
               --title "$TITLE" \
               --notes-file "$NOTES_MD" \
@@ -223,9 +516,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          OLD_TAGS="$(gh release list --limit 100 --json tagName | node -e '
+          OLD_TAGS="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName | node -e '
             const fs = require("node:fs");
             const releases = JSON.parse(fs.readFileSync(0, "utf8"));
             const buildTags = releases
@@ -239,5 +533,5 @@ jobs:
           while IFS= read -r tag; do
             [[ -z "$tag" ]] && continue
             echo "Pruning old release and tag: $tag"
-            gh release delete "$tag" --yes --cleanup-tag || true
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
           done <<< "$OLD_TAGS"

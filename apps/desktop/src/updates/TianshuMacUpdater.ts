@@ -20,7 +20,12 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 export const TIANSHU_BUNDLE_ID = "io.github.doctorllll.tianshu";
 export const TIANSHU_BUILD_MARKER_FILE = "tianshu-build.json";
 export const TIANSHU_RELEASE_REPO = "doctorllll/tianshu";
-export const TIANSHU_MANIFEST_FILE = "latest-mac-arm64.json";
+const TIANSHU_MANIFEST_FILE = "latest-mac-arm64.json";
+const TIANSHU_WIN_MANIFEST_FILE = "latest-win-x64.json";
+
+export function resolveTianshuManifestFile(platform: NodeJS.Platform, _arch?: string): string {
+  return platform === "win32" ? TIANSHU_WIN_MANIFEST_FILE : TIANSHU_MANIFEST_FILE;
+}
 
 const TIANSHU_RELEASES_PATH_PREFIX = "/doctorllll/tianshu/releases/";
 const ALLOWED_GITHUB_ASSET_HOSTS = new Set([
@@ -34,6 +39,7 @@ const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
 const DOWNLOAD_TOTAL_TIMEOUT_MS = 20 * 60_000;
 const DOWNLOAD_PROGRESS_MIN_INTERVAL_MS = 150;
 const SWAP_SCRIPT_FILE_NAME = "apply-update.sh";
+const WIN_SWAP_SCRIPT_FILE_NAME = "apply-update.cmd";
 const SWAP_LOG_FILE_NAME = "apply-update.log";
 const BACKUP_APP_NAME = ".Tianshu.app.prev";
 const STRIPPED_ENV_PREFIXES = ["T3CODE_", "T3_", "ANTIGRAVITY_", "AGY_"] as const;
@@ -52,8 +58,8 @@ export type TianshuBuildMarker = typeof TianshuBuildMarkerSchema.Type;
 export const TianshuReleaseManifestSchema = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   app: Schema.Literal("tianshu"),
-  platform: Schema.Literal("darwin"),
-  arch: Schema.Literal("arm64"),
+  platform: Schema.Literals(["darwin", "win32"]),
+  arch: Schema.Literals(["arm64", "x64"]),
   version: Schema.String,
   commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i)),
   buildSeq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
@@ -125,6 +131,7 @@ export interface TianshuMacUpdaterService {
     readonly marker: TianshuBuildMarker;
     readonly feedUrl: string;
     readonly allowLoopback: boolean;
+    readonly expectedPlatform?: NodeJS.Platform;
   }) => Effect.Effect<TianshuCheckResult, TianshuUpdateError>;
   readonly download: (args: {
     readonly manifest: TianshuReleaseManifest;
@@ -307,6 +314,37 @@ exit 0
 `;
 }
 
+export function buildWindowsSwapScript(): string {
+  return `@echo off
+setlocal
+set "OLD_PID=%~1"
+set "INSTALLER=%~2"
+set "LOG_FILE=%~3"
+
+if "%OLD_PID%"=="" exit /b 1
+if "%INSTALLER%"=="" exit /b 1
+
+echo [%DATE% %TIME%] Starting Tianshu Windows update: pid=%OLD_PID% installer=%INSTALLER% >> "%LOG_FILE%" 2>&1
+
+set /a WAIT_COUNT=0
+:wait_loop
+tasklist /FI "PID eq %OLD_PID%" /NH 2>nul | findstr /R /C:" %OLD_PID% " >nul 2>&1
+if errorlevel 1 goto run_installer
+if %WAIT_COUNT% GEQ 30 (
+  echo Timed out waiting for PID %OLD_PID% to exit >> "%LOG_FILE%" 2>&1
+  exit /b 1
+)
+set /a WAIT_COUNT+=1
+ping -n 2 127.0.0.1 >nul
+goto wait_loop
+
+:run_installer
+echo [%DATE% %TIME%] Launching silent NSIS upgrade >> "%LOG_FILE%" 2>&1
+"%INSTALLER%" /S --force-run >> "%LOG_FILE%" 2>&1
+exit /b %ERRORLEVEL%
+`;
+}
+
 function sanitizePathSegment(value: string): string {
   return value.replace(/[^0-9A-Za-z._-]/g, "_").slice(0, 64) || "unknown";
 }
@@ -450,8 +488,9 @@ async function downloadZipWithVerification(args: {
   const safeVersion = sanitizePathSegment(formatTianshuBuildVersion(manifest));
   const shortSha = manifest.sha256.slice(0, 12);
   const stagingDir = NodePath.join(baseDir, "updates", "staging", `${safeVersion}-${shortSha}`);
-  const partPath = NodePath.join(stagingDir, "update.zip.part");
-  const zipPath = NodePath.join(stagingDir, "update.zip");
+  const artifactBaseName = manifest.platform === "win32" ? "update-installer.exe" : "update.zip";
+  const partPath = NodePath.join(stagingDir, `${artifactBaseName}.part`);
+  const zipPath = NodePath.join(stagingDir, artifactBaseName);
 
   await NodeFSP.mkdir(stagingDir, { recursive: true });
   await NodeFSP.rm(partPath, { force: true });
@@ -637,6 +676,7 @@ export function makeTianshuMacUpdaterService(options: {
     marker,
     feedUrl,
     allowLoopback,
+    expectedPlatform,
   }) {
     if (!validateTianshuFeedUrl(feedUrl, allowLoopback)) {
       return yield* new TianshuUpdateError({
@@ -663,6 +703,14 @@ export function makeTianshuMacUpdaterService(options: {
           }),
       ),
     );
+
+    const targetPlatform = expectedPlatform ?? "darwin";
+    if (manifest.platform !== targetPlatform) {
+      return yield* new TianshuUpdateError({
+        phase: "check",
+        message: "更新清单平台与当前系统不匹配，已拒绝应用。",
+      });
+    }
 
     if (!validateTianshuZipUrl(manifest.zipUrl, allowLoopback)) {
       return yield* new TianshuUpdateError({
@@ -707,6 +755,49 @@ export function makeTianshuMacUpdaterService(options: {
   }) =>
     Effect.tryPromise({
       try: async () => {
+        if (staged.manifest.platform === "win32") {
+          const checksum = await computeFileSha256(staged.zipPath).catch((cause) => {
+            throw new TianshuUpdateError({
+              phase: "verify",
+              message: "无法读取已下载的安装包。",
+              cause,
+            });
+          });
+          if (
+            checksum.size !== staged.manifest.size ||
+            checksum.sha256 !== staged.manifest.sha256
+          ) {
+            throw new TianshuUpdateError({
+              phase: "verify",
+              message: "已下载的安装包校验失败，请重新下载。",
+            });
+          }
+          const fd = await NodeFSP.open(staged.zipPath, "r");
+          try {
+            const header = Buffer.alloc(2);
+            const { bytesRead } = await fd.read(header, 0, 2, 0);
+            if (bytesRead < 2 || header[0] !== 0x4d || header[1] !== 0x5a) {
+              throw new TianshuUpdateError({
+                phase: "verify",
+                message: "已下载的文件不是有效的 Windows 安装程序。",
+              });
+            }
+          } finally {
+            await fd.close();
+          }
+          const updatesDir = NodePath.join(baseDir, "updates");
+          await NodeFSP.mkdir(updatesDir, { recursive: true });
+          return {
+            manifest: staged.manifest,
+            displayVersion: staged.displayVersion,
+            targetAppPath: appPath,
+            stagedAppPath: staged.zipPath,
+            backupAppPath: "",
+            scriptPath: NodePath.join(updatesDir, WIN_SWAP_SCRIPT_FILE_NAME),
+            logFilePath: NodePath.join(updatesDir, SWAP_LOG_FILE_NAME),
+          };
+        }
+
         const targetAppPath = resolveMacAppBundlePath(appPath);
         if (!targetAppPath) {
           throw new TianshuUpdateError({
@@ -860,6 +951,38 @@ export function makeTianshuMacUpdaterService(options: {
     yield* Effect.tryPromise({
       try: async () => {
         await NodeFSP.mkdir(NodePath.dirname(prepared.scriptPath), { recursive: true });
+        if (prepared.manifest.platform === "win32") {
+          await NodeFSP.writeFile(prepared.scriptPath, buildWindowsSwapScript(), {
+            encoding: "utf8",
+          });
+          const swapEnv = buildSwapEnvironment(process.env);
+          const comspec = swapEnv.ComSpec || swapEnv.COMSPEC || "cmd.exe";
+          const child = NodeChildProcess.spawn(
+            comspec,
+            [
+              "/d",
+              "/c",
+              prepared.scriptPath,
+              String(process.pid),
+              prepared.stagedAppPath,
+              prepared.logFilePath,
+            ],
+            {
+              detached: true,
+              windowsHide: true,
+              stdio: "ignore",
+              env: swapEnv,
+            },
+          );
+          if (child.pid === undefined) {
+            throw new TianshuUpdateError({
+              phase: "swap",
+              message: "无法启动 Windows 安装进程。",
+            });
+          }
+          child.unref();
+          return;
+        }
         await NodeFSP.writeFile(prepared.scriptPath, buildDetachedSwapScript(), {
           encoding: "utf8",
           mode: 0o700,

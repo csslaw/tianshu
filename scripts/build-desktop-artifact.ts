@@ -1024,6 +1024,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
+  "!apps/desktop/prod-resources/tianshu-pocket",
+  "!apps/desktop/prod-resources/tianshu-pocket/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1089,7 +1091,8 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 80;
+// Tianshu bundles native-workbench, herdr-core (with conpty), and tianshu-build.json alongside the base Windows payload.
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 120;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
@@ -1149,6 +1152,16 @@ export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
+const PocketApkManifest = Schema.Struct({
+  fileName: Schema.String,
+});
+const decodePocketApkManifest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PocketApkManifest),
+);
+
+export const MAC_POCKET_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/tianshu-pocket", to: "tianshu-pocket" },
+] as const;
 
 /** Build metadata read by DesktopUpdates for the direct GitHub Releases updater. */
 export const TIANSHU_BUILD_MARKER_NAME = "tianshu-build.json";
@@ -1158,6 +1171,17 @@ export const TIANSHU_BUILD_MARKER_EXTRA_RESOURCE = {
 } as const;
 export const DEFAULT_TIANSHU_RELEASE_REPO = "doctorllll/tianshu";
 export const DEFAULT_TIANSHU_UPDATE_FEED_URL = `https://github.com/${DEFAULT_TIANSHU_RELEASE_REPO}/releases/latest/download/latest-mac-arm64.json`;
+
+export function resolveDefaultTianshuUpdateFeedUrl(
+  platform?: typeof BuildPlatform.Type,
+  arch?: typeof BuildArch.Type,
+): string {
+  if (platform === "win") {
+    const manifestName = arch === "arm64" ? "latest-win-arm64.json" : "latest-win-x64.json";
+    return `https://github.com/${DEFAULT_TIANSHU_RELEASE_REPO}/releases/latest/download/${manifestName}`;
+  }
+  return DEFAULT_TIANSHU_UPDATE_FEED_URL;
+}
 
 export interface TianshuBuildMarker {
   readonly app: "tianshu";
@@ -1194,6 +1218,8 @@ function normalizeFullGitCommit(value: string | undefined): string | undefined {
 export function resolveTianshuBuildMetadata(
   env: Readonly<Record<string, string | undefined>>,
   gitHeadCommit?: string,
+  platform?: typeof BuildPlatform.Type,
+  arch?: typeof BuildArch.Type,
 ): TianshuBuildMetadata {
   const commit =
     normalizeFullGitCommit(env.TIANSHU_BUILD_COMMIT) ??
@@ -1206,7 +1232,7 @@ export function resolveTianshuBuildMetadata(
   const disableUpdateFeed = env.TIANSHU_DISABLE_UPDATE_FEED === "1";
   const updateFeedUrl = disableUpdateFeed
     ? undefined
-    : env.TIANSHU_UPDATE_FEED_URL?.trim() || DEFAULT_TIANSHU_UPDATE_FEED_URL;
+    : env.TIANSHU_UPDATE_FEED_URL?.trim() || resolveDefaultTianshuUpdateFeedUrl(platform, arch);
 
   return {
     ...(commit !== undefined ? { commit } : {}),
@@ -2971,6 +2997,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" ? MAC_POCKET_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -4031,7 +4058,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const gitHeadCommit = yield* resolveGitFullCommitHash(repoRoot);
   yield* fs.writeFileString(
     path.join(stageAppDir, TIANSHU_BUILD_MARKER_EXTRA_RESOURCE.from),
-    renderTianshuBuildMarker(appVersion, resolveTianshuBuildMetadata(process.env, gitHeadCommit)),
+    renderTianshuBuildMarker(
+      appVersion,
+      resolveTianshuBuildMetadata(process.env, gitHeadCommit, options.platform, options.arch),
+    ),
   );
 
   yield* runCommand(
@@ -4063,6 +4093,89 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ),
     { label: "verify and stage herdr-core", verbose: options.verbose },
   );
+
+  if (options.platform === "mac") {
+    const pocketSourceDir = path.join(repoRoot, "tianshu-pocket");
+    const pocketStageDir = path.join(stageProdResourcesDir, "tianshu-pocket");
+    yield* fs.makeDirectory(pocketStageDir, { recursive: true });
+    yield* fs.copy(
+      path.join(pocketSourceDir, "package.json"),
+      path.join(pocketStageDir, "package.json"),
+    );
+    yield* fs.copy(
+      path.join(pocketSourceDir, "package-lock.json"),
+      path.join(pocketStageDir, "package-lock.json"),
+    );
+    yield* fs.copy(path.join(pocketSourceDir, "notices"), path.join(pocketStageDir, "notices"));
+    yield* fs.copy(path.join(pocketSourceDir, "bridge"), path.join(pocketStageDir, "bridge"));
+
+    const stagedBridgeEntries = yield* fs.readDirectory(path.join(pocketStageDir, "bridge"));
+    for (const entry of stagedBridgeEntries) {
+      if (entry.endsWith(".test.mjs")) {
+        yield* fs.remove(path.join(pocketStageDir, "bridge", entry), { force: true });
+      }
+    }
+
+    const npmInstall = yield* resolveSpawnCommand("npm", [
+      "ci",
+      "--omit=dev",
+      "--no-audit",
+      "--no-fund",
+      "--ignore-scripts",
+    ]);
+    yield* runCommand(
+      ChildProcess.make(npmInstall.command, npmInstall.args, {
+        cwd: pocketStageDir,
+        shell: npmInstall.shell,
+      }),
+      { label: "install tianshu-pocket production dependencies", verbose: options.verbose },
+    );
+
+    const configuredApkDir = yield* Config.String("TIANSHU_POCKET_APK_DIR").pipe(
+      Config.option,
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    const apkSourceDir =
+      Option.getOrUndefined(configuredApkDir)?.trim() || path.join(pocketSourceDir, "builds");
+    if (yield* fs.exists(apkSourceDir)) {
+      const stagedBuildsDir = path.join(pocketStageDir, "builds");
+      const manifestPath = path.join(apkSourceDir, "pocket-manifest.json");
+      let stagedApk = false;
+      if (yield* fs.exists(manifestPath)) {
+        const rawManifest = yield* fs.readFileString(manifestPath);
+        const parsed = decodePocketApkManifest(rawManifest);
+        const fileName = Option.isSome(parsed) ? parsed.value.fileName : "";
+        if (/^[A-Za-z0-9._-]+\.apk$/u.test(fileName)) {
+          const apkFilePath = path.join(apkSourceDir, fileName);
+          if (yield* fs.exists(apkFilePath)) {
+            yield* fs.makeDirectory(stagedBuildsDir, { recursive: true });
+            yield* fs.copy(manifestPath, path.join(stagedBuildsDir, "pocket-manifest.json"));
+            yield* fs.copy(apkFilePath, path.join(stagedBuildsDir, fileName));
+            stagedApk = true;
+            yield* Effect.log(`[desktop-artifact] Bundled Tianshu Pocket APK: ${fileName}`);
+          }
+        }
+      }
+      if (!stagedApk) {
+        const entries = yield* fs.readDirectory(apkSourceDir).pipe(Effect.orElseSucceed(() => []));
+        const apkFile = entries
+          .filter((name) => /^Tianshu-Pocket(?:-[A-Za-z0-9._-]+)?\.apk$/u.test(name))
+          .sort()
+          .at(-1);
+        if (apkFile) {
+          yield* fs.makeDirectory(stagedBuildsDir, { recursive: true });
+          yield* fs.copy(path.join(apkSourceDir, apkFile), path.join(stagedBuildsDir, apkFile));
+          stagedApk = true;
+          yield* Effect.log(`[desktop-artifact] Bundled Tianshu Pocket APK: ${apkFile}`);
+        }
+      }
+      if (!stagedApk) {
+        yield* Effect.log(
+          "[desktop-artifact] No signed Tianshu Pocket APK found; bundling bridge without APK.",
+        );
+      }
+    }
+  }
 
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed
