@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- ZCode's app server uses newline-delimited frames on inherited pipes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
+import { resolveElectronNodeExecPath } from "../electronNode.ts";
 import { DirectError, fields, string, type Fields } from "../value.ts";
 
 export interface AppServer {
@@ -26,10 +27,11 @@ export function appServer(
   receive: (notification: { method: string; params: Fields }) => void,
   interact: (request: Request) => boolean,
   onClose: () => void,
+  platform: NodeJS.Platform,
 ): AppServer {
   const js = /\.[cm]?js$/iu.test(command);
   const proc = NodeChildProcess.spawn(
-    js ? process.execPath : command,
+    js ? resolveElectronNodeExecPath(process.execPath, platform) : command,
     [...(js ? [command] : []), "app-server", "--stdio"],
     {
       env: { ...env, ...(js && process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}) },

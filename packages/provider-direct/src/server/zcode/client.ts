@@ -111,6 +111,7 @@ export function zcodeClient(options: AppOptions, start = appServer): DirectClien
         currentId = undefined;
         current?.finish(current.stopping ? "interrupted" : "failed");
       },
+      options.platform,
     );
     connection = engine;
     const snapshot = profile.snapshot;

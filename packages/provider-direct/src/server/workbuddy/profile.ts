@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import type { ServerProvider } from "@t3tools/contracts";
 import type { DirectCatalog, DirectEntry, DirectModel, HistoricalLine } from "../client.ts";
+import { resolveElectronNodeExecPath } from "../electronNode.ts";
 import { readLocalSkillDirectories } from "../skills.ts";
 import { fields, rows, string } from "../value.ts";
 
@@ -103,7 +104,7 @@ export function resolveWorkbuddyNode(
     if (isExecutable(candidate, isWin)) return { command: candidate, electronAsNode: false };
   }
   const electronAsNode = "electron" in process.versions;
-  return { command: process.execPath, electronAsNode };
+  return { command: resolveElectronNodeExecPath(process.execPath, platform), electronAsNode };
 }
 
 export function workbuddyConfigDir(options: WorkbuddyOptions): string {
