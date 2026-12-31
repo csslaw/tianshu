@@ -215,7 +215,7 @@ describe("alma direct client", () => {
         message: {
           id: "m1",
           role: "assistant",
-          parts: [{ type: "step-start" }, { type: "text", text: "方", state: "streaming" }],
+          parts: [{ type: "step-start" }, { type: "text", text: "你", state: "streaming" }],
         },
       },
     });
@@ -231,7 +231,7 @@ describe("alma direct client", () => {
             partIndex: 1,
             part: { type: "text", text: "", state: "streaming" },
           },
-          { type: "text_append", partIndex: 1, partType: "text", text: "律，复核完成" },
+          { type: "text_append", partIndex: 1, partType: "text", text: "好，复核完成" },
           { type: "text_done", partIndex: 1, partType: "text" },
         ],
       },
@@ -266,9 +266,9 @@ describe("alma direct client", () => {
 
     expect(mapper.streamedAssistant).toBe(true);
     expect(events).toEqual([
-      { kind: "assistant", id: "m1:1", text: "方", partial: true },
-      { kind: "assistant", id: "m1:1", text: "方律，复核完成", partial: true },
-      { kind: "assistant", id: "m1:1", text: "方律，复核完成", partial: false },
+      { kind: "assistant", id: "m1:1", text: "你", partial: true },
+      { kind: "assistant", id: "m1:1", text: "你好，复核完成", partial: true },
+      { kind: "assistant", id: "m1:1", text: "你好，复核完成", partial: false },
       { kind: "assistant", id: "m2:1", text: "好的", partial: false },
       { kind: "assistant", id: "m3:0", text: "第三段", partial: false },
     ]);
