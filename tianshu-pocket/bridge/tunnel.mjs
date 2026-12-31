@@ -82,6 +82,7 @@ export function createTunnel({
   function dispose(item) {
     clearTimeout(item.deadline);
     clearTimeout(item.health);
+    clearTimeout(item.lease);
     item.request?.abort();
     report(false);
   }
@@ -118,9 +119,8 @@ export function createTunnel({
       verified(item);
     } else {
       if (++item.misses >= 2) report(false);
-      // A silent phone on a network that never supported a local round trip
-      // is not evidence of broken SSH. In that case SSH's own keepalive wins.
-      if (item.misses >= 3 && item.selfReachable) {
+      // Give networks without public loopback a longer grace period.
+      if (item.misses >= (item.selfReachable ? 3 : 6)) {
         retire(item);
         return;
       }
@@ -173,6 +173,15 @@ export function createTunnel({
       }
       item.started = true;
       clearTimeout(item.deadline);
+      // Older relays treat any byte on stdin as EOF. Opt in only on an explicit capability announcement.
+      if (/(?:^|\n)LEASE_READY\r?\n/.test(buffer)) {
+        const pulse = () => {
+          if (current !== item || item.stopping) return;
+          if (!child.stdin?.writable || !child.stdin.write(".")) return retire(item);
+          item.lease = setTimeout(pulse, 15000);
+        };
+        pulse();
+      }
       heartbeat(item);
     });
     item.deadline = setTimeout(() => retire(item), 20000);

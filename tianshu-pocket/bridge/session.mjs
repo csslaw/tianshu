@@ -6,6 +6,11 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "node:crypto";
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 const scopes = ["orchestration:read", "filesystem:read", "orchestration:operate"];
+const permanentTtl = "36500d";
+export function authHeaders(credential) {
+  if (typeof credential !== "string" || !credential.trim() || /[\r\n]/.test(credential)) return {};
+  return credential.startsWith("Bearer ") ? { authorization: credential } : { cookie: credential };
+}
 function checkScopes(obj, expected = scopes) {
   const permitted = obj.permissions ?? obj.scopes;
   return (
@@ -32,7 +37,7 @@ export async function revokeDesktop(base, { label, expires }) {
   const rows = JSON.parse(await cli(base, ["session", "list", "--json"])).filter(
     (row) =>
       row.client?.label === label &&
-      row.method === "browser-session-cookie" &&
+      ["bearer-access-token", "browser-session-cookie"].includes(row.method) &&
       Date.parse(row.expiresAt) === expires,
   );
   if (rows.length === 0) return true;
@@ -55,41 +60,44 @@ export async function connectDesktop(origin, base) {
   const label = "天枢随行 · Android " + NodeCrypto.randomBytes(6).toString("hex");
   const issued = JSON.parse(
     await cli(base, [
-      "pairing",
-      "create",
+      "session",
+      "issue",
       "--ttl",
-      "90s",
+      permanentTtl,
       "--label",
       label,
+      "--subject",
+      "tianshu-pocket",
       "--json",
       ...scopes.flatMap((s) => ["--scope", s]),
     ]),
   );
-  if (!issued.credential || !checkScopes(issued)) throw Error("授权范围与请求不匹配");
-  const res = await fetch(origin + "/api/auth/browser-session", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": "TianshuPocket/1.0 Android" },
-    body: JSON.stringify({ credential: issued.credential }),
-    redirect: "error",
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) throw Error("无法完成电脑授权 (" + res.status + ")");
-  const access = await res.json(),
-    expires = Date.parse(access.expiresAt);
-  const cookie = res.headers
-    .getSetCookie()
-    .map((c) => c.split(";")[0])
-    .find((c) => /^t3_session_[a-zA-Z0-9_]+=.+$/.test(c));
-  if (!cookie || !access.authenticated || !checkScopes(access) || !(expires > Date.now())) {
-    await revokeDesktop(base, { label, expires }).catch(() => false);
+  const expires = Date.parse(issued.expiresAt);
+  const cookie =
+    typeof issued.token === "string" && issued.token.trim() && !/[\r\n]/.test(issued.token)
+      ? "Bearer " + issued.token
+      : "";
+  if (
+    !cookie ||
+    issued.method !== "bearer-access-token" ||
+    !checkScopes(issued) ||
+    !(expires > Date.now()) ||
+    !(await validSession(origin, cookie))
+  ) {
+    if (Number.isFinite(expires)) await revokeDesktop(base, { label, expires }).catch(() => false);
     throw Error("未取得预期的会话");
   }
   return { cookie, expires, label, environmentId };
 }
 
-// Session names can change with the port. Never issue a new grant on reconnect.
+// Revalidate an existing grant on its original environment without issuing a new one.
 export async function resumeDesktop(origin, desktop) {
   if ((await desktopEnvironment(origin)) !== desktop.environmentId) throw Error("天枢环境已改变");
+  if (desktop.cookie.startsWith("Bearer ")) {
+    if (!(await validSession(origin, desktop.cookie)))
+      throw Object.assign(Error("手机授权已失效"), { statusCode: 401 });
+    return desktop.cookie;
+  }
   const response = await fetch(origin + "/api/auth/session", {
     signal: AbortSignal.timeout(4000),
     redirect: "error",
@@ -103,17 +111,22 @@ export async function resumeDesktop(origin, desktop) {
 }
 
 export async function validSession(origin, cookie) {
+  const headers = authHeaders(cookie);
+  if (!Object.keys(headers).length) return false;
   const res = await fetch(origin + "/api/auth/session", {
-    headers: { cookie },
+    headers,
     signal: AbortSignal.timeout(5000),
     redirect: "manual",
   });
   if ([401, 403].includes(res.status)) return false;
   if (!res.ok) throw Error("电脑服务暂时不可用");
   const obj = await res.json();
+  const expectedMethod = cookie.startsWith("Bearer ")
+    ? "bearer-access-token"
+    : "browser-session-cookie";
   return (
     obj.authenticated === true &&
-    obj.sessionMethod === "browser-session-cookie" &&
+    obj.sessionMethod === expectedMethod &&
     checkScopes(obj) &&
     Date.parse(obj.expiresAt) > Date.now()
   );

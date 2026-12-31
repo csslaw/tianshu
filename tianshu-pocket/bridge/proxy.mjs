@@ -2,6 +2,7 @@ import * as NodeHttp from "node:http";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeNet from "node:net";
 import * as NodeFS from "node:fs";
+import { authHeaders } from "./session.mjs";
 const phone = new URL("./phone.css", import.meta.url);
 const chinese = new URL("./phone-zh.js", import.meta.url);
 // Never let documents, previews, configuration or authenticated API data enter
@@ -101,7 +102,7 @@ function opts(req, port, cookie, upgrade = false) {
   headers["x-forwarded-proto"] = "https";
   const ip = req.socket.remoteAddress;
   headers["x-forwarded-for"] = NodeNet.isIP(ip) && ip !== "127.0.0.1" ? ip : "192.0.2.1";
-  headers.cookie = cookie;
+  Object.assign(headers, authHeaders(cookie));
   if (upgrade) Object.assign(headers, { connection: "Upgrade", upgrade: "websocket" });
   const url = new URL(req.url, "https://" + headers.host);
   if (upgrade) {

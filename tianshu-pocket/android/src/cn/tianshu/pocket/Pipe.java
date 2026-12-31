@@ -15,7 +15,8 @@ import javax.net.ssl.*;
 final class Pipe implements Closeable {
     private final ServerSocket listener;
     private final SSLSocketFactory factory;
-    private final String cookie, nonce, host;
+    private final long pairingRevision;
+    private final String nonce, host;
     volatile String remote;
     private final Context app;
     private final Runnable failure;
@@ -34,7 +35,8 @@ final class Pipe implements Closeable {
         failure=onFailure;
         remote=chosen;
         new URL(remote);
-        cookie=Link.token(context);
+        pairingRevision=Link.revision();
+        Link.access(pairingRevision);
         factory=Link.factory(context);
         byte[] value=new byte[32];new SecureRandom().nextBytes(value);
         nonce=Base64.getUrlEncoder().withoutPadding().encodeToString(value);
@@ -112,13 +114,13 @@ final class Pipe implements Closeable {
             c.setConnectTimeout(Link.isDirect(app,site)?2600:5600);
             c.setReadTimeout(24000);
             c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("Cookie","__Host-pocket="+cookie);
+            c.setRequestProperty("Cookie","__Host-pocket="+Link.access(pairingRevision));
             c.setRequestProperty("Accept-Encoding","gzip, identity");
             try {
                 int status=c.getResponseCode();
                 if(status>=300&&status<400)status=403;
                 if(status<100||status>599)throw new IOException();
-                if(status>=500)reportFailure();
+                if(status==401||status>=500)reportFailure();
                 if(status!=200){
                     write(out,"HTTP/1.1 "+status+" Response\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n");
                     return;
@@ -205,7 +207,7 @@ final class Pipe implements Closeable {
             }
             req.append("Host: ").append(target.getAuthority()).append("\r\n");
             if(origin)req.append("Origin: ").append(site).append("\r\n");
-            req.append("Cookie: __Host-pocket=").append(cookie).append("\r\n");
+            req.append("Cookie: __Host-pocket=").append(Link.access(pairingRevision)).append("\r\n");
             req.append(ws?"Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n":"Connection: close\r\n\r\n");
             int port=target.getPort()<0?443:target.getPort();
             tcp=new Socket();sockets.add(tcp);
@@ -222,7 +224,7 @@ final class Pipe implements Closeable {
             BufferedInputStream answer=new BufferedInputStream(tls.getInputStream());
             String status=line(answer);
             upstreamPending=false;
-            if(status.startsWith("HTTP/1.1 5"))reportFailure();
+            if(status.startsWith("HTTP/1.1 401 ")||status.startsWith("HTTP/1.1 5"))reportFailure();
             StringBuilder hdr=new StringBuilder(status+"\r\n");
             for(;;){
                 String h=line(answer);

@@ -99,8 +99,8 @@ function harness(t, files, fileRoot = root) {
     });
     return response;
   }
-  async function find(name) {
-    const page = await run();
+  async function find(name, source = list) {
+    const page = await run(source);
     NodeAssert.equal(page.status, 200);
     const links = [...page.body.matchAll(/<a class="file" href="([^"]+)">.*?<b>([^<]+)<\/b>/g)];
     const route = links.find((x) => x[2] === name)?.[1].replaceAll("&amp;", "&");
@@ -124,6 +124,119 @@ function harness(t, files, fileRoot = root) {
     },
   };
 }
+
+// Run the nonce scripts from the actual page without a browser or a live connection.
+function openPage(page, route, fetch) {
+  const location = new URL(route, "https://pocket.test");
+  const changes = [];
+  location.replace = (href) => changes.push(href);
+  location.reload = () => changes.push(location.href);
+  const href = page.body.match(/<header><a [^>]*href="([^"]+)"/)[1].replaceAll("&amp;", "&");
+  const back = new URL(href, location);
+  back.click = () => back.onclick({ preventDefault() {} });
+  let rendered;
+  const ready = new Promise((resolve) => {
+    rendered = resolve;
+  });
+  const viewer = {
+    replaceChildren(child) {
+      this.child = child;
+      rendered();
+    },
+  };
+  const retry = page.body.includes('id="retry"') && {
+    hasAttribute: (name) => page.body.includes('id="retry" ' + name + ">"),
+  };
+  const nodes = { back, viewer, retry, tools: { replaceChildren() {} }, notice: {} };
+  const document = {
+    getElementById: (id) => nodes[id],
+    createElement: (tag) => ({
+      tag,
+      append(child) {
+        this.child = child;
+      },
+    }),
+  };
+  for (const [, script] of page.body.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g))
+    new Function("document", "location", "fetch", script)(document, location, fetch);
+  return { back, viewer, retry, changes, ready };
+}
+
+NodeTest.test("retry interrupted or busy reads in place and never retry a denial", async (t) => {
+  const h = harness(t, { "a.txt": Buffer.from("hello") });
+  const route = await h.find("a.txt");
+  const page = await h.run(route);
+  for (const status of [0, 429, 502, 401, 403, 404, 413, 422]) {
+    const calls = [];
+    const ui = openPage(page, route, async (url, options) => {
+      calls.push({ url, options });
+      if (calls.length > 1) return Response.json({ text: "hello" });
+      if (!status) throw new TypeError("offline");
+      return new Response(null, { status });
+    });
+    await ui.ready;
+    NodeAssert.equal(calls.length, 1);
+    const action = ui.viewer.child.child;
+    if (![0, 429, 502].includes(status)) {
+      NodeAssert.equal(action, undefined, String(status));
+      continue;
+    }
+    NodeAssert.equal(action?.textContent, "重新加载");
+    await action.onclick();
+    NodeAssert.equal(action.disabled, true);
+    NodeAssert.equal(ui.viewer.child.textContent, "hello");
+    NodeAssert.equal(calls.length, 2);
+    NodeAssert.deepEqual(calls[1], calls[0]);
+    NodeAssert.equal(calls[1].url, route.replace("/view/", "/data/"));
+    NodeAssert.deepEqual(calls[1].options, {
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    });
+    NodeAssert.deepEqual(ui.changes, []);
+  }
+});
+
+NodeTest.test("stale project results replace the preview with the original list", async (t) => {
+  const h = harness(t, { "b.md": Buffer.from("hello") });
+  h.projection.messages = [];
+  const source = list + "&scope=project";
+  const route = await h.find("b.md", source);
+  const page = await h.run(route);
+  const ui = openPage(page, route, async () => new Response(null, { status: 409 }));
+  await ui.ready;
+  NodeAssert.equal(ui.viewer.child.child?.textContent, "刷新成果列表");
+  ui.viewer.child.child.onclick();
+  NodeAssert.deepEqual(ui.changes, ["https://pocket.test" + source]);
+  h.change();
+  const stale = await h.run(route);
+  NodeAssert.equal(stale.status, 409);
+  NodeAssert.match(stale.body, /刷新成果列表/);
+  const staleUi = openPage(stale, route);
+  staleUi.retry.onclick();
+  NodeAssert.deepEqual(staleUi.changes, ui.changes);
+  const other = await h.run(route.replace("fromThread=thread%3Aa", "fromThread=thread%3Az"));
+  NodeAssert.equal(openPage(other, route).back.searchParams.get("threadId"), "thread:b");
+  NodeAssert.doesNotMatch((await h.run(route.replace("/view/", "/data/"))).body, /id="retry"/);
+});
+
+NodeTest.test("only transient GET page errors offer a manual reload", async (t) => {
+  const h = harness(t, {});
+  for (const status of [403, 429, 502]) {
+    globalThis.fetch.mock.mockImplementationOnce(async () => new Response(null, { status }));
+    const page = await h.run();
+    NodeAssert.equal(page.status, status);
+    const ui = openPage(page, list);
+    if (status === 403) {
+      NodeAssert.equal(ui.retry, false);
+      continue;
+    }
+    NodeAssert.match(page.body, /重新加载/);
+    ui.retry.onclick();
+    NodeAssert.deepEqual(ui.changes, ["https://pocket.test" + list]);
+  }
+  NodeAssert.doesNotMatch((await h.run(list, mockCookie, "POST")).body, /id="retry"/);
+});
 
 NodeTest.test(
   "filter paths, credentials, links and user input, include assistant changes",

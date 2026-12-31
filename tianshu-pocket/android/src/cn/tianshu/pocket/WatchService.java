@@ -64,8 +64,21 @@ public final class WatchService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
+    private boolean polling;
+    private final android.net.ConnectivityManager.NetworkCallback network=new android.net.ConnectivityManager.NetworkCallback(){
+        @Override public void onAvailable(android.net.Network n){
+            main.post(()->{
+                if(!watching)return;
+                Link.networkChanged();
+                failures=0;
+                if(!polling){main.removeCallbacks(tick);main.postDelayed(tick,500);}
+            });
+        }
+    };
+
     @Override public void onCreate() {
         super.onCreate();
+        try{getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(network);}catch(RuntimeException ignored){}
         manager = getSystemService(NotificationManager.class);
         NotificationChannel card = new NotificationChannel(CHANNEL,"任务监看",NotificationManager.IMPORTANCE_LOW);
         card.setShowBadge(false);
@@ -105,10 +118,11 @@ public final class WatchService extends Service {
         return START_STICKY;
     }
 
-    private PendingIntent open(int code, String threadId) {
+    private PendingIntent open(int code, String threadId, boolean recent) {
         Intent intent = new Intent(this,MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        if (threadId != null) intent.putExtra("threadId",threadId);
+        if (recent) intent.putExtra("recentActivity",true);
+        else if (threadId != null) intent.putExtra("threadId",threadId);
         return PendingIntent.getActivity(this,code,intent,FLAGS);
     }
 
@@ -123,7 +137,7 @@ public final class WatchService extends Service {
                 .setShowWhen(false)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(open(0,null))
+                .setContentIntent(open(0,null,false))
                 .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(
                         this, R.drawable.ic_stat),"关闭全局提醒",stop).build());
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
@@ -137,7 +151,7 @@ public final class WatchService extends Service {
         }
     }
 
-    private void alert(String text, String threadId) {
+    private void alert(String text, String threadId, boolean recent) {
         int id = nextId++;
         Notification notice = new Notification.Builder(this,ALERTS)
                 .setSmallIcon(R.drawable.ic_stat)
@@ -146,7 +160,7 @@ public final class WatchService extends Service {
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .setCategory(Notification.CATEGORY_STATUS)
-                .setContentIntent(open(id,threadId)).build();
+                .setContentIntent(open(id,threadId,recent)).build();
         manager.notify(id,notice);
     }
 
@@ -164,13 +178,15 @@ public final class WatchService extends Service {
     private void poll() {
         if (!allowed()) { finishWatch(); return; }
         try {
+            if(polling)return;
+            polling=true;
             worker.execute(() -> {
                 long started = System.currentTimeMillis();
                 try {
                     JSONObject data = Link.fetchStatus(this);
-                    main.post(() -> receive(data,started));
+                    main.post(() -> {polling=false;receive(data,started);});
                 } catch (Exception unavailable) {
-                    main.post(() -> receive(null,started));
+                    main.post(() -> {polling=false;receive(null,started);});
                 }
             });
         } catch (RejectedExecutionException stopped) {
@@ -312,7 +328,7 @@ public final class WatchService extends Service {
                 else if (priority == 3) text = "一项任务需要你答复";
                 else if (priority == 2) text = memberFailed ? "协作中有成员执行失败" : "一项任务执行失败";
                 else text = roomFinished?"协作室已完成本轮工作":"有一项任务已完成本轮工作";
-                alert(text,target);
+                alert(text,target,changes>1);
             }
             if(events!=null&&cursor!=since)Link.prefs(this).edit().putLong("eventCursor",cursor).apply();
             update("已关注所有对话和协作室");
@@ -334,11 +350,12 @@ public final class WatchService extends Service {
     @Override public void onTimeout(int startId, int type) {
         finishWatch();
         try {
-            if (alertsEnabled()) alert("系统暂时停止后台监看，请打开天枢随行恢复提醒",null);
+            if (alertsEnabled()) alert("系统暂时停止后台监看，请打开天枢随行恢复提醒",null,false);
         } catch (SecurityException ignored) {}
     }
 
     @Override public void onDestroy() {
+        try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(network);}catch(RuntimeException ignored){}
         live=false;
         watching = false;
         main.removeCallbacksAndMessages(null);

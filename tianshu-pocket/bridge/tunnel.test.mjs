@@ -190,3 +190,31 @@ NodeTest.test(
     NodeAssert.equal(jobs.length, 1);
   },
 );
+
+NodeTest.test("relay lease heartbeats stop with their owning tunnel", async (t) => {
+  const { jobs, tunnel, step } = fixture(t);
+  tunnel.start(endpoint);
+  const child = jobs[0],
+    sent = [];
+  child.stdin.writable = true;
+  child.stdin.write = (value) => {
+    sent.push(value);
+    return true;
+  };
+  child.stdout.emit("data", Buffer.from("LEASE_READY\n"));
+  child.ready();
+  await step(15000);
+  NodeAssert.deepEqual(sent, [".", "."]);
+  tunnel.stop();
+  await step(30000);
+  NodeAssert.equal(sent.length, 2);
+});
+
+NodeTest.test("a stalled first connection retries after the longer grace period", async (t) => {
+  const { jobs, tunnel, step } = fixture(t, async () => false);
+  tunnel.start(endpoint);
+  jobs[0].ready();
+  await flush();
+  for (const ms of [6000, 6000, 25000, 25000, 25000]) await step(ms);
+  NodeAssert.ok(jobs[0].ended);
+});

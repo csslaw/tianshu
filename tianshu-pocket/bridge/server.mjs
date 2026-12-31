@@ -1,3 +1,17 @@
+import {
+  DAY,
+  secret,
+  matches,
+  seal,
+  open,
+  save,
+  restore,
+  naturalExpiry,
+  issue,
+  permits,
+} from "./trust.mjs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { desktopHome, homeId, liveBackend } from "./backend.mjs";
 import * as NodeURL from "node:url";
 import * as NodeFS from "node:fs";
@@ -68,7 +82,13 @@ const equals = (a, b) =>
   !!b &&
   Buffer.byteLength(a) === Buffer.byteLength(b) &&
   NodeCrypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const showTime = (ms) => new Date(ms).toLocaleString("zh-CN", { hour12: false });
+// v4 records belonged exclusively to the default desktop home.
+const recordPath =
+  priv +
+  (base === NodePath.join(NodeOS.homedir(), ".tianshu")
+    ? "trusted-v4.json"
+    : "trusted-" + profileId + ".json");
+let environment;
 let session,
   code,
   until,
@@ -95,7 +115,7 @@ const lan = createLan({
   },
 });
 const download = apkDownload({
-  apk: root + "builds/Tianshu-Pocket-0.3.0.apk",
+  apk: root + "builds/Tianshu-Pocket-0.5.1.apk",
   getIp: () => lan.ip,
   allow: (address) => lan.accepts(lan.host, address),
 });
@@ -130,7 +150,7 @@ function getState() {
     autoStart,
     lastSeen: session?.seen || 0,
     route: session?.via || "",
-    versionName: "0.3.0",
+    versionName: "0.5.1",
     managed: !!publicHost && publicHost === managed.host,
   };
 }
@@ -181,6 +201,7 @@ function startTunnel() {
 let revoking = Promise.resolve();
 function expire() {
   const old = session;
+  if (old) save(recordPath, null);
   session = undefined;
   if (old)
     revoking = revokeDesktop(base, old.desktop)
@@ -196,12 +217,11 @@ function expire() {
   stopTunnel();
   note("本次会话已结束。在电脑配对页重新生成二维码。");
 }
+function accessToken(req) {
+  return /(?:^|;\s*)__Host-pocket=([a-zA-Z0-9_-]{43})(?:$|;)/.exec(req.headers.cookie || "")?.[1];
+}
 function authorized(req) {
-  if (!session || Date.now() >= session.expires) return false;
-  return equals(
-    session.token,
-    /(?:^|;\s*)__Host-pocket=([a-zA-Z0-9_-]{43})(?:$|;)/.exec(req.headers.cookie || "")?.[1],
-  );
+  return permits(session, accessToken(req));
 }
 function address(req, relay) {
   const host = req.headers.host;
@@ -255,7 +275,9 @@ async function pair(req, res) {
     if (raw.length > 512) return json(res, 400);
   }
   try {
-    input = JSON.parse(raw).code;
+    const payload = JSON.parse(raw);
+    if (payload.protocol !== 4) return json(res, 426);
+    input = payload.code;
   } catch {
     return json(res, 400);
   }
@@ -279,22 +301,19 @@ async function pair(req, res) {
       !Number.isFinite(expires) ||
       expires <= Date.now() ||
       backend() !== target ||
+      desktop.environmentId !== environment ||
       !(await validSession(target.origin, cookie)) ||
       receiver !== lan.server ||
       res.destroyed
     )
       throw Error();
-    session = {
-      history: createHistory(),
-      desktop,
-      target,
-      cookie,
-      token: NodeCrypto.randomBytes(32).toString("base64url"),
-      expires: Math.min(expires, Date.now() + 86400000),
-    };
+    const key = secret(),
+      record = seal(key, environment, desktop);
+    save(recordPath, record);
+    session = { ...record, history: createHistory(), target, cookie };
     pending = undefined;
-    note("已配对，二维码作废。\n本次授权最晚到 " + showTime(session.expires) + "。");
-    json(res, 200, { token: session.token, expires: session.expires });
+    note("已信任此手机，解除授权前保持配对。可在天枢「设置 → 连接」或本页管理已配对设备。");
+    json(res, 200, { token: key, expires: null, protocol: 4 });
     startTunnel();
     observe(session).catch(() => {});
   } catch {
@@ -306,10 +325,77 @@ async function pair(req, res) {
     if (!session && receiver !== lan.server) reset();
   }
 }
+// Only the native app presents the device secret. The WebView only receives
+// access through its loopback pipe; it cannot recover the long-term secret.
+async function resume(current, key) {
+  const cookie = open(current, key, environment);
+  const target = backend();
+  if (current.desktop.expires <= Date.now()) {
+    const previous = current.desktop;
+    if (!naturalExpiry(base, previous)) {
+      expire();
+      throw Error();
+    }
+    if (
+      (await desktopEnvironment(target.origin)) !== environment ||
+      backend() !== target ||
+      current !== session ||
+      quitting
+    )
+      throw Error();
+    const next = await connectDesktop(target.origin, base);
+    try {
+      if (
+        next.environmentId !== environment ||
+        backend() !== target ||
+        session !== current ||
+        quitting ||
+        (current.expires != null && current.expires <= Date.now()) ||
+        !naturalExpiry(base, previous)
+      )
+        throw Error();
+      const record = seal(key, environment, next);
+      save(recordPath, record);
+      Object.assign(current, record, {
+        target,
+        cookie: next.cookie,
+        cached: null,
+        token: null,
+        previous: null,
+      });
+    } catch (error) {
+      await revokeDesktop(base, next).catch(() => false);
+      throw error;
+    }
+  } else if (!current.cookie) {
+    current.cookie = cookie;
+  }
+  const data = await observe(current);
+  if (
+    session !== current ||
+    quitting ||
+    (current.expires != null && current.expires <= Date.now()) ||
+    backend() !== current.target
+  )
+    throw Error();
+  // Upgrade any legacy 0.4.0/0.5.0 finite-expiry trust record to permanent once.
+  if (current.expires !== null) {
+    const updated = seal(key, environment, { ...current.desktop, cookie: current.cookie });
+    save(recordPath, updated);
+    Object.assign(current, updated);
+  }
+  return { ...data, access: issue(current), direct: lan.direct };
+}
 async function destination(current) {
+  if (current !== session || !current.cookie || current.desktop.expires <= Date.now())
+    throw Error();
   const target = backend();
   if (current.target !== target) {
-    const cookie = await resumeDesktop(target.origin, current.desktop);
+    const cookie = await resumeDesktop(target.origin, {
+      ...current.desktop,
+      environmentId: environment,
+      cookie: current.cookie,
+    });
     if (session !== current || backend() !== target) throw Error();
     current.target = target;
     current.cookie = cookie;
@@ -318,7 +404,9 @@ async function destination(current) {
 }
 async function observe(current) {
   if (!current || current !== session) throw Error();
-  if (current.cached && Date.now() - current.lastRead < 900) return current.cached;
+  const grant = current.desktop;
+  if (current.cached && current.target === backend() && Date.now() - current.lastRead < 900)
+    return current.cached;
   if (!current.reading)
     current.reading = destination(current)
       .then(({ origin, cookie }) => readStatus(origin, cookie, base))
@@ -330,7 +418,13 @@ async function observe(current) {
         return current.cached;
       })
       .catch((error) => {
-        if (error.statusCode === 401 && session === current) expire();
+        if (
+          error.statusCode === 401 &&
+          session === current &&
+          grant === current.desktop &&
+          grant.expires > Date.now()
+        )
+          expire();
         throw error;
       })
       .finally(() => {
@@ -339,7 +433,7 @@ async function observe(current) {
   return current.reading;
 }
 setInterval(() => {
-  if (session) observe(session).catch(() => {});
+  if (session?.target && session.desktop.expires > Date.now()) observe(session).catch(() => {});
 }, 12000).unref();
 async function serve(req, res, relay) {
   res.setHeader("Cache-Control", "private, no-store");
@@ -352,6 +446,29 @@ async function serve(req, res, relay) {
   if (p === "/pocket/health" && req.method === "GET") return json(res, 200, { ok: true });
   if (p === "/pocket/pair")
     return !relay && req.method === "POST" ? pair(req, res) : json(res, 403);
+  if (p === "/pocket/resume" && req.method === "GET") {
+    const active = session,
+      key = /^Bearer ([a-zA-Z0-9_-]{43})$/.exec(req.headers.authorization || "")?.[1];
+    if (
+      !active ||
+      (active.expires != null && active.expires <= Date.now()) ||
+      !matches(active, key)
+    )
+      return json(res, 401);
+    try {
+      active.pending ??= resume(active, key).finally(() => {
+        active.pending = null;
+      });
+      const data = await active.pending;
+      if (active !== session) return json(res, 401);
+      active.seen = Date.now();
+      active.via = relay ? "中转" : "直连";
+      if (relay) tunnel.observed();
+      return json(res, 200, data);
+    } catch {
+      return json(res, session === active ? 503 : 401);
+    }
+  }
   if (!authorized(req)) return json(res, 401);
   if (relay) tunnel.observed();
   session.seen = Date.now();
@@ -394,6 +511,17 @@ function listen(relay, ip) {
   server.headersTimeout = 75000;
   server.keepAliveTimeoutBuffer = 1500;
   server.maxConnections = 96;
+  let refreshed = Date.now();
+  const rotation = setInterval(() => {
+    if (Date.now() - refreshed < 60 * DAY) return;
+    try {
+      server.setSecureContext(relay ? buildCert(publicHost) : lanCert(ip));
+      refreshed = Date.now();
+    } catch {
+      note("连接证书暂未更新，稍后将自动重试。");
+    }
+  }, 3600000).unref();
+  server.once("close", () => clearInterval(rotation));
   server.on("upgrade", async (req, sock, head) => {
     const url = address(req, relay);
     if (
@@ -404,6 +532,9 @@ function listen(relay, ip) {
     )
       return sock.destroy();
     if (relay) tunnel.observed();
+    const until = accessToken(req) === session.token ? session.until : session.previousUntil;
+    const deadline = setTimeout(() => sock.destroy(), Math.max(1, until - Date.now()));
+    sock.once("close", () => clearTimeout(deadline));
     sockets.add(sock);
     sock.once("close", () => sockets.delete(sock));
     try {
@@ -419,7 +550,16 @@ function listen(relay, ip) {
   });
 }
 try {
-  await desktopEnvironment(backend().origin);
+  environment = await desktopEnvironment(backend().origin);
+  const restored = restore(recordPath, environment);
+  if (restored.record) {
+    session = { ...restored.record, history: createHistory() };
+    note("已保留配对，解除授权前保持有效。可在天枢「设置 → 连接」或本页管理。");
+  } else if (restored.reason === "env_mismatch") {
+    note("检测到本机天枢环境已重建，已清除旧配对记录，请重新扫码配对。");
+  } else if (restored.reason === "corrupt") {
+    note("旧配对记录已损坏并已清除，请重新扫码配对。");
+  }
   await lan.start();
   if (allowRelay) servers.push(await listen(true));
 } catch (e) {
@@ -447,8 +587,9 @@ function stop() {
     server.closeAllConnections();
   }
   download.close();
-  expire();
-  revoking.finally(() => process.exit(0));
+  stopTunnel();
+  for (const ws of sockets) ws.destroy();
+  Promise.allSettled([revoking, session?.pending]).finally(() => process.exit(0));
 }
 management = await openPanel({
   getState,
@@ -463,6 +604,12 @@ management = await openPanel({
   },
   port: test ? 43918 : 43775,
 });
+if (session) {
+  if (session.expires != null && session.expires <= Date.now()) {
+    expire();
+    reset();
+  } else startTunnel();
+}
 const panelUrl = priv + (test ? "qa-panel.url" : "panel.url");
 NodeFS.writeFileSync(panelUrl, management.url, { mode: 0o600 });
 if (!test && process.argv.includes("--open"))
@@ -475,7 +622,7 @@ if (process.stdin.isTTY) {
   });
 }
 setInterval(() => {
-  if (session && Date.now() >= session.expires) expire();
+  if (session && session.expires != null && Date.now() >= session.expires) expire();
   else if (code && Date.now() >= until) {
     code = null;
     note("二维码已过期。请在配对页重新生成二维码。");
@@ -483,10 +630,17 @@ setInterval(() => {
 }, 1000).unref();
 setInterval(async () => {
   const active = session;
-  if (active)
+  const grant = active?.desktop;
+  if (active?.target && grant.expires > Date.now())
     try {
       const { origin, cookie } = await destination(active);
-      if (!(await validSession(origin, cookie)) && session === active) expire();
+      if (
+        !(await validSession(origin, cookie)) &&
+        session === active &&
+        grant === active.desktop &&
+        grant.expires > Date.now()
+      )
+        expire();
     } catch {}
 }, 60000).unref();
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(sig, stop);

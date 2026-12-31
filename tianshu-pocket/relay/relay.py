@@ -8,7 +8,7 @@ import os
 import signal
 import sys
 
-BIND_ADDRESS = "0.0.0.0"
+BIND_ADDRESS = os.environ.get("TIANSHU_BIND_ADDRESS", "0.0.0.0")
 PORT = int(os.environ["TIANSHU_PUBLIC_PORT"])
 UPSTREAM = ("127.0.0.1", int(os.environ["TIANSHU_UPSTREAM_PORT"]))
 if not (1 <= PORT <= 65535 and 1 <= UPSTREAM[1] <= 65535 and PORT != UPSTREAM[1]):
@@ -86,10 +86,17 @@ async def serve(stdin_fd):
     stop = asyncio.Event()
     active = set()
 
+    # A disconnected SSH client may leave the remote process holding the public port.
+    lease = None
+
     def on_stdio():
+        nonlocal lease
         try:
-            # No control messages. Stop on EOF or unexpected input.
-            os.read(stdin_fd, 1)
+            if os.read(stdin_fd, 1) == b".":
+                if lease is not None:
+                    lease.cancel()
+                lease = loop.call_later(55, stop.set)
+                return
         except BlockingIOError:
             return
         except OSError:
@@ -113,9 +120,11 @@ async def serve(stdin_fd):
         server = await asyncio.start_server(
             accept, BIND_ADDRESS, PORT, limit=CHUNK, backlog=CAPACITY
         )
-        print("READY", flush=True)
+        print("LEASE_READY\nREADY", flush=True)
         await stop.wait()
     finally:
+        if lease is not None:
+            lease.cancel()
         stop.set()
         loop.remove_reader(stdin_fd)
         if server is not None:
