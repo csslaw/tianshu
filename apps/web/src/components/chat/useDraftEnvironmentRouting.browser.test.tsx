@@ -22,13 +22,25 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
+import { readChatOperationTarget, setChatOperationTarget } from "./chatOperationTarget";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
 const resources = vi.hoisted(() => ({
+  granted: true,
+  native: null as {
+    pending: string | null;
+    drafts: Map<string, string>;
+    files: Map<string, string[]>;
+  } | null,
   projects: [] as EnvironmentProject[],
   pickedEnvironmentId: null as EnvironmentId | null,
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
+}));
+vi.mock("../../herdr/HerdrProvider", () => ({ useHerdr: () => resources.native }));
+vi.mock("../../state/session", async (load) => ({
+  ...(await load<typeof import("../../state/session")>()),
+  readEnvironmentScope: () => resources.granted,
 }));
 vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   useLoadBalancedEnvironment: () => ({
@@ -51,6 +63,7 @@ vi.mock("../../hooks/useScratchProject", () => ({ useScratchProject: () => ({}) 
 function setup() {
   resources.refreshSelection.mockReset();
   resources.projects = [];
+  resources.granted = true;
   resources.pickedEnvironmentId = null;
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
@@ -162,6 +175,15 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
           Switch to {environmentId}
         </button>
       ))}
+      <button
+        onClick={() =>
+          routing.onEnvironmentChangeStable(EnvironmentId.make("machine-b"), {
+            projectId: ProjectId.make("remote-only"),
+          })
+        }
+      >
+        Different folder
+      </button>
       <span>{draft?.environmentId}</span>
       <button
         onClick={async () => {
@@ -293,6 +315,11 @@ function fanoutSetup() {
 
 it("keeps the selected models when the draft switches machine by hand", async () => {
   const { a, b, draftId, input, store, selectionsOn, models } = fanoutSetup();
+  const reserved = store.getDraftSession(draftId)!.threadId;
+  const key = (id: EnvironmentId) => scopedThreadKey(scopeThreadRef(id, reserved));
+  expect(setChatOperationTarget(key(a), "test-target")).toBe(true);
+  expect(readChatOperationTarget(key(a))).toBe("test-target");
+  expect(readChatOperationTarget(key(b))).toBe("");
   await using screen = await render(
     <Harness
       input={{ ...input, automaticEnvironment: false, draftThread: store.getDraftSession(draftId) }}
@@ -304,6 +331,8 @@ it("keeps the selected models when the draft switches machine by hand", async ()
   await expect.element(screen.getByText("gpt-6.1-sol, gpt-6.1-luna")).toBeInTheDocument();
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
 
+  expect(readChatOperationTarget(key(a))).toBe("");
+  expect(readChatOperationTarget(key(b))).toBe("");
   // Changes made on the new machine come back with the draft.
   await act(async () => appAtomRegistry.set(selectionsOn(b), models("gpt-6.1-sol")));
   await screen.getByRole("button", { name: `Switch to ${a}` }).click();
@@ -352,4 +381,80 @@ it.each([
   expect(draft?.activeProvider).toBe(codex);
   expect(draft?.modelSelectionByProvider[codex]?.model).toBe(model);
   expect(draft?.modelSelectionExplicit === true).toBe(explicit);
+});
+
+it.each([
+  "available",
+  "no permission",
+  "attachments",
+  "offline",
+  "busy",
+  "locked",
+  "another draft",
+  "native text",
+  "native file",
+  "native pending",
+] as const)("checks cross-project computer selection with %s", async (condition) => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  const other = {
+    ...resources.projects[1]!,
+    id: ProjectId.make("remote-only"),
+    workspaceRoot: "/other/work",
+  };
+  resources.projects = [resources.projects[0]!, other];
+  const machine = input.environmentById.get(b)!;
+  const candidates = new Map(input.environmentById);
+  candidates.set(b, {
+    ...machine,
+    serverConfig: condition === "offline" ? null : ({} as NonNullable<typeof machine.serverConfig>),
+  });
+  const testInput = {
+    ...input,
+    automaticEnvironment: false,
+    environmentById: candidates,
+    logicalProjectEnvironments: input.logicalProjectEnvironments.filter(
+      (x) => x.environmentId === a,
+    ),
+    composerHasAttachments: condition === "attachments",
+    envLocked: condition === "locked",
+    sendInFlightRef: { current: condition === "busy" },
+  };
+  const otherId = DraftId.make("prior-unrelated-draft");
+  store.clearDraftThread(otherId);
+  resources.native = {
+    pending: condition === "native pending" ? "start" : null,
+    drafts: new Map(condition === "native text" ? [[draftId, "Unsent native note"]] : []),
+    files: new Map(condition === "native file" ? [[draftId, ["demo.txt"]]] : []),
+  };
+  resources.granted = condition !== "no permission";
+  if (condition === "another draft") {
+    const { deriveLogicalProjectKeyFromSettings } =
+      await import("@t3tools/client-runtime/state/project-grouping");
+    store.setLogicalProjectDraftThreadId(
+      deriveLogicalProjectKeyFromSettings(other, input.projectGroupingSettings),
+      scopeProjectRef(b, other.id),
+      otherId,
+    );
+    store.setPrompt(otherId, "Existing notes");
+  }
+  await using screen = await render(<Harness input={testInput} />);
+  await screen.getByRole("button", { name: "Different folder" }).click();
+  const actual = store.getDraftSession(draftId);
+  if (condition === "available") {
+    expect(actual).toMatchObject({
+      projectId: other.id,
+      environmentId: b,
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+      envMode: "local",
+      worktreePath: null,
+    });
+  } else {
+    expect(actual?.environmentId).toBe(a);
+  }
+  expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+  resources.native = null;
+  if (condition === "another draft")
+    expect(store.getComposerDraft(otherId)?.prompt).toBe("Existing notes");
+  store.clearDraftThread(otherId);
 });
