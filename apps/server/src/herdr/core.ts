@@ -13,6 +13,7 @@ import {
   type HerdrSnapshotInput,
   type HerdrStartOptions,
   type HerdrTerminal,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -152,6 +153,7 @@ function summarize(row: Row, coreId: string, config?: NativeLaunch): HerdrTermin
           native: {
             agent,
             parent: localAddress(row.parent) ? row.parent : null,
+            ...(config?.chatProjectId ? { projectId: config.chatProjectId as ProjectId } : {}),
             ...(opts?.model ? { model: opts.model } : {}),
             ...(opts?.effort ? { effort: opts.effort } : {}),
             ...(opts?.permissionMode ? { permissionMode: opts.permissionMode } : {}),
@@ -268,54 +270,67 @@ const supportsControl = (hello: typeof Hello.Type) =>
 
 function chatView(
   rows: HerdrTerminal[],
-  archive: NativeArchive,
+  launches: readonly NativeLaunch[],
+  focusedLaunch: NativeLaunch | undefined,
   coreId: string,
   target: HerdrTarget | null,
 ) {
-  const all = archive.all(coreId);
   const active = new Set(
     rows.filter((row) => row.native && row.status !== "finished").map((r) => r.address),
   );
   const byAddress = new Map(rows.map((r) => [r.address, r]));
+  const seenOrigins = new Set<string>();
   const result: HerdrTerminal[] = [];
-  for (const saved of all.values()) {
-    const current = byAddress.get(saved.latest.address);
-    if (current && (!current.native || current.createdAt !== saved.latest.createdAt)) continue;
-    const parent = saved.parent && all.get(saved.parent);
-    const archived = !active.has(saved.latest.address) && !!saved.log;
-    let count;
-    if (archived && target && (sameRun(target, saved.latest) || sameRun(target, saved.origin))) {
-      try {
-        count = archive
-          .family(saved, active)
-          .filter((item) => !active.has(item.latest.address)).length;
-      } catch {
-        count = 0;
+  for (const entry of launches) {
+    const archive = entry.archive;
+    if (!archive) continue;
+    const all = entry === focusedLaunch ? archive.all(coreId) : archive.allExisting(coreId);
+    for (const saved of all.values()) {
+      const originKey = `${saved.origin.coreId}:${saved.origin.address}:${saved.origin.createdAt}`;
+      if (seenOrigins.has(originKey)) continue;
+      const current = byAddress.get(saved.latest.address);
+      if (current && (!current.native || current.createdAt !== saved.latest.createdAt)) continue;
+      seenOrigins.add(originKey);
+      const parent = saved.parent && all.get(saved.parent);
+      const archived = !active.has(saved.latest.address) && !!saved.log;
+      let count;
+      if (archived && target && (sameRun(target, saved.latest) || sameRun(target, saved.origin))) {
+        try {
+          count = archive
+            .family(saved, active)
+            .filter((item) => !active.has(item.latest.address)).length;
+        } catch {
+          count = 0;
+        }
       }
+      result.push({
+        ...(current ?? {
+          address: saved.latest.address,
+          createdAt: saved.latest.createdAt,
+          updatedAt: saved.latest.createdAt,
+          title: saved.title ?? saved.agent,
+          program: saved.agent,
+          workspace: label(basename(entry.cwd)),
+          status: "finished" as const,
+          exitCode: null,
+        }),
+        workspace: current?.workspace || label(basename(entry.cwd)),
+        native: {
+          agent: saved.agent,
+          parent: parent ? parent.latest.address : null,
+          ...(entry.chatProjectId ? { projectId: entry.chatProjectId as ProjectId } : {}),
+          origin: saved.origin,
+          ...(archived ? { archived: true } : {}),
+          ...(count !== undefined ? { resumeCount: count } : {}),
+          ...(saved.title ? { caption: saved.title } : {}),
+          ...(saved.options?.model ? { model: saved.options.model } : {}),
+          ...(saved.options?.effort ? { effort: saved.options.effort } : {}),
+          ...(saved.options?.permissionMode
+            ? { permissionMode: saved.options.permissionMode }
+            : {}),
+        },
+      });
     }
-    result.push({
-      ...(current ?? {
-        address: saved.latest.address,
-        createdAt: saved.latest.createdAt,
-        updatedAt: saved.latest.createdAt,
-        title: saved.title ?? saved.agent,
-        program: saved.agent,
-        workspace: "",
-        status: "finished" as const,
-        exitCode: null,
-      }),
-      native: {
-        agent: saved.agent,
-        parent: parent ? parent.latest.address : null,
-        origin: saved.origin,
-        ...(archived ? { archived: true } : {}),
-        ...(count !== undefined ? { resumeCount: count } : {}),
-        ...(saved.title ? { caption: saved.title } : {}),
-        ...(saved.options?.model ? { model: saved.options.model } : {}),
-        ...(saved.options?.effort ? { effort: saved.options.effort } : {}),
-        ...(saved.options?.permissionMode ? { permissionMode: saved.options.permissionMode } : {}),
-      },
-    });
   }
   return result;
 }
@@ -430,16 +445,34 @@ export function observeCore(
     launch: NativeLaunch,
     input: HerdrSnapshotInput,
   ) => Partial<Record<HerdrAgent, LaunchAgentExtras>>,
+  allLaunches?: readonly NativeLaunch[],
 ): Promise<HerdrSnapshot> {
-  const all = input.includeFinished && !(input.chat && config?.archive);
+  const all =
+    input.includeFinished &&
+    !(input.chat && (config?.archive || allLaunches?.some((l) => l.archive)));
   return withCore(path, all, signal, async (hello, list, request) => {
     const launch = config && supportsControl(hello) ? config : undefined;
+    const launches: NativeLaunch[] = [];
+    if (supportsControl(hello)) {
+      const seen = new Set<string>();
+      for (const candidate of [...(launch ? [launch] : []), ...(allLaunches ?? [])]) {
+        const key = candidate.chatProjectId ?? candidate.cwd;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        launches.push(candidate);
+      }
+    }
     const visible = list.terminals
       .filter((row) => localAddress(row.address) && (input.includeFinished || row.state === "live"))
-      .map((row) => summarize(row, hello.core.id, launch));
-    const archive = launch?.archive;
+      .map((row) => {
+        const matchedLaunch =
+          launches.find((candidate) => owner(candidate, hello.core.id, row)) ?? launch;
+        return summarize(row, hello.core.id, matchedLaunch);
+      });
     const terminals =
-      archive && input.chat ? chatView(visible, archive, hello.core.id, input.target) : visible;
+      input.chat && launches.some((entry) => entry.archive)
+        ? chatView(visible, launches, launch, hello.core.id, input.target)
+        : visible;
     const target = input.target;
     let output = null;
     const current =
@@ -450,24 +483,34 @@ export function observeCore(
               (!!t.native?.origin && sameRun(t.native.origin, target)),
           )
         : undefined;
+    const activeLaunch =
+      (current?.native?.projectId
+        ? launches.find((entry) => entry.chatProjectId === current.native?.projectId)
+        : undefined) ?? launch;
+    const activeArchive = activeLaunch?.archive;
     let conversation;
-    if (launch && archive && input.chat) {
+    if (input.chat && launches.some((entry) => entry.archive)) {
       // A user can switch tabs before the first answer. Pin those files while their PIDs still exist.
-      const waiting = list.terminals.filter(
-        (t) =>
-          t.state === "live" &&
-          t.address !== current?.address &&
-          owner(launch, hello.core.id, t) &&
-          !savedFor(launch, hello.core.id, t)?.log,
-      );
+      const waiting = list.terminals.flatMap((t) => {
+        if (t.state !== "live" || t.address === current?.address) return [];
+        const matched = launches.find(
+          (entry) =>
+            entry.archive &&
+            owner(entry, hello.core.id, t) &&
+            !savedFor(entry, hello.core.id, t)?.log,
+        );
+        return matched ? [{ terminal: t, launch: matched }] : [];
+      });
       if (waiting.length)
         await Promise.all(
-          waiting.slice(0, 3).map((t) => bindLog(launch, hello.core.id, t, signal)),
+          waiting
+            .slice(0, 3)
+            .map((item) => bindLog(item.launch, hello.core.id, item.terminal, signal)),
         );
     }
-    if (current?.native && launch?.chatProjectId && history && input.conversation && target) {
+    if (current?.native && activeLaunch?.chatProjectId && history && input.conversation && target) {
       const agent = current.native.agent;
-      const home = launch.agents.find((a) => a.agent === agent)?.sessionHome;
+      const home = activeLaunch.agents.find((a) => a.agent === agent)?.sessionHome;
       const row = list.terminals.find(
         (t) => t.address === current.address && t.created_ms === current.createdAt,
       );
@@ -482,19 +525,19 @@ export function observeCore(
             target: latest,
             agent,
             home,
-            cwd: launch.cwd,
+            cwd: activeLaunch.cwd,
             pid: row?.pid ?? undefined,
             turn: row?.turn ?? 0,
             title: row?.status?.title ?? row?.title ?? current.title,
             finished: current.status === "finished",
-            ...(archive ? { archive } : {}),
+            ...(activeArchive ? { archive: activeArchive } : {}),
           },
           input.conversation,
           signal,
         );
-      if (conversation?.messages && archive) {
+      if (conversation?.messages && activeArchive) {
         const aliases = new Map<string, string>();
-        for (const member of archive.all(hello.core.id).values()) {
+        for (const member of activeArchive.all(hello.core.id).values()) {
           for (const address of member.previousAddresses ?? [])
             aliases.set(address, member.latest.address);
         }
@@ -509,13 +552,13 @@ export function observeCore(
     const archived = !!input.chat && current?.status === "finished";
     const failure =
       archived &&
-      archive &&
-      launch &&
+      activeArchive &&
+      activeLaunch &&
       current?.native?.origin &&
       hello.methods.includes("terminal.get")
         ? await nativeExit(
-            archive,
-            launch,
+            activeArchive,
+            activeLaunch,
             { coreId: hello.core.id, address: current.address, createdAt: current.createdAt },
             request,
           )

@@ -117,6 +117,10 @@ export class DesktopProjects {
     this.cache.set(projectId, { identity, launch: scoped });
     return scoped;
   }
+
+  async resolveOptional(row: Workspace): Promise<NativeLaunch | undefined> {
+    return this.resolve(row).catch(() => undefined);
+  }
 }
 
 function checkPrivate(path: string, uid: number | undefined, directory: boolean, isWin: boolean) {

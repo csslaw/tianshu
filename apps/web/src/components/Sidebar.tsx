@@ -257,6 +257,13 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { CollabRoomsSidebarSection } from "./rooms/CollabRoomsSidebarSection";
+import { NativeSidebarRow } from "../herdr/NativeChatList";
+import { useNativeChatRows } from "../herdr/nativeChatSurfaceStore";
+import {
+  filterNativeChatRowsByProject,
+  filterNativeChatRowsByQuery,
+  type NativeChatRow,
+} from "../herdr/nativeSidebar.logic";
 import { filterSidebarOrchestrationThreads } from "../sidebarSubtasks";
 import { useCollabRoomThreadKeys } from "../state/collabRooms";
 import { useDynamicWorkflowThreadKeys } from "../state/dynamicWorkflows";
@@ -3080,6 +3087,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   const dailyNotesEnabled = useDailyNotesPrefs((prefs) => prefs.enabled);
   const dailyNotesShortcutLabel = shortcutLabelForCommand(keybindings, "dailyNotes.open");
+  const {
+    rows: nativeRows,
+    environmentId: nativeEnvId,
+    selectedAddress: activeNativeAddress,
+    select: selectNative,
+  } = useNativeChatRows();
+  const scopedNativeRows = filterNativeChatRowsByProject(
+    nativeRows,
+    scopedProjectKeys,
+    nativeEnvId,
+  );
+  const nativeSearchResults = isSearchingThreads
+    ? filterNativeChatRowsByQuery(scopedNativeRows, threadSearchQuery)
+    : [];
+  const renderNativeSidebarItem = (row: NativeChatRow, showProjectLabel: boolean) => (
+    <li key={`herdr:${row.key}`} className="list-none">
+      <NativeSidebarRow
+        row={row}
+        active={activeNativeAddress === row.terminal.address}
+        showProjectLabel={showProjectLabel}
+        onSelect={(terminal) => selectNative?.(terminal)}
+      />
+    </li>
+  );
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -3340,7 +3371,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       >
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
-            threadSearchResults.length > 0 ? (
+            threadSearchResults.length > 0 || nativeSearchResults.length > 0 ? (
               <TooltipProvider
                 key="sidebar-thread-search-tooltips-150"
                 delay={150}
@@ -3361,6 +3392,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     aria-label={gt("Thread search results")}
                     className="flex flex-col gap-px"
                   >
+                    {nativeSearchResults.map((row) => renderNativeSidebarItem(row, true))}
                     {threadSearchResults.map((thread, index) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3426,6 +3458,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           {!isSearchingThreads &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
+          scopedNativeRows.length === 0 &&
           pinnedThreads.length +
             activeThreads.length +
             workingThreads.length +
@@ -3646,6 +3679,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onDraftContextMenu={handleDraftContextMenu}
                         />,
                       ];
+                      if (projectFolders === null && scopedNativeRows.length > 0) {
+                        for (const nativeRow of scopedNativeRows) {
+                          items.push(renderNativeSidebarItem(nativeRow, true));
+                        }
+                      }
                       for (const item of sidebarListItems) {
                         if (item.kind === "thread") {
                           // Folders draw active rows in their own place below.
@@ -3654,7 +3692,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           continue;
                         }
                         if (projectFolders !== null && item.marker === "active-placeholder") {
+                          const matchedNativeKeys = new Set<string>();
+                          const folderNativeByKey = new Map<string, NativeChatRow[]>();
                           for (const folder of projectFolders) {
+                            const matched =
+                              nativeEnvId === null
+                                ? []
+                                : scopedNativeRows.filter(
+                                    (row) =>
+                                      row.projectId !== null &&
+                                      folder.group.memberProjectRefs.some(
+                                        (ref) =>
+                                          ref.environmentId === nativeEnvId &&
+                                          ref.projectId === row.projectId,
+                                      ),
+                                  );
+                            if (matched.length > 0) {
+                              folderNativeByKey.set(folder.group.projectKey, matched);
+                              for (const row of matched) matchedNativeKeys.add(row.key);
+                            }
+                          }
+                          for (const nativeRow of scopedNativeRows) {
+                            if (!matchedNativeKeys.has(nativeRow.key)) {
+                              items.push(renderNativeSidebarItem(nativeRow, true));
+                            }
+                          }
+                          for (const folder of projectFolders) {
+                            const folderNativeRows =
+                              folderNativeByKey.get(folder.group.projectKey) ?? [];
                             items.push(
                               <SidebarProjectFolderHeader
                                 key={`project-folder:${folder.group.projectKey}`}
@@ -3666,6 +3731,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onContextMenu={handleProjectFolderContextMenu}
                               />,
                             );
+                            for (const nativeRow of folder.collapsed
+                              ? folderNativeRows.filter(
+                                  (row) => row.terminal.address === activeNativeAddress,
+                                )
+                              : folderNativeRows) {
+                              items.push(renderNativeSidebarItem(nativeRow, false));
+                            }
                             for (const thread of folder.threads) {
                               items.push(
                                 renderThreadRow(

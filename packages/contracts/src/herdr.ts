@@ -160,6 +160,7 @@ export const HerdrTerminal = Schema.Struct({
     Schema.Struct({
       agent: HerdrAgent,
       parent: Schema.NullOr(HerdrTarget.fields.address),
+      projectId: Schema.optionalKey(ProjectId),
       origin: Schema.optionalKey(HerdrTarget),
       archived: Schema.optionalKey(Schema.Boolean),
       resumeCount: Schema.optionalKey(NonNegativeInt),

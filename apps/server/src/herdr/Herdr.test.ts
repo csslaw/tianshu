@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Herdr from "./Herdr.ts";
 import { observeCore } from "./core.ts";
+import { NativeChatIndex } from "./nativeChat.ts";
 import { discoverNativeAgents, resolveDesktopSocket, startDesktopCore } from "./desktopCore.ts";
 import { launchChoices, launchParams, nativeLaunch } from "./native.ts";
 
@@ -690,3 +691,135 @@ it("discovers all Alma-supported Herdr CLIs and applies per-agent launch and res
     NodeFS.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+it.live(
+  "aggregates saved native chats across projects without creating empty archive folders and reads cross-project history",
+  () =>
+    Effect.gen(function* () {
+      const tmp = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ts-hc-multi-")),
+      );
+      try {
+        const makeProject = (name: string, projectId: string) => {
+          const cwd = NodePath.join(tmp, name);
+          const home = NodePath.join(tmp, `${name}-claude`);
+          const bin = NodePath.join(tmp, `${name}-bin`);
+          NodeFS.mkdirSync(cwd, { recursive: true });
+          NodeFS.mkdirSync(home, { recursive: true });
+          NodeFS.writeFileSync(bin, "#!/bin/sh\n", { mode: 0o755 });
+          return { cwd, home, bin, projectId };
+        };
+        const projA = makeProject("alpha", "proj-a");
+        const projB = makeProject("beta", "proj-b");
+        const projC = makeProject("gamma", "proj-c");
+        const historyDir = NodePath.join(tmp, "history");
+        NodeFS.mkdirSync(historyDir, { mode: 0o700 });
+        const socketPath = NodePath.join(tmp, "core.sock");
+        const mkLaunch = (p: typeof projA) =>
+          nativeLaunch({
+            HC_SOCKET: socketPath,
+            TIANSHU_HERDR_OWNER: `owner-${p.projectId}`,
+            TIANSHU_HERDR_CHAT_PROJECT_ID: p.projectId,
+            TIANSHU_HERDR_WORKSPACE: p.cwd,
+            TIANSHU_HERDR_HISTORY_DIR: historyDir,
+            TIANSHU_HERDR_CLAUDE: p.bin,
+            TIANSHU_HERDR_CLAUDE_HOME: p.home,
+          })!;
+        const launchA = mkLaunch(projA);
+        const launchB = mkLaunch(projB);
+        const launchC = mkLaunch(projC);
+
+        const targetA = { coreId: "fixture", address: "t1", createdAt: 100 };
+        const targetB = { coreId: "fixture", address: "t2", createdAt: 200 };
+        const sessionUuidA = "11111111-1111-4111-8111-111111111111";
+        const sessionUuidB = "22222222-2222-4222-8222-222222222222";
+        launchA.archive!.started(sessionUuidA, "claude", targetA, null);
+        launchA.archive!.update(targetA, { title: "Alpha chat" });
+
+        const transcriptDirB = NodePath.join(
+          projB.home,
+          "projects",
+          projB.cwd.replace(/[^A-Za-z0-9]/g, "-"),
+        );
+        NodeFS.mkdirSync(transcriptDirB, { recursive: true });
+        const transcriptPathB = NodePath.join(transcriptDirB, `${sessionUuidB}.jsonl`);
+        NodeFS.writeFileSync(
+          transcriptPathB,
+          JSON.stringify({
+            type: "user",
+            cwd: projB.cwd,
+            timestamp: "1970-01-01T00:00:00.250Z",
+            message: { role: "user", content: "Hello from beta" },
+          }) + "\n",
+        );
+        launchB.archive!.started(sessionUuidB, "claude", targetB, null);
+        launchB.archive!.update(targetB, { title: "Beta chat" });
+        launchB.archive!.pin(targetB, transcriptPathB, NodeFS.lstatSync(transcriptPathB));
+
+        const fullHello = {
+          ...hello,
+          methods: [
+            "terminal.list",
+            "terminal.read",
+            "terminal.run",
+            "terminal.send",
+            "terminal.keys",
+            "terminal.interrupt",
+            "terminal.kill",
+          ],
+        };
+        const core = yield* withCore(yield* HostProcess.Platform, (method) => {
+          if (method === "hello") return fullHello;
+          if (method === "terminal.list") return { terminals: [], hidden_finished: 0 };
+          return { text: "", complete: true };
+        });
+
+        const index = new NativeChatIndex();
+        const snap = yield* Effect.promise(() =>
+          observeCore(
+            core.path,
+            { target: null, chat: true, includeFinished: true },
+            AbortSignal.timeout(3000),
+            launchA,
+            index,
+            undefined,
+            [launchA, launchB, launchC],
+          ),
+        );
+        expect(
+          snap.terminals.map((t) => [
+            t.address,
+            t.workspace,
+            t.native?.projectId,
+            t.native?.caption,
+          ]),
+        ).toEqual([
+          ["t1", "alpha", "proj-a", "Alpha chat"],
+          ["t2", "beta", "proj-b", "Beta chat"],
+        ]);
+        expect(
+          NodeFS.readdirSync(historyDir).filter((name) => name.startsWith("v2-")),
+        ).toHaveLength(2);
+
+        const crossRead = yield* Effect.promise(() =>
+          observeCore(
+            core.path,
+            {
+              target: targetB,
+              chat: true,
+              includeFinished: true,
+              conversation: { screen: false },
+            },
+            AbortSignal.timeout(3000),
+            launchA,
+            index,
+            undefined,
+            [launchA, launchB, launchC],
+          ),
+        );
+        expect(crossRead.conversation?.messages?.map((m) => m.text)).toEqual(["Hello from beta"]);
+      } finally {
+        NodeFS.rmSync(tmp, { recursive: true, force: true });
+      }
+    }).pipe(Effect.scoped),
+);

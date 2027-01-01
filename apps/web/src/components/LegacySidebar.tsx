@@ -169,6 +169,10 @@ import { useCollabRoomThreadKeys } from "../state/collabRooms";
 import { useDynamicWorkflowThreadKeys } from "../state/dynamicWorkflows";
 import { useSwarmThreadKeys } from "../state/swarms";
 import { CollabRoomsSidebarSection } from "./rooms/CollabRoomsSidebarSection";
+import { NativeSidebarRow } from "../herdr/NativeChatList";
+import { useNativeChatRows } from "../herdr/nativeChatSurfaceStore";
+import { mergeChronologicalRows, type NativeChatRow } from "../herdr/nativeSidebar.logic";
+import type { HerdrTerminal } from "@t3tools/contracts";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -1352,6 +1356,10 @@ interface SidebarProjectThreadListProps {
   ) => boolean;
   expandThreadListForProject: (projectKey: string) => void;
   collapseThreadListForProject: (projectKey: string) => void;
+  nativeRows?: readonly NativeChatRow[] | undefined;
+  showNativeProjectLabel?: boolean | undefined;
+  activeNativeAddress?: string | null | undefined;
+  onSelectNative?: ((terminal: HerdrTerminal) => void) | null | undefined;
 }
 const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
   props: SidebarProjectThreadListProps,
@@ -1394,6 +1402,10 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
     openPrLink,
     expandThreadListForProject,
     collapseThreadListForProject,
+    nativeRows = [],
+    showNativeProjectLabel = false,
+    activeNativeAddress = null,
+    onSelectNative = null,
   } = props;
   const tree = useContext(SidebarSubtasksContext);
   const [expandedSubtasks, setExpandedSubtasks] = useState<ReadonlySet<string>>(() => new Set());
@@ -1416,6 +1428,18 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
   for (const thread of renderedThreads) append(thread, 0);
   const showMoreButtonRender = (() => <button type="button" />)();
   const showLessButtonRender = (() => <button type="button" />)();
+  const visibleNativeRows = shouldShowThreadPanel
+    ? nativeRows
+    : activeNativeAddress
+      ? nativeRows.filter((row) => row.terminal.address === activeNativeAddress)
+      : [];
+  const mergedEntries = shouldShowThreadPanel
+    ? mergeChronologicalRows(
+        rows,
+        visibleNativeRows,
+        (entry) => Date.parse(entry.thread.updatedAt) || 0,
+      )
+    : visibleNativeRows.map((item) => ({ kind: "native" as const, item }));
   return (
     <SidebarMenuSub
       ref={attachThreadListAutoAnimateRef}
@@ -1426,7 +1450,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
           : "mx-0.5 my-0 w-full translate-x-0 overflow-hidden sm:mx-1"
       }
     >
-      {shouldShowThreadPanel && showEmptyThreadState ? (
+      {shouldShowThreadPanel && showEmptyThreadState && nativeRows.length === 0 ? (
         <SidebarMenuSubItem className="w-full" data-thread-selection-safe>
           <div
             data-thread-selection-safe
@@ -1436,57 +1460,70 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
           </div>
         </SidebarMenuSubItem>
       ) : null}
-      {shouldShowThreadPanel &&
-        rows.map(({ thread, depth }) => {
-          const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+      {mergedEntries.map((entry) => {
+        if (entry.kind === "native") {
+          const nativeRow = entry.item;
           return (
-            <SidebarThreadRow
-              key={threadKey}
-              thread={thread}
-              indent={depth}
-              subtaskControl={
-                tree.children.get(threadKey)?.length ? (
-                  <SidebarSubtaskControl
-                    thread={thread}
-                    expanded={effectiveExpandedSubtasks.has(threadKey)}
-                    onToggle={() =>
-                      setExpandedSubtasks((current) => {
-                        const next = new Set(current);
-                        if (next.has(threadKey)) next.delete(threadKey);
-                        else next.add(threadKey);
-                        return next;
-                      })
-                    }
-                  />
-                ) : null
-              }
-              orderedProjectThreadKeys={orderedProjectThreadKeys}
-              isActive={activeRouteThreadKey === threadKey}
-              openPullRequestsInRightPanel={openPullRequestsInRightPanel}
-              jumpLabel={threadJumpLabelByKey.get(threadKey) ?? null}
-              appSettingsConfirmThreadArchive={appSettingsConfirmThreadArchive}
-              renamingThreadKey={renamingThreadKey}
-              renamingTitle={renamingTitle}
-              setRenamingTitle={setRenamingTitle}
-              startThreadRename={startThreadRename}
-              renamingInputRef={renamingInputRef}
-              renamingCommittedRef={renamingCommittedRef}
-              confirmingArchiveThreadKey={confirmingArchiveThreadKey}
-              setConfirmingArchiveThreadKey={setConfirmingArchiveThreadKey}
-              confirmArchiveButtonRefs={confirmArchiveButtonRefs}
-              handleThreadClick={handleThreadClick}
-              navigateToThread={navigateToThread}
-              onFileDropThreads={onFileDropThreads}
-              handleMultiSelectContextMenu={handleMultiSelectContextMenu}
-              handleThreadContextMenu={handleThreadContextMenu}
-              clearSelection={clearSelection}
-              commitRename={commitRename}
-              cancelRename={cancelRename}
-              attemptArchiveThread={attemptArchiveThread}
-              openPrLink={openPrLink}
-            />
+            <SidebarMenuSubItem key={`herdr:${nativeRow.key}`} className="w-full">
+              <NativeSidebarRow
+                row={nativeRow}
+                active={activeNativeAddress === nativeRow.terminal.address}
+                showProjectLabel={showNativeProjectLabel}
+                onSelect={(terminal) => onSelectNative?.(terminal)}
+              />
+            </SidebarMenuSubItem>
           );
-        })}
+        }
+        const { thread, depth } = entry.item;
+        const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+        return (
+          <SidebarThreadRow
+            key={threadKey}
+            thread={thread}
+            indent={depth}
+            subtaskControl={
+              tree.children.get(threadKey)?.length ? (
+                <SidebarSubtaskControl
+                  thread={thread}
+                  expanded={effectiveExpandedSubtasks.has(threadKey)}
+                  onToggle={() =>
+                    setExpandedSubtasks((current) => {
+                      const next = new Set(current);
+                      if (next.has(threadKey)) next.delete(threadKey);
+                      else next.add(threadKey);
+                      return next;
+                    })
+                  }
+                />
+              ) : null
+            }
+            orderedProjectThreadKeys={orderedProjectThreadKeys}
+            isActive={activeRouteThreadKey === threadKey}
+            openPullRequestsInRightPanel={openPullRequestsInRightPanel}
+            jumpLabel={threadJumpLabelByKey.get(threadKey) ?? null}
+            appSettingsConfirmThreadArchive={appSettingsConfirmThreadArchive}
+            renamingThreadKey={renamingThreadKey}
+            renamingTitle={renamingTitle}
+            setRenamingTitle={setRenamingTitle}
+            startThreadRename={startThreadRename}
+            renamingInputRef={renamingInputRef}
+            renamingCommittedRef={renamingCommittedRef}
+            confirmingArchiveThreadKey={confirmingArchiveThreadKey}
+            setConfirmingArchiveThreadKey={setConfirmingArchiveThreadKey}
+            confirmArchiveButtonRefs={confirmArchiveButtonRefs}
+            handleThreadClick={handleThreadClick}
+            navigateToThread={navigateToThread}
+            onFileDropThreads={onFileDropThreads}
+            handleMultiSelectContextMenu={handleMultiSelectContextMenu}
+            handleThreadContextMenu={handleThreadContextMenu}
+            clearSelection={clearSelection}
+            commitRename={commitRename}
+            cancelRename={cancelRename}
+            attemptArchiveThread={attemptArchiveThread}
+            openPrLink={openPrLink}
+          />
+        );
+      })}
       {projectExpanded && hasOverflowingThreads && !isThreadListExpanded && (
         <SidebarMenuSubItem className="w-full">
           <SidebarMenuSubButton
@@ -1543,6 +1580,10 @@ interface SidebarProjectItemProps {
   suppressProjectClickForContextMenuRef: React.RefObject<boolean>;
   isManualProjectSorting: boolean;
   dragHandleProps: SortableProjectHandleProps | null;
+  nativeRows?: readonly NativeChatRow[] | undefined;
+  showNativeProjectLabel?: boolean | undefined;
+  activeNativeAddress?: string | null | undefined;
+  onSelectNative?: ((terminal: HerdrTerminal) => void) | null | undefined;
 }
 const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjectItemProps) {
   const uiText = useUiText();
@@ -1564,6 +1605,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     suppressProjectClickForContextMenuRef,
     isManualProjectSorting,
     dragHandleProps,
+    nativeRows,
+    showNativeProjectLabel,
+    activeNativeAddress,
+    onSelectNative,
   } = props;
   const environmentMachine = project.allRemoteMembersAreWsl
     ? "linux"
@@ -3034,6 +3079,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         openPrLink={openPrLink}
         expandThreadListForProject={expandThreadListForProject}
         collapseThreadListForProject={collapseThreadListForProject}
+        nativeRows={nativeRows}
+        showNativeProjectLabel={showNativeProjectLabel}
+        activeNativeAddress={activeNativeAddress}
+        onSelectNative={onSelectNative}
       />
       <Dialog
         open={projectRenameTarget !== null}
@@ -3755,38 +3804,79 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
   };
   const flatRow =
     sidebarGrouping === "none" ? (sortedProjects.find(isFlatThreadsRow) ?? null) : null;
-  const renderProjectItem = (project: SidebarProjectSnapshot, dragDisabled: boolean) => (
-    <SortableProjectItem
-      key={project.projectKey}
-      projectId={project.projectKey}
-      disabled={dragDisabled || !isManualProjectSorting}
-    >
-      {(dragHandleProps) => (
-        <SidebarProjectItem
-          project={project}
-          isThreadListExpanded={expandedThreadListsByProject.has(project.projectKey)}
-          activeRouteThreadKey={
-            project.providerThreadKeys?.has(routeThreadKey ?? "") ? routeThreadKey : null
-          }
-          openPullRequestsInRightPanel={openPullRequestsInRightPanel}
-          newThreadShortcutLabel={newThreadShortcutLabel}
-          handleNewThread={handleNewThread}
-          archiveThread={archiveThread}
-          deleteThread={deleteThread}
-          markThreadUnread={markThreadUnread}
-          threadJumpLabelByKey={threadJumpLabelByKey}
-          attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
-          expandThreadListForProject={expandThreadListForProject}
-          collapseThreadListForProject={collapseThreadListForProject}
-          dragInProgressRef={dragInProgressRef}
-          suppressProjectClickAfterDragRef={suppressProjectClickAfterDragRef}
-          suppressProjectClickForContextMenuRef={suppressProjectClickForContextMenuRef}
-          isManualProjectSorting={isManualProjectSorting}
-          dragHandleProps={!dragDisabled && isManualProjectSorting ? dragHandleProps : null}
-        />
-      )}
-    </SortableProjectItem>
-  );
+  const {
+    rows: nativeRows,
+    environmentId: nativeEnvId,
+    selectedAddress: activeNativeAddress,
+    select: selectNative,
+  } = useNativeChatRows();
+  const projectNativeRowsMap = new Map<string, NativeChatRow[]>();
+  const matchedNativeKeys = new Set<string>();
+  if (sidebarGrouping === "project" && nativeEnvId !== null) {
+    for (const project of sortedProjects) {
+      const matched = nativeRows.filter(
+        (row) =>
+          row.projectId !== null &&
+          project.memberProjects.some(
+            (member) => member.environmentId === nativeEnvId && member.id === row.projectId,
+          ),
+      );
+      if (matched.length > 0) {
+        projectNativeRowsMap.set(project.projectKey, matched);
+        for (const row of matched) matchedNativeKeys.add(row.key);
+      }
+    }
+  }
+  const standaloneNativeRows =
+    flatRow !== null
+      ? []
+      : sidebarGrouping === "project"
+        ? nativeRows.filter((row) => !matchedNativeKeys.has(row.key))
+        : nativeRows;
+  const renderProjectItem = (project: SidebarProjectSnapshot, dragDisabled: boolean) => {
+    const isFlatProject = isFlatThreadsRow(project);
+    const projectNativeRows = isFlatProject
+      ? nativeRows
+      : sidebarGrouping === "project"
+        ? (projectNativeRowsMap.get(project.projectKey) ?? [])
+        : [];
+    return (
+      <SortableProjectItem
+        key={project.projectKey}
+        projectId={project.projectKey}
+        disabled={dragDisabled || !isManualProjectSorting}
+      >
+        {(dragHandleProps) => (
+          <SidebarProjectItem
+            project={project}
+            isThreadListExpanded={expandedThreadListsByProject.has(project.projectKey)}
+            activeRouteThreadKey={
+              project.providerThreadKeys?.has(routeThreadKey ?? "") ? routeThreadKey : null
+            }
+            openPullRequestsInRightPanel={openPullRequestsInRightPanel}
+            newThreadShortcutLabel={newThreadShortcutLabel}
+            handleNewThread={handleNewThread}
+            archiveThread={archiveThread}
+            deleteThread={deleteThread}
+            markThreadUnread={markThreadUnread}
+            threadJumpLabelByKey={threadJumpLabelByKey}
+            attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
+            expandThreadListForProject={expandThreadListForProject}
+            collapseThreadListForProject={collapseThreadListForProject}
+            dragInProgressRef={dragInProgressRef}
+            suppressProjectClickAfterDragRef={suppressProjectClickAfterDragRef}
+            suppressProjectClickForContextMenuRef={suppressProjectClickForContextMenuRef}
+            isManualProjectSorting={isManualProjectSorting}
+            dragHandleProps={!dragDisabled && isManualProjectSorting ? dragHandleProps : null}
+            nativeRows={projectNativeRows}
+            showNativeProjectLabel={isFlatProject}
+            activeNativeAddress={activeNativeAddress}
+            onSelectNative={selectNative}
+          />
+        )}
+      </SortableProjectItem>
+    );
+  };
   return (
     <SidebarContent
       ref={attachInteraction}
@@ -3927,6 +4017,23 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
             />
           }
         />
+        {standaloneNativeRows.length > 0 ? (
+          <SidebarMenuSub
+            variant={alma ? "flat" : "nested"}
+            className="my-0 w-full overflow-visible"
+          >
+            {standaloneNativeRows.map((nativeRow) => (
+              <SidebarMenuSubItem key={`herdr:${nativeRow.key}`} className="w-full">
+                <NativeSidebarRow
+                  row={nativeRow}
+                  active={activeNativeAddress === nativeRow.terminal.address}
+                  showProjectLabel
+                  onSelect={(terminal) => selectNative?.(terminal)}
+                />
+              </SidebarMenuSubItem>
+            ))}
+          </SidebarMenuSub>
+        ) : null}
         <DndContext
           sensors={projectDnDSensors}
           collisionDetection={projectCollisionDetection}
@@ -4063,7 +4170,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
             })
           )}
         </DndContext>
-        {projectsLength === 0 && !categorySections && (
+        {projectsLength === 0 && !categorySections && nativeRows.length === 0 && (
           <div className="px-2 pt-4 text-center text-secondary-label text-xs">
             {uiText("No projects yet")}
           </div>

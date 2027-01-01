@@ -124,12 +124,10 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
-  if (
-    method === WS_METHODS.herdrSnapshot &&
-    input !== undefined &&
-    decodeHerdrRead(input).projectId
-  )
-    return [AuthTerminalReadScope, AuthOrchestrationReadScope];
+  if (method === WS_METHODS.herdrSnapshot && input !== undefined) {
+    const read = decodeHerdrRead(input);
+    if (read.projectId || read.chat) return [AuthTerminalReadScope, AuthOrchestrationReadScope];
+  }
   if (method === WS_METHODS.herdrControl && input !== undefined) {
     const { action, project } = decodeHerdr(input);
     if (

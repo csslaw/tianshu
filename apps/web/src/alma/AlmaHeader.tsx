@@ -24,8 +24,6 @@ import { useAlmaGo, useAlmaLayout, useWorkbenchMode } from "../workbenchMode";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { NativeChatList } from "../herdr/NativeChatList";
-import { trialChat } from "../herdr/nativeChat.logic";
 
 export function WorkbenchLayoutButton({ onChange }: { onChange: () => void }) {
   const alma = useWorkbenchMode((state) => state.alma);
@@ -218,7 +216,6 @@ export function AlmaHeader({
           ) : null}
         </div>
       ) : null}
-      {trialChat && !herdr ? <NativeChatList /> : null}
     </>
   );
 }

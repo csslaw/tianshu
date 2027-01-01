@@ -220,6 +220,18 @@ it.effect("requires terminal access before asking Herdr for the terminal list or
     );
     yield* member[WS_METHODS.herdrSnapshot](project);
     expect(handled).toEqual(["list", "t2", "list"]);
+    const crossProjectChat = {
+      target: null,
+      chat: true,
+      includeFinished: false,
+    };
+    expect(
+      yield* observer[WS_METHODS.herdrSnapshot](crossProjectChat).pipe(Effect.flip),
+    ).toMatchObject({
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    yield* member[WS_METHODS.herdrSnapshot](crossProjectChat);
+    expect(handled).toEqual(["list", "t2", "list", "list"]);
   }).pipe(Effect.scoped),
 );
 
