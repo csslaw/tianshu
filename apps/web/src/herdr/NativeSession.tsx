@@ -259,12 +259,13 @@ export function NativeInput({ drafts }: { drafts: Map<string, string> }) {
   const [text, setText] = useState(() => drafts.get(id) ?? "");
   const opening =
     state?.chat && target ? chatDraftKey(state.environment.environmentId, target, "opening") : null;
+  const hasMessages = !!state?.conversation?.messages?.length;
   const startWhenReady = useEffectEvent(() => {
     if (!opening || !state || !target || !selected?.native || !snapshot) return;
     const intended = drafts.get(opening);
     if (!intended) return;
     const original = splitOperationTarget(intended);
-    const action = shouldSendFirst(selected.status, text, original.text);
+    const action = shouldSendFirst(selected.status, text, original.text, hasMessages);
     if (action === "wait") return;
     drafts.delete(opening);
     if (action !== "send" || !state.canControl || document.hidden || route !== "direct") return;

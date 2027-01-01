@@ -39,6 +39,9 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
+import { useNativeChatRows } from "../herdr/nativeChatSurfaceStore";
+import { HerdrAgentIcon, agentName } from "../herdr/herdrAgentMeta";
+import { useStatusLabel } from "../herdr/HerdrSidebar";
 import {
   buildThreadActionItems,
   ITEM_ICON_CLASS,
@@ -120,6 +123,12 @@ export function useCommandPaletteThreadItems(input: {
   // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
   const [now] = useState(() => Date.now());
   const { environments } = useEnvironments();
+  const statusLabels = useStatusLabel();
+  const {
+    rows: nativeRows,
+    environmentId: nativeEnvId,
+    select: selectNative,
+  } = useNativeChatRows();
   const threadItems = buildThreadActionItems(
     {
       threads,
@@ -333,9 +342,37 @@ export function useCommandPaletteThreadItems(input: {
   const serverItemIds = new Set(
     messageSearch.matches.map((match) => `thread:${match.environmentId}:${match.threadId}`),
   );
+  const nativePaletteItems: CommandPaletteActionItem[] = nativeRows.map((row) => {
+    const statusText =
+      row.statusKind === "needs-input"
+        ? statusLabels.blocked
+        : row.statusKind === "error"
+          ? statusLabels.error
+          : row.statusKind === "working"
+            ? statusLabels.working
+            : row.statusKind === "archived"
+              ? statusLabels.finished
+              : "";
+    return {
+      kind: "action",
+      value: `herdr:${nativeEnvId ?? "local"}:${row.key}`,
+      title: row.title,
+      searchTitle: row.title,
+      searchTerms: [...row.searchTerms, "herdr", "native"],
+      searchRecency: row.updatedAtMs,
+      timestamp: formatRelativeTimeLabel(row.updatedAtIso, undefined, messages),
+      icon: <HerdrAgentIcon agent={row.agent} className={ITEM_ICON_CLASS} />,
+      description: [row.projectLabel, agentName(row.agent), statusText].filter(Boolean).join(" · "),
+      run: async () => {
+        selectNative?.(row.terminal);
+      },
+    };
+  });
+  const allThreadItems = [...threadItems, ...nativePaletteItems];
   const threadItemsForSearch = [
     ...spotlightItems,
     ...threadItems.filter((item) => !serverItemIds.has(item.value)),
+    ...nativePaletteItems,
   ];
   const mainThreadIds = new Set(
     threads
@@ -346,7 +383,7 @@ export function useCommandPaletteThreadItems(input: {
     .filter((item) => mainThreadIds.has(item.value))
     .slice(0, RECENT_THREAD_LIMIT);
   return {
-    threadItems,
+    threadItems: allThreadItems,
     threadMessageItems,
     now,
     threadItemsForSearch,

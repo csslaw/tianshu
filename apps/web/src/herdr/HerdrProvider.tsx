@@ -46,6 +46,7 @@ import {
 import { NativeDrafts } from "./nativeDrafts";
 import { stageNativeOpening } from "./nativeOperation";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useHerdrChatSurfaceStore } from "./nativeChatSurfaceStore";
 
 const command = createHerdrSnapshotCommand(connectionAtomRuntime);
 const control = createHerdrControlCommand(connectionAtomRuntime);
@@ -195,7 +196,7 @@ function Observer(props: ObserverProps) {
   const read = useEnvironmentScope(props.environment.environmentId, AuthOrchestrationReadScope);
   const permitted =
     useAtomValue(command.permissionAtom(props.environment.environmentId)) &&
-    (!props.projectId || read);
+    ((!props.projectId && !props.chat) || read);
   return (
     <ObservationSession key={permitted ? "allowed" : "denied"} permitted={permitted} {...props} />
   );
@@ -262,13 +263,14 @@ function ObservationSession({
   const router = useRouter();
   const [drafts] = useState(() => new NativeDrafts());
   const [titles, setTitles] = useState(() => new Map<string, string>());
-  const openChat = (to: HerdrTarget) => {
+  const openChat = (to: HerdrTarget, targetProjectId?: ProjectId | null) => {
     setScreenFor(null);
     setActionIssue(null);
+    const resolvedProject = targetProjectId ?? projectId;
     void navigate({
       to: "/chat/$machine/$session",
       params: { machine: environmentId, session: sessionKey(to) },
-      search: projectId ? { nativeProject: projectId } : {},
+      search: resolvedProject ? { nativeProject: resolvedProject } : {},
     });
   };
   const [latest, setResult] = useState<Observation | null>(null);
@@ -372,7 +374,7 @@ function ObservationSession({
     target && result?.target
       ? sessionKey(result.target) === sessionKey(target)
       : result?.target === target;
-  const snapshot = permitted ? (result?.snapshot ?? null) : null;
+  const snapshot = permitted ? (latest?.snapshot ?? null) : null;
   const selected =
     target && (!chat || matched) && snapshot?.coreId === target.coreId
       ? (snapshot.terminals.find((row) => matchesTerminal(row, target)) ?? null)
@@ -380,8 +382,10 @@ function ObservationSession({
   const actual = chat && selected && snapshot ? asTarget(snapshot.coreId, selected) : target;
   const pending = operations.get(chat && actual ? sessionKey(actual) : slot) ?? null;
   const canAttach = canUpload && !!snapshot?.launch?.files;
+  const launchMatchesProject = !chat || !projectId || latest?.projectId === projectId;
   const canControl =
     operator &&
+    launchMatchesProject &&
     !!snapshot?.launch &&
     (!chat || !!snapshot.launch.chatProjectId) &&
     (!snapshot.launch.projectBinding ||
@@ -495,7 +499,7 @@ function ObservationSession({
   const select = (row: HerdrTerminal | null) => {
     setActionIssue(null);
     if (chat && row && snapshot)
-      return openChat(row.native?.origin ?? asTarget(snapshot.coreId, row));
+      return openChat(row.native?.origin ?? asTarget(snapshot.coreId, row), row.native?.projectId);
     setInput({
       ...input,
       target:
@@ -504,6 +508,35 @@ function ObservationSession({
           : null,
     });
   };
+  const selectRef = useRef(select);
+  const outputText = selected && matched ? (snapshot?.output?.text ?? null) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep latest select callback accessible to the root-mounted CommandPalette.
+  useEffect(() => {
+    selectRef.current = select;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Share live Herdr chat snapshot with root-mounted CommandPalette.
+  useEffect(() => {
+    if (!chat) return;
+    if (!permitted || !snapshot) {
+      useHerdrChatSurfaceStore.getState().setSurface(null);
+      return;
+    }
+    useHerdrChatSurfaceStore.getState().setSurface({
+      environmentId,
+      snapshot,
+      titles,
+      selectedAddress: selected?.address ?? null,
+      outputText,
+      select: (terminal) => selectRef.current(terminal),
+    });
+  }, [chat, environmentId, outputText, permitted, selected?.address, snapshot, titles]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clear shared Herdr surface when chat observer unmounts.
+  useEffect(() => {
+    if (!chat) return;
+    return () => {
+      useHerdrChatSurfaceStore.getState().setSurface(null);
+    };
+  }, [chat]);
   return (
     <Context
       value={{

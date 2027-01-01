@@ -1,23 +1,16 @@
-import { useGT } from "gt-react";
 import * as Hash from "effect/Hash";
-import { useState } from "react";
-import {
-  CornerDownRightIcon,
-  ChevronRightIcon,
-  ChevronDownIcon,
-  SquarePenIcon,
-} from "lucide-react";
+import type { HerdrTerminal } from "@t3tools/contracts";
+import { CornerDownRightIcon } from "lucide-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
-import { Button } from "../components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { useSidebar } from "../components/ui/sidebar";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProjects } from "../state/entities";
+import { useAlmaLayout } from "../workbenchMode";
 import { cn } from "../lib/utils";
 import { useHerdr } from "./HerdrProvider";
 import { useStatusLabel } from "./HerdrSidebar";
 import { HerdrAgentIcon, agentName } from "./herdrAgentMeta";
-import { asTarget, groupChats, sessionKey } from "./nativeChat.logic";
+import type { NativeChatRow } from "./nativeSidebar.logic";
 
 export function useChatProject() {
   const state = useHerdr();
@@ -38,151 +31,103 @@ export function useChatProject() {
   return { project, create, projects };
 }
 
-export function NativeChatList() {
-  const state = useHerdr();
-  const { project, create, projects } = useChatProject();
-  const gt = useGT();
+export function NativeSidebarRow({
+  row,
+  active,
+  showProjectLabel = false,
+  onSelect,
+}: {
+  row: NativeChatRow;
+  active: boolean;
+  showProjectLabel?: boolean;
+  onSelect: (terminal: HerdrTerminal) => void;
+}) {
   const labels = useStatusLabel();
+  const alma = useAlmaLayout();
   const { isMobile, setOpenMobile } = useSidebar();
-  const [expanded, setExpanded] = useState(true);
-  const snapshot = state?.snapshot;
-  if (!state?.chat || !snapshot?.launch?.chatProjectId || !project || !state.canControl)
-    return null;
-  const close = () => {
-    if (isMobile) setOpenMobile(false);
-  };
-  const rows = groupChats(snapshot.terminals);
-  const choices = snapshot.launch.projectBinding
-    ? projects.filter(
-        (item) => item.environmentId === project.environmentId && item.archivedAt == null,
-      )
-    : [];
+  const label = agentName(row.agent);
+  const statusText =
+    row.statusKind === "needs-input"
+      ? labels.blocked
+      : row.statusKind === "error"
+        ? labels.error
+        : row.statusKind === "working"
+          ? labels.working
+          : "";
+  const tooltipStatus = row.statusKind === "archived" ? labels.finished : statusText || labels.idle;
   return (
-    <section
-      data-testid="native-chat-list"
-      aria-label={gt("Native chat")}
-      className="mx-2 flex min-w-0 shrink-0 flex-col"
-    >
-      <div className="flex items-center gap-1 px-1.5">
-        <button
-          type="button"
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-          data-testid="native-new-chat"
-          onClick={() => {
-            close();
-            void create();
-          }}
-        >
-          <SquarePenIcon className="size-3.5" />
-          {gt("New chat")}
-          <span className="truncate text-2xs font-normal">{project.title}</span>
-        </button>
-        {choices.length > 1 ? (
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={gt("Choose a project")}
-                  title={gt("Choose a project")}
-                  data-testid="native-project-picker"
-                />
-              }
-            >
-              <ChevronDownIcon />
-            </MenuTrigger>
-            <MenuPopup align="start">
-              {choices.map((item) => (
-                <MenuItem
-                  key={item.id}
-                  data-testid={"native-project-" + item.id}
-                  onClick={() => {
-                    close();
-                    void create(item);
-                  }}
-                  title={item.workspaceRoot}
-                >
-                  <span className="max-w-64 truncate">{item.title}</span>
-                </MenuItem>
-              ))}
-            </MenuPopup>
-          </Menu>
-        ) : null}
-        {rows.length > 0 ? (
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={gt("Native chat")}
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-testid={"native-chat-" + row.terminal.address}
+            data-alma-thread={alma ? "" : undefined}
+            data-active={active}
+            data-slot="sidebar-menu-sub-button"
+            data-sidebar="menu-sub-button"
+            data-size="sm"
+            aria-current={active ? "page" : undefined}
+            onClick={() => {
+              if (isMobile) setOpenMobile(false);
+              onSelect(row.terminal);
+            }}
+            className={cn(
+              "relative isolate flex h-8 w-full min-w-0 cursor-pointer select-none items-center gap-2 overflow-hidden rounded-md px-2 text-left text-xs outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring group-data-[collapsible=icon]:hidden",
+              active
+                ? "bg-sidebar-row-active font-medium text-sidebar-foreground hover:bg-sidebar-row-active"
+                : row.statusKind === "archived"
+                  ? "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                  : "text-sidebar-foreground/85 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+            )}
           >
-            <ChevronRightIcon className={expanded ? "rotate-90" : ""} />
-          </Button>
-        ) : null}
-      </div>
-      {expanded && (
-        <div className="max-h-[24svh] min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain">
-          {rows.map((row) => {
-            if (!row.native) return null;
-            const key = sessionKey(asTarget(snapshot.coreId, row));
-            const active = state.selected?.address === row.address;
-            const label = agentName(row.native.agent);
-            const status =
-              active && row.status === "unknown" && state.output?.text.trim()
-                ? "blocked"
-                : row.status;
-            const title =
-              row.native.caption ?? state.titles.get(key) ?? label + " · " + row.address;
-            return (
-              <Tooltip key={key}>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-testid={"native-chat-" + row.address}
-                      data-alma-thread=""
-                      onClick={() => {
-                        close();
-                        state.select(row);
-                      }}
-                      aria-current={active ? "page" : undefined}
-                      className={cn(
-                        "my-0.5 flex h-(--ag-row-height) w-full min-w-0 cursor-pointer items-center gap-2 rounded-(--ag-row-radius) px-2 text-left text-ui-body hover:bg-accent",
-                        active && "bg-(--ag-row-selected) font-medium",
-                        row.status === "finished" && "text-muted-foreground",
-                      )}
-                    >
-                      {row.native.parent ? (
-                        <CornerDownRightIcon className="ml-1 size-3 shrink-0 text-muted-foreground" />
-                      ) : null}
-                      <HerdrAgentIcon agent={row.native.agent} className="size-3.5 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{title}</span>
-                      <span
-                        className={cn(
-                          "shrink-0 text-2xs",
-                          status === "blocked"
-                            ? "text-warning-foreground"
-                            : "text-muted-foreground",
-                        )}
-                      >
-                        {row.native.archived
-                          ? gt("History")
-                          : status === "idle" || status === "done"
-                            ? ""
-                            : labels[status]}
-                      </span>
-                    </button>
-                  }
-                />
-                <TooltipPopup side="right">
-                  {label + " · " + row.address + " · " + title + " · " + labels[status]}
-                </TooltipPopup>
-              </Tooltip>
-            );
-          })}
-        </div>
-      )}
-    </section>
+            {row.parentAddress ? (
+              <CornerDownRightIcon className="ml-1 size-3 shrink-0 text-muted-foreground" />
+            ) : null}
+            <HerdrAgentIcon agent={row.agent} className="size-3.5 shrink-0" />
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-sm",
+                active ? "font-medium" : "font-normal",
+              )}
+            >
+              {row.title}
+            </span>
+            {showProjectLabel && !row.parentAddress && row.projectLabel ? (
+              <span data-go-project="" className="shrink-0 truncate">
+                {row.projectLabel}
+              </span>
+            ) : null}
+            {row.statusKind === "needs-input" ? (
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+            ) : row.statusKind === "error" ? (
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
+            ) : row.statusKind === "working" ? (
+              <span
+                aria-hidden
+                className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
+              />
+            ) : null}
+            {statusText ? (
+              <span
+                className={cn(
+                  "shrink-0 text-2xs",
+                  row.statusKind === "needs-input"
+                    ? "text-warning-foreground"
+                    : row.statusKind === "error"
+                      ? "text-destructive-foreground"
+                      : "text-muted-foreground",
+                )}
+              >
+                {statusText}
+              </span>
+            ) : null}
+          </button>
+        }
+      />
+      <TooltipPopup side="right">
+        {[label, row.projectLabel, row.title, tooltipStatus].filter(Boolean).join(" · ")}
+      </TooltipPopup>
+    </Tooltip>
   );
 }

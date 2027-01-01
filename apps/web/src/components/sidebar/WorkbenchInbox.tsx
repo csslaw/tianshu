@@ -49,6 +49,14 @@ import {
   sidebarRelativeTime,
 } from "../../sidebarInboxPresentation";
 import { useInboxCountBounce, useInboxExitRows } from "~/lib/workbenchMotion";
+import { useNativeChatRows } from "../../herdr/nativeChatSurfaceStore";
+import { agentName } from "../../herdr/herdrAgentMeta";
+import { useStatusLabel } from "../../herdr/HerdrSidebar";
+import {
+  nativeAttentionRows,
+  nativeWorkingRows,
+  type NativeChatRow,
+} from "../../herdr/nativeSidebar.logic";
 import { collectActiveWork } from "../../sidebarActiveWork";
 import { ActiveWorkOverview } from "./ActiveWorkOverview";
 import { InboxQuickActions, InboxStatusDot } from "./InboxQuickActions";
@@ -64,6 +72,8 @@ import { SidebarMenu, SidebarMenuItem } from "../ui/sidebar";
 import {
   SIDEBAR_CAP_CLASS,
   SIDEBAR_ROW_CLASS,
+  SIDEBAR_ROW_DETAIL_CLASS,
+  SIDEBAR_ROW_DETAIL_WARNING_CLASS,
   SIDEBAR_ROW_TIME_CLASS,
   SIDEBAR_ROW_TITLE_CLASS,
   SIDEBAR_ROW_TITLE_TEXT_CLASS,
@@ -86,6 +96,14 @@ export function WorkbenchInbox({
   navigate: (ref: ScopedThreadRef) => void;
 }) {
   const alma = useAlmaLayout();
+  const statusLabels = useStatusLabel();
+  const {
+    rows: nativeRows,
+    selectedAddress: activeNativeAddress,
+    select: selectNative,
+  } = useNativeChatRows();
+  const nativeAttention = nativeAttentionRows(nativeRows);
+  const nativeWorking = nativeWorkingRows(nativeRows);
   const [expanded, setExpanded] = useState(false);
   const boardTasks = useTaskBoard((s) => (s.error ? null : s.data));
   const hidden = useResumeCardStore((state) => state.hidden);
@@ -245,6 +263,7 @@ export function WorkbenchInbox({
       needsAnswer: reasons.get(inboxThreadKey(thread)) !== "有新结果",
     })),
     ...boardAttention.map(() => ({ needsAnswer: true })),
+    ...nativeAttention.map(() => ({ needsAnswer: true })),
   ]);
   const badgeRef = useInboxCountBounce(badge.count);
   const requests: InboxThreadRequest[] = attention.map((thread) => {
@@ -460,6 +479,7 @@ export function WorkbenchInbox({
       key,
       thread,
       boardTask: null as BoardTask | null,
+      nativeRow: null as NativeChatRow | null,
       reason,
       label,
       timestamp: attentionTimestamp(thread),
@@ -470,12 +490,24 @@ export function WorkbenchInbox({
     key: `board:${task.folder}`,
     thread: linkedBoardThread(task, threads),
     boardTask: task,
+    nativeRow: null as NativeChatRow | null,
     reason: boardResumeReason(task),
     label: { title: task.title },
     timestamp: task.state_since ?? "",
     detail: task.judge?.trim() || task.blocked?.trim() || task.next?.trim() || null,
   }));
-  const allRows = [...threadRows, ...boardRows];
+  const nativeAttentionEntries = nativeAttention.map((nativeRow) => ({
+    key: `herdr:${nativeRow.key}`,
+    thread: null as SidebarThreadSummary | null,
+    boardTask: null as BoardTask | null,
+    nativeRow,
+    reason: nativeRow.statusKind === "error" ? statusLabels.error : statusLabels.blocked,
+    label: { title: nativeRow.title },
+    timestamp: nativeRow.updatedAtIso,
+    detail:
+      [nativeRow.projectLabel, agentName(nativeRow.agent)].filter(Boolean).join(" · ") || null,
+  }));
+  const allRows = [...threadRows, ...boardRows, ...nativeAttentionEntries];
   const page = attentionPage(allRows, showAllAttention);
   const rows = page.rows.map((row, index) => ({ ...row, index }));
   const allKeys = new Set(allRows.map((row) => row.key));
@@ -483,7 +515,7 @@ export function WorkbenchInbox({
   const displayedRows = [...rows];
   for (const row of exiting) displayedRows.splice(row.index, 0, row);
   const collapsed = alma && !expanded;
-  const running = collapsed ? collectActiveWork(threads).length : 0;
+  const running = collapsed ? collectActiveWork(threads).length + nativeWorking.length : 0;
   const overview = (
     <ActiveWorkOverview
       threads={threads}
@@ -556,8 +588,9 @@ export function WorkbenchInbox({
             {displayedRows.length > 0 ? (
               <ul aria-label={uiText("Conversations that need my attention")}>
                 {displayedRows.map(
-                  ({ key, thread, boardTask, reason, label, detail, timestamp }) => {
-                    const failed = reason === "运行失败";
+                  ({ key, thread, boardTask, nativeRow, reason, label, detail, timestamp }) => {
+                    const failed =
+                      nativeRow !== null ? nativeRow.statusKind === "error" : reason === "运行失败";
                     // oxlint-disable-next-line t3code/no-hardcoded-ui-han -- inbox reason key shared with inboxReason(), not display copy
                     const isResult = reason === "有新结果";
                     const leaving = !allKeys.has(key);
@@ -575,11 +608,21 @@ export function WorkbenchInbox({
                           type="button"
                           data-inbox-thread={thread?.id}
                           data-inbox-task={boardTask?.folder}
+                          data-inbox-native={nativeRow?.terminal.address}
                           onClick={() => {
-                            if (boardTask) openBoardTask(boardTask);
+                            if (nativeRow) selectNative?.(nativeRow.terminal);
+                            else if (boardTask) openBoardTask(boardTask);
                             else if (thread) openThread(thread);
                           }}
-                          aria-current={activeKey === key ? "page" : undefined}
+                          aria-current={
+                            nativeRow
+                              ? activeNativeAddress === nativeRow.terminal.address
+                                ? "page"
+                                : undefined
+                              : activeKey === key
+                                ? "page"
+                                : undefined
+                          }
                           className={SIDEBAR_ROW_CLASS}
                         >
                           {thread && !boardTask ? null : (
@@ -609,7 +652,17 @@ export function WorkbenchInbox({
                               {sidebarRelativeTime(timestamp)}
                             </span>
                           </span>
-                          {thread ? (
+                          {nativeRow ? (
+                            <span
+                              className={cn(
+                                failed
+                                  ? `${SIDEBAR_ROW_DETAIL_CLASS} text-destructive`
+                                  : SIDEBAR_ROW_DETAIL_WARNING_CLASS,
+                              )}
+                            >
+                              {[reason, detail].filter(Boolean).join(" · ")}
+                            </span>
+                          ) : thread ? (
                             <InboxProgress
                               thread={thread}
                               board={boardTask}

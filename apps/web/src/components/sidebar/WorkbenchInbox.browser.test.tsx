@@ -7,7 +7,8 @@ import { useUiStateStore } from "../../uiStateStore";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { applyThemePalette } from "~/themePalette";
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { useHerdrChatSurfaceStore } from "../../herdr/nativeChatSurfaceStore";
 import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
@@ -447,4 +448,74 @@ it("V14 keeps titles clear of the hover actions, lists today's done threads, and
   await expect
     .element(page.getByRole("menuitem", { name: /进行中/ }))
     .toHaveAttribute("aria-disabled", "true");
+});
+
+it("lists blocked and working Herdr native chats inside Needs my attention and Running", async () => {
+  using _locale = testUiLocale("zh-CN");
+  const select = vi.fn();
+  const blockedTerminal = {
+    address: "t1",
+    createdAt: 1000,
+    updatedAt: 2000,
+    title: "fallback-1",
+    program: "claude",
+    workspace: "alpha",
+    status: "blocked" as const,
+    exitCode: null,
+    native: {
+      agent: "claude" as const,
+      parent: null,
+      projectId: ProjectId.make("proj-a"),
+      caption: "Approve migration",
+    },
+  };
+  const workingTerminal = {
+    address: "t2",
+    createdAt: 1500,
+    updatedAt: 2500,
+    title: "fallback-2",
+    program: "codex",
+    workspace: "beta",
+    status: "working" as const,
+    exitCode: null,
+    native: {
+      agent: "codex" as const,
+      parent: null,
+      projectId: ProjectId.make("proj-b"),
+      caption: "Running tests",
+    },
+  };
+  useHerdrChatSurfaceStore.getState().setSurface({
+    environmentId: EnvironmentId.make("env-local"),
+    snapshot: {
+      coreId: "core-1",
+      version: "1",
+      terminals: [blockedTerminal, workingTerminal],
+      hiddenFinished: 0,
+      output: null,
+    },
+    titles: new Map(),
+    selectedAddress: null,
+    outputText: null,
+    select,
+  });
+  try {
+    await using screen = await render(
+      <WorkbenchInbox threads={[]} projects={[]} activeKey={null} navigate={vi.fn()} />,
+    );
+    await expect.element(screen.getByText("待我处理 · 1 项")).not.toBeInTheDocument();
+    expect(screen.container.querySelector('[aria-label="待我处理 · 1 项"]')).not.toBeNull();
+    const attentionList = screen.getByRole("list", { name: "待我处理的会话" });
+    await attentionList.getByRole("button", { name: /Approve migration/ }).click();
+    expect(select).toHaveBeenCalledWith(blockedTerminal);
+
+    const workingButton = screen.container.querySelector<HTMLButtonElement>(
+      '[data-active-native="t2"]',
+    );
+    expect(workingButton).not.toBeNull();
+    await userEvent.click(workingButton!);
+    expect(select).toHaveBeenCalledWith(workingTerminal);
+  } finally {
+    useHerdrChatSurfaceStore.getState().setSurface(null);
+  }
 });

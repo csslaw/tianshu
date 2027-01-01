@@ -46,9 +46,14 @@ export function appendOlder(page: HerdrConversation, older: HerdrConversation) {
   };
 }
 
-export function shouldSendFirst(status: HerdrTerminal["status"], draft: string, intended: string) {
-  if (!intended || draft !== intended) return "cancel";
-  if (status === "unknown") return "wait";
+export function shouldSendFirst(
+  status: HerdrTerminal["status"],
+  draft: string,
+  intended: string,
+  hasMessages = false,
+) {
+  if (!intended || draft !== intended || hasMessages) return "cancel";
+  if (status === "unknown" || status === "working") return "wait";
   return status === "idle" ? "send" : "cancel";
 }
 

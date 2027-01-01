@@ -198,6 +198,17 @@ export class NativeArchive {
     }
   }
 
+  allExisting(coreId: string): Map<string, SavedChat> {
+    const cached = this.catalogs.get(coreId);
+    if (cached) return cached;
+    const dir = this.folder(coreId);
+    const legacyDir = this.legacyFolder(coreId);
+    if (!NodeFS.existsSync(dir) && (!legacyDir || !NodeFS.existsSync(legacyDir))) {
+      return new Map();
+    }
+    return this.all(coreId);
+  }
+
   all(coreId: string) {
     const cached = this.catalogs.get(coreId);
     if (cached) return cached;

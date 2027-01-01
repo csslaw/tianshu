@@ -24,6 +24,10 @@ import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../ui/popov
 import { useQuietThreadProjection, useThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { taskProgressSnapshot, type TaskProgressSnapshot } from "../../taskProgress";
+import { useNativeChatRows } from "../../herdr/nativeChatSurfaceStore";
+import { agentName } from "../../herdr/herdrAgentMeta";
+import { useStatusLabel } from "../../herdr/HerdrSidebar";
+import { nativeWorkingRows } from "../../herdr/nativeSidebar.logic";
 
 import { cn } from "~/lib/utils";
 import {
@@ -127,6 +131,13 @@ export function ActiveWorkOverview({
   incomplete?: boolean;
 }) {
   const text = useUiText();
+  const statusLabels = useStatusLabel();
+  const {
+    rows: nativeRows,
+    selectedAddress: activeNativeAddress,
+    select: selectNative,
+  } = useNativeChatRows();
+  const nativeWorking = nativeWorkingRows(nativeRows);
   const groups = collectActiveWork(threads);
   // The shared minute clock; it only ticks while something subscribes and adds no timer here.
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
@@ -291,8 +302,10 @@ export function ActiveWorkOverview({
             {childCount} {uiText(" subtasks")}
           </span>
         ) : null}
-        {groups.length > 0 ? (
-          <span className={cn("ml-auto", sidebarCountClass("neutral"))}>{groups.length}</span>
+        {groups.length + nativeWorking.length > 0 ? (
+          <span className={cn("ml-auto", sidebarCountClass("neutral"))}>
+            {groups.length + nativeWorking.length}
+          </span>
         ) : null}
       </div>
       {incomplete ? (
@@ -301,6 +314,41 @@ export function ActiveWorkOverview({
         </p>
       ) : null}
       {groups.length === 0 ? null : renderGroups(false)}
+      {nativeWorking.length > 0 ? (
+        <ul aria-label={statusLabels.working}>
+          {nativeWorking.map((nativeRow) => {
+            const detail = [
+              statusLabels.working,
+              nativeRow.projectLabel,
+              agentName(nativeRow.agent),
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <li key={`herdr:${nativeRow.key}`}>
+                <button
+                  type="button"
+                  data-active-native={nativeRow.terminal.address}
+                  onClick={() => selectNative?.(nativeRow.terminal)}
+                  aria-current={
+                    activeNativeAddress === nativeRow.terminal.address ? "page" : undefined
+                  }
+                  className={cn(SIDEBAR_ROW_CLASS, "min-w-0 flex-1")}
+                >
+                  <span aria-hidden="true" className={cn(SIDEBAR_STATUS_DOT_CLASS, "bg-primary")} />
+                  <span className={SIDEBAR_ROW_TITLE_CLASS}>
+                    <span className={SIDEBAR_ROW_TITLE_TEXT_CLASS}>{nativeRow.title}</span>
+                    <span className={SIDEBAR_ROW_TIME_CLASS}>
+                      {sidebarRelativeTime(nativeRow.updatedAtIso)}
+                    </span>
+                  </span>
+                  <span className={SIDEBAR_ROW_DETAIL_CLASS}>{detail}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
       {truncated ? (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger render={<Button variant="ghost" size="xs" />}>

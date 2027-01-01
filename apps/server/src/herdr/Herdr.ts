@@ -203,6 +203,25 @@ const make = Effect.gen(function* () {
   const snapshot = Effect.fn("Herdr.snapshot")(function* (input: HerdrSnapshotInput) {
     if (!socket) return yield* new HerdrError({ reason: "offline" });
     const launch = desktop && !input.chat ? undefined : yield* resolve(input.projectId);
+    const allLaunches: readonly NativeLaunch[] | undefined =
+      desktop && input.chat && projects
+        ? yield* projects.list().pipe(
+            Effect.flatMap((rows) =>
+              Effect.tryPromise({
+                try: () =>
+                  Promise.all(
+                    rows
+                      .filter((row) => !row.archivedAt && !row.deletedAt)
+                      .map((row) => desktop.projects.resolveOptional(row)),
+                  ).then((resolved) =>
+                    resolved.filter((entry): entry is NativeLaunch => entry !== undefined),
+                  ),
+                catch: () => new HerdrError({ reason: "unavailable" }),
+              }),
+            ),
+            Effect.orElseSucceed(() => [] as NativeLaunch[]),
+          )
+        : undefined;
     const providers: readonly ServerProvider[] | undefined =
       input.chat && providerRegistry
         ? yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => undefined))
@@ -245,7 +264,7 @@ const make = Effect.gen(function* () {
     };
     return yield* withCoreRetry(
       Effect.tryPromise({
-        try: (signal) => observeCore(socket, input, signal, launch, history, enrich),
+        try: (signal) => observeCore(socket, input, signal, launch, history, enrich, allLaunches),
         catch: (error) => (isHerdrError(error) ? error : new HerdrError({ reason: "offline" })),
       }).pipe(
         Effect.timeoutOrElse({

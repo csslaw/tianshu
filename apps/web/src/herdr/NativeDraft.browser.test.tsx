@@ -198,3 +198,37 @@ it("does not send a slash command or fall back to the host if the target disappe
   await screen.getByTestId("native-send").click();
   expect(operate).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "keeps the chosen computer through startup and sends only for an empty conversation (has messages: %s)",
+  async (hasMessages) => {
+    const { drafts, source, direct, intent, state, target, operate } = operationFixture(
+      hasMessages ? "resumed" : "starting",
+    );
+    expect(setChatOperationTarget(source, "node-a")).toBe(true);
+    const opening = withOperationTarget("Check the draft", "node-a");
+    stageNativeOpening({ drafts, source, direct, intent, opening, arm: true });
+    state.selected.status = "working";
+    await using screen = await render(<NativeInput drafts={drafts} />);
+    expect(operate).not.toHaveBeenCalled();
+    expect(drafts.get(intent)).toBe(opening);
+    herdr.state = {
+      ...state,
+      selected: { ...state.selected, status: "idle" },
+      conversation: { messages: hasMessages ? [{ text: "Already sent" }] : [] },
+    };
+    await screen.rerender(<NativeInput drafts={drafts} />);
+    expect(drafts.has(intent)).toBe(false);
+    expect(readChatOperationTarget(direct)).toBe("node-a");
+    if (hasMessages) {
+      expect(operate).not.toHaveBeenCalled();
+      expect(drafts.get(direct)).toBe("Check the draft");
+    } else {
+      expect(operate).toHaveBeenCalledExactlyOnceWith(
+        { kind: "send", target, from: null, text: opening },
+        undefined,
+        direct,
+      );
+    }
+  },
+);
