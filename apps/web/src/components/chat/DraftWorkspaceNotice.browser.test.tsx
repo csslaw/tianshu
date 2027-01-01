@@ -10,6 +10,14 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import type { Project } from "../../types";
 import { DraftWorkspaceNotice } from "./DraftWorkspaceNotice";
 
+// The store captures storage at import time and may persist after a test unmounts.
+// Keep these simulated drafts out of the browser shared with other test files.
+vi.hoisted(async () => {
+  const { createMemoryStorage } = await import("../../lib/storage");
+  vi.stubGlobal("localStorage", createMemoryStorage());
+});
+vi.unstubAllGlobals();
+
 const fixture = vi.hoisted(() => ({
   projects: [] as Project[],
   scratch: true,

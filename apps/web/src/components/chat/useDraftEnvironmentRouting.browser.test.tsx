@@ -26,6 +26,14 @@ import { readChatOperationTarget, setChatOperationTarget } from "./chatOperation
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
+// The store captures storage at import time and may persist after a test unmounts.
+// Keep these simulated drafts out of the browser shared with other test files.
+vi.hoisted(async () => {
+  const { createMemoryStorage } = await import("../../lib/storage");
+  vi.stubGlobal("localStorage", createMemoryStorage());
+});
+vi.unstubAllGlobals();
+
 const resources = vi.hoisted(() => ({
   granted: true,
   native: null as {

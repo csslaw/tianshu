@@ -28,6 +28,14 @@ import { PocketDraftControls, canUsePocketAgent, pocketAgents } from "./PocketDr
 import { readChatOperationTarget, setChatOperationTarget } from "../chat/chatOperationTarget";
 import { PocketStart, isPocketStart } from "./PocketStart";
 
+// The store captures storage at import time and may persist after a test unmounts.
+// Keep these simulated drafts out of the browser shared with other test files.
+vi.hoisted(async () => {
+  const { createMemoryStorage } = await import("../../lib/storage");
+  vi.stubGlobal("localStorage", createMemoryStorage());
+});
+vi.unstubAllGlobals();
+
 vi.mock("../../i18n/customLocale", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../i18n/customLocale")>()),
   readCustomLocale: () => "zh-CN",
