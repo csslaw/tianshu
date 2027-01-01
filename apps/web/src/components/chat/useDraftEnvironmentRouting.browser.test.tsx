@@ -138,7 +138,16 @@ function setup() {
     sendInFlightRef: { current: false },
   };
   resources.refreshSelection.mockImplementation(async (ids) => (ids.includes(b) ? b : null));
-  return { a, b, draftId, input, store };
+  return {
+    a,
+    b,
+    draftId,
+    input,
+    store,
+    [Symbol.dispose]() {
+      store.clearDraftThread(draftId);
+    },
+  };
 }
 
 interface HarnessProps {
@@ -198,7 +207,8 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
 }
 
 it("refreshes a stored automatic choice before sending an unsent draft", async () => {
-  const { a, b, draftId, input, store } = setup();
+  using testDraft = setup();
+  const { a, b, draftId, input, store } = testDraft;
   const selections = ["model-a", "model-b"].map((model) =>
     createModelSelection(ProviderInstanceId.make("codex"), model),
   );
@@ -235,7 +245,8 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
 it.each(["manual", "attachments", "promoted"] as const)(
   "keeps the machine for %s drafts",
   async (kind) => {
-    const { a, draftId, input, store } = setup();
+    using testDraft = setup();
+    const { a, draftId, input, store } = testDraft;
     if (kind === "manual") store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
     const guardedInput = {
       ...input,
@@ -257,7 +268,8 @@ it.each(["manual", "attachments", "promoted"] as const)(
 );
 
 it("does not reuse a stored choice when refreshed resources have no winner", async () => {
-  const { a, input } = setup();
+  using testDraft = setup();
+  const { a, input } = testDraft;
   resources.refreshSelection.mockResolvedValue(null);
   const onPrepared = vi.fn();
   await using screen = await render(<Harness input={input} onPrepared={onPrepared} />);
@@ -267,7 +279,8 @@ it("does not reuse a stored choice when refreshed resources have no winner", asy
 });
 
 it("abandons a refresh when the draft changes while resources are in flight", async () => {
-  const { a, b, draftId, input, store } = setup();
+  using testDraft = setup();
+  const { a, b, draftId, input, store } = testDraft;
   let resolve!: (environmentId: EnvironmentId) => void;
   resources.refreshSelection.mockReturnValue(
     new Promise<EnvironmentId>((done) => {
@@ -314,7 +327,8 @@ function fanoutSetup() {
 }
 
 it("keeps the selected models when the draft switches machine by hand", async () => {
-  const { a, b, draftId, input, store, selectionsOn, models } = fanoutSetup();
+  using testDraft = fanoutSetup();
+  const { a, b, draftId, input, store, selectionsOn, models } = testDraft;
   const reserved = store.getDraftSession(draftId)!.threadId;
   const key = (id: EnvironmentId) => scopedThreadKey(scopeThreadRef(id, reserved));
   expect(setChatOperationTarget(key(a), "test-target")).toBe(true);
@@ -341,7 +355,8 @@ it("keeps the selected models when the draft switches machine by hand", async ()
 });
 
 it("keeps the selected models when automatic routing picks another machine", async () => {
-  const { b, draftId, input, store } = fanoutSetup();
+  using testDraft = fanoutSetup();
+  const { b, draftId, input, store } = testDraft;
   store.setDraftThreadContext(draftId, { environmentSelection: "auto" });
   resources.pickedEnvironmentId = b;
   await using screen = await render(
@@ -361,7 +376,8 @@ it.each([
     model: "sol",
   },
 ])("$name when the draft switches machine by hand", async ({ explicit, remoteDefault, model }) => {
-  const { b, draftId, input, store } = fanoutSetup();
+  using testDraft = fanoutSetup();
+  const { b, draftId, input, store } = testDraft;
   const codex = ProviderInstanceId.make("codex");
   resources.projects = resources.projects.map((project) =>
     project.environmentId === b && remoteDefault
@@ -395,7 +411,8 @@ it.each([
   "native file",
   "native pending",
 ] as const)("checks cross-project computer selection with %s", async (condition) => {
-  const { a, b, draftId, input, store } = fanoutSetup();
+  using testDraft = fanoutSetup();
+  const { a, b, draftId, input, store } = testDraft;
   const other = {
     ...resources.projects[1]!,
     id: ProjectId.make("remote-only"),
@@ -421,6 +438,7 @@ it.each([
   };
   const otherId = DraftId.make("prior-unrelated-draft");
   store.clearDraftThread(otherId);
+  using _otherDraft = { [Symbol.dispose]: () => store.clearDraftThread(otherId) };
   resources.native = {
     pending: condition === "native pending" ? "start" : null,
     drafts: new Map(condition === "native text" ? [[draftId, "Unsent native note"]] : []),
@@ -456,5 +474,4 @@ it.each([
   resources.native = null;
   if (condition === "another draft")
     expect(store.getComposerDraft(otherId)?.prompt).toBe("Existing notes");
-  store.clearDraftThread(otherId);
 });

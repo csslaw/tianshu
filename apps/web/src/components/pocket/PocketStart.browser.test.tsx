@@ -215,7 +215,15 @@ function setup() {
       return { draftId, threadId };
     },
   );
-  return { store, old, draftId };
+  return {
+    store,
+    old,
+    draftId,
+    [Symbol.dispose]() {
+      store.clearDraftThread(draftId);
+      store.clearDraftThread(old);
+    },
+  };
 }
 
 it("recognizes only the explicit Pocket start query", () => {
@@ -259,7 +267,8 @@ function Toolbar({ draftId }: { draftId: DraftId }) {
 }
 
 it("opens the real draft route directly without a selection screen or a send", async () => {
-  const { store, old, draftId } = setup();
+  using testDraft = setup();
+  const { store, old, draftId } = testDraft;
   fixture.available = false;
   await using screen = await render(<PocketStart />, { router: "/?pocketStart=1" });
   expect(fixture.open).toHaveBeenCalledExactlyOnceWith(
@@ -279,7 +288,8 @@ it("opens the real draft route directly without a selection screen or a send", a
 });
 
 it("retains an otherwise empty native draft when starting a new SDK draft", async () => {
-  const { store, old } = setup();
+  using testDraft = setup();
+  const { store, old } = testDraft;
   store.setPrompt(old, "");
   fixture.native.set(old, "Pending native note");
   await using screen = await render(<PocketStart />, { router: "/?pocketStart=1" });
@@ -291,7 +301,8 @@ it("retains an otherwise empty native draft when starting a new SDK draft", asyn
 
 it("keeps the project and agent on one row at 360px, switching in place with text, previous draft and operation target intact", async () => {
   await page.viewport(360, 640);
-  const { store, draftId, old } = setup();
+  using testDraft = setup();
+  const { store, draftId, old } = testDraft;
   await using screen = await render(<PocketStart />, { router: "/?pocketStart=1" });
   store.setPrompt(draftId, "Current text");
   setChatOperationTarget("studio:new-thread", "node-a");
@@ -346,7 +357,8 @@ function readProjectFixture() {
 }
 
 it("keeps projects accessible without a model and prevents stale selections from crossing computers", async () => {
-  const { draftId, store } = setup();
+  using testDraft = setup();
+  const { draftId, store } = testDraft;
   await using screen = await render(<PocketStart />, { router: "/?pocketStart=1" });
   fixture.available = false;
   await screen.rerender(<Toolbar draftId={draftId} />);
@@ -369,7 +381,7 @@ it("keeps projects accessible without a model and prevents stale selections from
 });
 
 it("never substitutes another computer on missing scopes, disconnection or no projects", async () => {
-  setup();
+  using _draft = setup();
   fixture.allowed = false;
   await using screen = await render(<PocketStart />, { router: "/?pocketStart=1" });
   await expect.element(screen.getByText(/配对缺少/)).toBeVisible();
@@ -386,7 +398,7 @@ it("never substitutes another computer on missing scopes, disconnection or no pr
 });
 
 it("checks the current project catalog before accepting a provider or model", () => {
-  setup();
+  using _draft = setup();
   const project = readProject({
     environmentId: EnvironmentId.make("studio"),
     projectId: ProjectId.make("p"),
@@ -401,7 +413,7 @@ it.each([
   ["pocketKind=create", "temp"],
   ["pocketProject=alt", "alt"],
 ] as const)("binds host and explicit destination: %s", async (params, expected) => {
-  setup();
+  using _draft = setup();
   await using _screen = await render(<PocketStart />, {
     router: "/?pocketStart=1&pocketEnv=studio&" + params,
   });
@@ -415,7 +427,7 @@ it.each([
   "pocketEnv=studio&pocketProject=old",
   "pocketProject=missing",
 ])("does not fall back to a different project: %s", async (params) => {
-  setup();
+  using _draft = setup();
   await using _screen = await render(<PocketStart />, { router: "/?pocketStart=1&" + params });
   expect(fixture.open).not.toHaveBeenCalled();
 });

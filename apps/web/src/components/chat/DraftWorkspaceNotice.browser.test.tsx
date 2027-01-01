@@ -88,10 +88,16 @@ function setup() {
   store.setLogicalProjectDraftThreadId(key(current), ref(current), from, {
     environmentSelection: "manual",
   });
+  return {
+    [Symbol.dispose]() {
+      store.clearDraftThread(from);
+      store.clearDraftThread(to);
+    },
+  };
 }
 
 it("keeps the temporary folder on the chosen computer", async () => {
-  setup();
+  using _draft = setup();
   fixture.openScratch.mockResolvedValue(project("remote", "scratch"));
   await using screen = await render(notice());
   await screen.getByRole("button", { name: /Active/ }).click();
@@ -103,7 +109,7 @@ it("keeps the temporary folder on the chosen computer", async () => {
 });
 
 it("offers no desktop fallback in temporary or search results", async () => {
-  setup();
+  using _draft = setup();
   fixture.scratch = false;
   await using screen = await render(notice());
   await screen.getByRole("button", { name: /Active/ }).click();
@@ -116,7 +122,7 @@ it("offers no desktop fallback in temporary or search results", async () => {
 it.each([true, false])(
   "preserves the existing folder draft when source has text %s",
   async (filled) => {
-    setup();
+    using _draft = setup();
     const store = useComposerDraftStore.getState();
     store.setLogicalProjectDraftThreadId(key(other), ref(other), to);
     store.setPrompt(to, "Existing text");
