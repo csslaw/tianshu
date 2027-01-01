@@ -717,7 +717,11 @@ describe("rendered Markdown select all", () => {
 it("opens the actual preview path with the system or reveals it without invoking the IDE", async () => {
   using _settings = setup();
   await using screen = await render(markdownPreview(false));
-  await userEvent.click(screen.getByRole("button", { name: "用系统默认应用打开" }));
+  await userEvent.click(
+    screen.getByRole("button", {
+      name: /^(?:Open with the system default app|用系统默认应用打开)$/,
+    }),
+  );
   expect(state.writeFile).toHaveBeenCalledExactlyOnceWith({
     environmentId,
     input: { editor: "file-manager", cwd: "/workspace/tasks.md" },
