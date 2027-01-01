@@ -23,9 +23,12 @@ it("binds a reusable address to its original Core and creation time", () => {
 
 it("never auto-submits an edited message, a resumed conversation or a CLI prompt", () => {
   expect(shouldSendFirst("unknown", "first", "first")).toBe("wait");
+  expect(shouldSendFirst("working", "first", "first")).toBe("wait");
+  expect(shouldSendFirst("working", "first", "first", true)).toBe("cancel");
+  expect(shouldSendFirst("idle", "first", "first", true)).toBe("cancel");
   expect(shouldSendFirst("idle", "first", "first")).toBe("send");
   expect(shouldSendFirst("idle", "first edited", "first")).toBe("cancel");
-  for (const phase of ["blocked", "done", "working", "error", "finished"] as const)
+  for (const phase of ["blocked", "done", "error", "finished"] as const)
     expect(shouldSendFirst(phase, "first", "first")).toBe("cancel");
 });
 

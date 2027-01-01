@@ -68,7 +68,8 @@ function message(
   if (source.agent === "agy") {
     const parsedTime = typeof row.created_at === "string" ? Date.parse(row.created_at) : NaN;
     const time = Number.isFinite(parsedTime) ? parsedTime : source.target.createdAt;
-    if (time < source.target.createdAt) return null;
+    const floorCreatedAt = Math.floor(source.target.createdAt / 1000) * 1000;
+    if (time < floorCreatedAt) return null;
     if (row.type === "USER_INPUT" && typeof row.content === "string") {
       return parseRelayOrUser(agyUserText(row.content), offset, time);
     }

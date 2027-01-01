@@ -148,9 +148,14 @@ it.live(
 
 it("reads agy, grok, and pi transcript formats cleanly", () => {
   const agyPage = readChatPage(
-    { agent: "agy", cwd, target },
+    { agent: "agy", cwd, target: { ...target, createdAt: time + 462 } },
     Buffer.from(
       [
+        JSON.stringify({
+          type: "USER_INPUT",
+          created_at: "2026-09-10T10:14:59Z",
+          content: "<USER_REQUEST>\n上一秒的旧消息\n</USER_REQUEST>",
+        }),
         JSON.stringify({
           type: "USER_INPUT",
           created_at: timestamp,
